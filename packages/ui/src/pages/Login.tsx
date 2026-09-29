@@ -11,12 +11,16 @@ import { SignInPageFacts } from '../auth/SignInPageFacts';
 import { SignInPasskeyStep, usePasskeyStep } from '../auth/SignInPasskeyStep';
 import { AuthPageProducts } from '../auth/AuthPageProduct';
 import { AuthQuietLink } from '../auth/AuthQuietLink';
+import { ReturnTo } from '../auth/ReturnTo';
 
 /**
  * What a navigation to the login page may carry in the router's location state: one plain sentence
  * for the person arriving (e.g. why they were just signed out), rendered in the page's message seat
  * above the fields. The state key is this page's API; anything that is not a non-empty string is no
  * message.
+ *
+ * Where the sign-in should land travels separately, in the URL's fragment (`#returnTo=<path>`,
+ * `ReturnTo`): state is lost on a reload of the page, the fragment is not.
  */
 export type LoginLocationState = { message?: string };
 
@@ -53,9 +57,14 @@ const LoginComponent: React.FC = () => {
   const passkey = usePasskeyStep();
   // Read on a line of its own, on every render, and chosen between afterwards: a hook is never
   // called on one side of a choice.
-  const arrival = arrivalMessage(useLocation().state);
+  const location = useLocation();
+  const arrival = arrivalMessage(location.state);
   const message = passkey.returnedWith ?? arrival;
   const accountLine = newAccountLine();
+  // Where a successful sign-in lands: the same-origin path the URL's fragment asked for, else home.
+  // The links below to forgot password and the line on how to get an account leave it behind on
+  // purpose: each starts a flow of its own that does not end in a sign-in on this page.
+  const landing = ReturnTo.landing(location.hash);
 
   // A signed-in person never sees this page: Home replaces it before anything of the form renders.
   if (UserAuth.isLoggedIn()) {
@@ -69,7 +78,13 @@ const LoginComponent: React.FC = () => {
           <title>Log in</title>
         </Helmet>
         <AuthLayout title={passkey.heading.title} subtitle={passkey.heading.subtitle}>
-          <SignInPasskeyStep step={passkey.step} destination='/' onAgain={passkey.again} onLeave={passkey.leave} />
+          {/* The step lands where the password alone would have: on the same landing. */}
+          <SignInPasskeyStep
+            step={passkey.step}
+            destination={landing}
+            onAgain={passkey.again}
+            onLeave={passkey.leave}
+          />
         </AuthLayout>
       </>
     );
@@ -82,8 +97,8 @@ const LoginComponent: React.FC = () => {
       </Helmet>
       <AuthLayout title='Log in'>
         <AuthMessageLine message={message} />
-        {/* The app's root, loaded anew under the session the log-in made (LoginForm). */}
-        <LoginForm destination='/' onSecondStep={passkey.open} />
+        {/* The landing, loaded anew under the session the log-in made (LoginForm). */}
+        <LoginForm destination={landing} onSecondStep={passkey.open} />
         <Box sx={{ display: 'flex', justifyContent: 'center', mt: 3 }}>
           <AuthQuietLink href={`/${uiRoutes.auth.forgotPassword}`}>Forgot password?</AuthQuietLink>
         </Box>
