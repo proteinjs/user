@@ -5,16 +5,13 @@ import { PasskeyCeremonies, PasskeyCeremonyOutcome, uiRoutes, UserAuth } from '@
 import { Helmet } from 'react-helmet';
 import { Navigate, useLocation } from 'react-router-dom';
 import { AuthLayout } from '../auth/AuthLayout';
-import { AuthTextField } from '../auth/AuthTextField';
 import { AuthButton } from '../auth/AuthButton';
 import { AuthFormError } from '../auth/AuthFormError';
 import { AuthApi, SignInSecondStep, SignInSecondStepAnswer } from '../auth/AuthApi';
-import { AuthFormFields } from '../auth/AuthFormFields';
-import { AuthFieldErrors, AuthValidation } from '../auth/AuthValidation';
+import { LoginForm } from '../auth/LoginForm';
 import { SignInPageFacts } from '../auth/SignInPageFacts';
 import { AuthPageProducts } from '../auth/AuthPageProduct';
-
-type LoginField = 'email' | 'password';
+import { AuthQuietLink } from '../auth/AuthQuietLink';
 
 /**
  * What a navigation to the login page may carry in the router's location state: one plain sentence
@@ -95,7 +92,6 @@ function newAccountLine(): { words: string; href: string } | undefined {
  * person pressed is not taken back by it.
  */
 const LoginComponent: React.FC = () => {
-  const [fieldErrors, setFieldErrors] = useState<AuthFieldErrors<LoginField>>({});
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const [step, setStep] = useState<PasskeyStep | undefined>();
@@ -113,9 +109,6 @@ const LoginComponent: React.FC = () => {
    */
   const awaited = useRef<AbortController | undefined>();
 
-  const clearFieldError = (name: LoginField) =>
-    setFieldErrors((errors) => (errors[name] ? { ...errors, [name]: undefined } : errors));
-
   /** Into the app. */
   const enter = () => {
     // REPLACE, not assign: a full navigation (the fresh load renders under the just-established
@@ -124,39 +117,6 @@ const LoginComponent: React.FC = () => {
     // user's back gesture from a route the app pushed after home can land on it — a page a
     // signed-in user can never be on. Replacing it makes home the base of their history.
     window.location.replace('/');
-  };
-
-  const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    // The fields' values as they are NOW, read from the form — a password manager or autofill
-    // that wrote a field without an input event is only in the DOM (AuthFormFields).
-    const form = event.currentTarget;
-    const { email, password } = AuthFormFields.read(form, ['email', 'password'] as const);
-    const invalid = AuthValidation.login({ email, password });
-    setFieldErrors(invalid ?? {});
-    if (invalid) {
-      AuthFormFields.focusFirstInvalid(form, invalid);
-      return;
-    }
-
-    setError(undefined);
-    setBusy(true);
-    try {
-      const secondStep = await new AuthApi().login(email.trim(), password);
-      if (!secondStep) {
-        enter();
-        return;
-      }
-
-      const available = await new PasskeyCeremonies().supported();
-      setReturnedWith(undefined);
-      setStep({ secondStep, address: email.trim(), available });
-      setError(available ? undefined : WORDS.unavailable);
-      setBusy(false);
-    } catch (error: any) {
-      setError(error.message);
-      setBusy(false);
-    }
   };
 
   /** The step's one button: raise the device's sheet, and hand the door what it answers. */
@@ -265,9 +225,10 @@ const LoginComponent: React.FC = () => {
       </Helmet>
       <AuthLayout title='Log in'>
         {message && (
-          // The message seat: one inset above the fields, on a quiet ground, announced politely.
-          // The ground is the palette's selected tint, a plain color — the hover wash is nothing
-          // at all where no pointer hovers, and the sentence then stood inset on no ground.
+          // The message place: one inset above the fields, on a quiet ground, announced politely. Its
+          // ground is the theme's selected wash, a plain color every theme has, so it is there at rest on
+          // every pointer (a theme may paint `action.hover` only where a pointer hovers, so that a tap
+          // never leaves a hover stuck on a phone).
           <Typography
             role='status'
             sx={{
@@ -284,40 +245,14 @@ const LoginComponent: React.FC = () => {
             {message}
           </Typography>
         )}
-        <form onSubmit={onSubmit} noValidate>
-          {/* 'username' (not 'email'): this is the credential identifier password managers
-              fill from the saved login; type='email' still gives the email keyboard. */}
-          <AuthTextField
-            label='Email'
-            name='email'
-            onChange={() => clearFieldError('email')}
-            error={fieldErrors.email}
-            type='email'
-            autoComplete='username'
-            disabled={busy}
-          />
-          <AuthTextField
-            label='Password'
-            name='password'
-            onChange={() => clearFieldError('password')}
-            error={fieldErrors.password}
-            password
-            autoComplete='current-password'
-            disabled={busy}
-          />
-          <AuthFormError message={error} />
-          <AuthButton busy={busy}>Log in</AuthButton>
-        </form>
+        {/* The app's root, loaded anew under the session the log-in made (LoginForm). */}
+        <LoginForm destination='/' />
         <Box sx={{ display: 'flex', justifyContent: 'center', mt: 3 }}>
-          <Link href={`/${uiRoutes.auth.forgotPassword}`} underline='hover' sx={quietLinkSx}>
-            Forgot password?
-          </Link>
+          <AuthQuietLink href={`/${uiRoutes.auth.forgotPassword}`}>Forgot password?</AuthQuietLink>
         </Box>
         {accountLine && (
           <Box sx={{ display: 'flex', justifyContent: 'center' }}>
-            <Link href={accountLine.href} underline='hover' sx={quietLinkSx}>
-              {accountLine.words}
-            </Link>
+            <AuthQuietLink href={accountLine.href}>{accountLine.words}</AuthQuietLink>
           </Box>
         )}
       </AuthLayout>

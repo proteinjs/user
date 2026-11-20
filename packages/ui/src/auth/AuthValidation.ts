@@ -1,5 +1,5 @@
+import { NOT_AN_EMAIL_ADDRESS_SENTENCE, PasswordPolicy } from '@proteinjs/user';
 import { emailRegex } from '@proteinjs/util';
-import { PasswordPolicy } from '@proteinjs/user';
 
 /** A user-readable message per invalid field, keyed by the field's form name. */
 export type AuthFieldErrors<F extends string> = { [K in F]?: string };
@@ -34,13 +34,16 @@ export class AuthValidation {
     return AuthValidation.outcome(errors);
   }
 
-  /** @param invited invited users don't enter an email (the invite token carries it) */
+  /**
+   * Without an invite the form asks an email and a password and nothing else. With an invite (the invite token
+   * carries the email) it asks a name, a password and the password again.
+   */
   static signup(
     fields: { name: string; email: string; password: string; confirmPassword: string },
     invited: boolean
   ): AuthFieldErrors<'name' | 'email' | 'password' | 'confirmPassword'> | undefined {
     const errors: AuthFieldErrors<'name' | 'email' | 'password' | 'confirmPassword'> = {};
-    if (!fields.name.trim()) {
+    if (invited && !fields.name.trim()) {
       errors.name = 'Enter your name';
     }
 
@@ -48,7 +51,7 @@ export class AuthValidation {
       if (!fields.email.trim()) {
         errors.email = 'Enter your email';
       } else if (!emailRegex.test(fields.email.trim())) {
-        errors.email = 'Enter a valid email address';
+        errors.email = NOT_AN_EMAIL_ADDRESS_SENTENCE;
       }
     }
 
@@ -56,7 +59,7 @@ export class AuthValidation {
       errors.password = 'Enter a password';
     } else if (PasswordPolicy.tooShort(fields.password)) {
       errors.password = PasswordPolicy.tooShort(fields.password);
-    } else if (fields.password !== fields.confirmPassword) {
+    } else if (invited && fields.password !== fields.confirmPassword) {
       errors.confirmPassword = 'Passwords do not match';
     }
 
