@@ -11,6 +11,7 @@ import { AuthFormError } from '../auth/AuthFormError';
 import { AuthApi, SignInSecondStep, SignInSecondStepAnswer } from '../auth/AuthApi';
 import { AuthFormFields } from '../auth/AuthFormFields';
 import { AuthFieldErrors, AuthValidation } from '../auth/AuthValidation';
+import { SignInPageFacts } from '../auth/SignInPageFacts';
 import { AuthPageProducts } from '../auth/AuthPageProduct';
 
 type LoginField = 'email' | 'password';
@@ -59,6 +60,18 @@ const quietLinkSx = {
 } as const;
 
 /**
+ * The line under "Forgot password?" that says how to get an account: the sign-up page where the page
+ * says sign-up is open; the product's own line (AuthPageProduct) where it is closed; none when closed and
+ * no product registered one.
+ */
+function newAccountLine(): { words: string; href: string } | undefined {
+  if (SignInPageFacts.signupOpen()) {
+    return { words: 'New here? Create your account', href: `/${uiRoutes.auth.signup}` };
+  }
+  return AuthPageProducts.registered()?.signupClosedLine;
+}
+
+/**
  * The login page. A person types an address and a password; for most accounts that is all of it.
  * For an account that must use a passkey the door answers a second step instead of a session, and
  * the page changes in place: the title, the address just typed and ONE button, whose tap raises
@@ -92,8 +105,7 @@ const LoginComponent: React.FC = () => {
   // called on one side of a choice.
   const arrival = arrivalMessage(useLocation().state);
   const message = returnedWith ?? arrival;
-  // The product's own line under "Forgot password?" (AuthPageProduct), read at render; none registered, no line.
-  const productLine = AuthPageProducts.registered()?.signupClosedLine;
+  const accountLine = newAccountLine();
   /**
    * The tap whose outcome the page is waiting for, while one is out — held as the handle that
    * cancels its request. Leaving the step cancels and forgets it, and a tap that is no longer this
@@ -296,10 +308,10 @@ const LoginComponent: React.FC = () => {
             Forgot password?
           </Link>
         </Box>
-        {productLine && (
+        {accountLine && (
           <Box sx={{ display: 'flex', justifyContent: 'center' }}>
-            <Link href={productLine.href} underline='hover' sx={quietLinkSx}>
-              {productLine.words}
+            <Link href={accountLine.href} underline='hover' sx={quietLinkSx}>
+              {accountLine.words}
             </Link>
           </Box>
         )}
