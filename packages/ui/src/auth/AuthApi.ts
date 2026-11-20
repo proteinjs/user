@@ -4,6 +4,7 @@ import {
   PasskeyRegistration,
   PasskeyRequestOptions,
   UserSignup,
+  VerifyEmailState,
   routes,
 } from '@proteinjs/user';
 
@@ -37,6 +38,12 @@ type SignInDoorAnswer =
   | { says: 'open' }
   | { says: 'step'; secondStep: SignInSecondStep; line?: string }
   | { says: 'neither'; line?: string };
+
+/**
+ * What a sign-up form without an invite sends for the product's check: its hidden field (`website`, which no
+ * person sees or reaches) and the product's timing token when the product gives one.
+ */
+export type SignupCheckFields = { website: string; formToken?: string };
 
 /**
  * The auth flows' server calls, in one place so the pages hold presentation only.
@@ -77,12 +84,13 @@ export class AuthApi {
   /**
    * Signs up AND establishes the session in the same request (auto-login): on resolve the
    * caller navigates straight into the app — no bounce through the login form. Invited users
-   * pass the invite `token` and no email (the invite carries it).
+   * pass the invite `token` and no email (the invite carries it). A sign-up without an invite also
+   * carries what its form holds for the product's check (`SignupCheckFields`).
    */
-  async signup(user: UserSignup, inviteToken?: string): Promise<void> {
+  async signup(user: UserSignup, inviteToken?: string, checkFields?: SignupCheckFields): Promise<void> {
     const response = await this.send(routes.signup.path, {
       method: routes.signup.method,
-      body: JSON.stringify({ ...user, token: inviteToken }),
+      body: JSON.stringify({ ...user, token: inviteToken, ...checkFields }),
       redirect: 'follow',
       headers: { 'Content-Type': 'application/json' },
     });
@@ -189,6 +197,32 @@ export class AuthApi {
     });
     if (response.status !== 200) {
       throw new Error(await this.reason(response, 'Failed to reset password'));
+    }
+  }
+
+  /**
+   * Asks the route to confirm the address from the token a mailed link carried, and resolves with what
+   * it answered (`VerifyEmailState`) for the page to follow.
+   */
+  async confirmEmail(token: string): Promise<VerifyEmailState> {
+    const response = await this.send(`${routes.verifyEmail.path}?token=${encodeURIComponent(token)}`, {
+      method: routes.verifyEmail.method,
+    });
+    const body = await response.json();
+    return body.state;
+  }
+
+  /** Ends the session. The caller decides where the person goes next. */
+  async logout(): Promise<void> {
+    const response = await this.send(routes.logout.path, {
+      method: routes.logout.method,
+      redirect: 'follow',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    });
+    if (response.status != 200) {
+      throw new Error(`Failed to log out`);
     }
   }
 
