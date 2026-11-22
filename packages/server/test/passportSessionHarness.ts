@@ -36,6 +36,10 @@ export type PassportRequest = {
  * `regenerate` REPLACES `request.session` with a fresh session (new id, no passport state), so
  * the bind provably lands on the post-regeneration session. Each `save` records the session's
  * data as JSON — what the store would write — so a suite reads what passport's save committed.
+ *
+ * The request says its body is JSON, as every client of the log-in and sign-up routes sends it
+ * (user-ui AuthApi); those routes read no other kind (`JsonBody`). A case that sends another kind
+ * passes its own `content-type` among `extra.headers`.
  */
 export const createPassportRequest = async (extra: Record<string, unknown> = {}): Promise<PassportRequest> => {
   const events: SessionEvent[] = [];
@@ -46,7 +50,10 @@ export const createPassportRequest = async (extra: Record<string, unknown> = {})
     done(null, user);
   });
 
-  const request: any = { ...extra };
+  const request: any = {
+    ...extra,
+    headers: { 'content-type': 'application/json', ...(extra.headers as Record<string, unknown> | undefined) },
+  };
   const makeSession = (): any => ({
     regenerate: (done: (err?: unknown) => void) => {
       events.push('regenerate');
