@@ -43,6 +43,16 @@ export type User = SourceRecord & {
    */
   emailVerificationToken?: string | null;
   emailVerificationTokenExpiration?: Moment | null;
+  /**
+   * True on an account that was asked to confirm its email address as it was made: one made
+   * unconfirmed where the product asks for the confirmation (@proteinjs/user-server
+   * `EmailConfirmation`). Written once, by the one place an account's row is made
+   * (`Signup.createAccount`), and by nothing after. Null on every other account: one made before the
+   * product asked, one made confirmed (an invite's), one made where no product asks. Only an account
+   * marked here is ever held back until its address is confirmed, so rows that existed need no
+   * backfill (the `status`/`machine` null-default convention).
+   */
+  emailConfirmationAsked?: boolean | null;
   /** Role names from the roles catalog (see `RolesCatalog`). Written ONLY by the Roles service. */
   roles: string[];
   /**
@@ -127,6 +137,8 @@ export class UserTable extends Table<User> {
      * `password` (PasswordHasher is its one writer), the reset and verification token pairs
      * (MailedToken's) — and `email` (the session's key and the sign-in identity; changed only
      * through UserAccountAdmin, which un-verifies it) are auth material no RPC may set.
+     * `emailConfirmationAsked` is written only as an account is made (`Signup.createAccount`): no
+     * account that exists is marked as asked, or unmarked, through the generic RPC path.
      */
     serviceProtectedColumns: [
       'roles',
@@ -140,6 +152,7 @@ export class UserTable extends Table<User> {
       'emailVerificationToken',
       'emailVerificationTokenExpiration',
       'email',
+      'emailConfirmationAsked',
     ],
   };
   /**
@@ -176,6 +189,8 @@ export class UserTable extends Table<User> {
     emailVerificationTokenExpiration: new DateTimeColumn('email_verification_token_expiration', {
       ui: { hidden: true },
     }),
+    // Written as an account is made, server write path only: hidden like the verification pair.
+    emailConfirmationAsked: new BooleanColumn('email_confirmation_asked', { ui: { hidden: true } }),
     /**
      * Typed array in the `role_list` column. The legacy comma-string `roles` column (STRING(255))
      * is still physically present on databases that predate the cutover — Spanner cannot retype
