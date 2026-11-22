@@ -1,4 +1,4 @@
-import { getDbAsSystem, Reference } from '@proteinjs/db';
+import { getDbAsSystem, QueryBuilderFactory, Reference } from '@proteinjs/db';
 import {
   SendInviteResponse,
   ResendEmailVerificationResponse,
@@ -93,13 +93,26 @@ export const getDefaultInviteConfigFactory = (): DefaultInviteConfigFactory => {
  * hand out a session for an account the caller didn't just create. The response body stays
  * identical either way (existence is reported to the mailbox owner by email, not the caller).
  * 'startedOver' is a waiting account this sign-up took over (`createAccount`): the route
- * establishes the caller's session as for an account just made.
+ * establishes the caller's session as for an account just made. With either of those two, `stored` is
+ * the password as the account's row holds it once this sign-up wrote it: what the session the route
+ * makes is held to (`PasswordSession`).
  */
 export type CreateUserResult = {
-  outcome: 'created' | 'exists' | 'startedOver';
   /** The account email, lowercased — resolved from the invite when a token was provided. */
   email: string;
+} & AccountWrite;
+
+/** What an account is made from (`Signup.createAccount`): the password as typed, hashed there. */
+type NewAccount = {
+  name: string;
+  email: string;
+  password: string;
+  emailVerified: boolean;
+  invitedBy: User['invitedBy'];
 };
+
+/** What writing an account answers: `stored` is the password as the row holds it once this write made or replaced it. */
+type AccountWrite = { outcome: 'exists' } | { outcome: 'created' | 'startedOver'; stored: string };
 
 export class Signup implements SignupService {
   public serviceMetadata = {
@@ -113,14 +126,18 @@ export class Signup implements SignupService {
           return UserAuth.hasPermission(USER_PERMISSIONS.users);
         }
 
-        // The re-send and the question on coming back are the session's own account's: each reads
-        // the account of the session's address and nobody else's. For a session that carries an
-        // address, never a visitor: where a product holds an unconfirmed account back, its session
-        // answers as nobody (UserAuth.isLoggedIn is false) and these two are what it can still ask.
-        if (methodName === 'resendEmailVerification' || methodName === 'emailConfirmationState') {
+        // The re-send is the session's own account's: it reads the account of the session's address
+        // and nobody else's. For a session that carries an address, never a visitor: where a product
+        // holds an unconfirmed account back, its session answers as nobody (UserAuth.isLoggedIn is
+        // false) and the re-send is what it can still ask for.
+        if (methodName === 'resendEmailVerification') {
           return new EmailConfirmation().sessionAddress() !== undefined;
         }
 
+        // The rest is anyone's to ask: the pre-submit initialization, and the question on coming back
+        // (emailConfirmationState). That question too reads the account of the session's address and
+        // nobody else's, and a request with no session is answered nobody with no read: so a waiting
+        // screen whose session has ended somewhere else since it was painted learns it by asking.
         return true;
       },
     },
@@ -157,14 +174,14 @@ export class Signup implements SignupService {
     const config = this.signupConfirmationEmailConfig();
     const emailSender = new EmailSender();
 
-    const creation = await this.createAccount({
+    const creation = await this.writeAccount({
       name: user.name ?? '',
       email,
       password: user.password,
       emailVerified: invite ? true : false, // because we retrieved the email from the invite record
       invitedBy: invite ? invite.invitedBy : null,
     });
-    if (creation === 'exists') {
+    if (creation.outcome === 'exists') {
       logger.error({
         message: `User with this email already exists`,
         obj: { account: new RequestDigests().account(email) },
@@ -189,10 +206,10 @@ export class Signup implements SignupService {
       // that cannot be sent does not fail the sign-up: the account exists, and its screen re-sends.
       await this.mailVerificationLink(await db.get(tables.User, { email }));
       logger.info({
-        message: creation === 'startedOver' ? `Started a waiting account over` : `Created user`,
+        message: creation.outcome === 'startedOver' ? `Started a waiting account over` : `Created user`,
         obj: { account: new RequestDigests().account(email) },
       });
-      return { outcome: creation, email };
+      return { ...creation, email };
     }
 
     // An invited address was proved by the invite mail; a plain sign-up's welcome carries the
@@ -215,7 +232,7 @@ export class Signup implements SignupService {
       }
     }
     logger.info({ message: `Created user`, obj: { account: new RequestDigests().account(email) } });
-    return { outcome: 'created', email };
+    return { ...creation, email };
   }
 
   /**
@@ -260,7 +277,9 @@ export class Signup implements SignupService {
    * The question the confirmation's screen asks when it comes back to the front: does this session's
    * account still wait for its address to be confirmed? `waiting` while it is held back; `confirmed`
    * once the session answers as its account (the link was opened, here or elsewhere); `nobody` when
-   * the session has no account to answer as.
+   * the session has no account to answer as, or the request carries no session at all (it has ended
+   * since the screen was painted: by a log-out elsewhere, by its age, or by a sign-up that started
+   * the account over).
    */
   async emailConfirmationState(): Promise<EmailConfirmationStateResponse> {
     if (await new EmailConfirmation().waitingAccount()) {
@@ -470,14 +489,17 @@ export class Signup implements SignupService {
    *
    * 'startedOver' is the mandatory email confirmation's answer for an address held by an account
    * that still waits (`existsOrStartsOver`): the account is now this caller's, as if just made.
+   *
+   * An account made unconfirmed where the product asks for the email confirmation is written as asked
+   * to confirm (`EmailConfirmation.asksOfNew`, the row's `emailConfirmationAsked`): the one place that
+   * mark is written, so the confirmation is asked only of accounts made while the product asks.
    */
-  async createAccount(account: {
-    name: string;
-    email: string;
-    password: string;
-    emailVerified: boolean;
-    invitedBy: User['invitedBy'];
-  }): Promise<'created' | 'exists' | 'startedOver'> {
+  async createAccount(account: NewAccount): Promise<'created' | 'exists' | 'startedOver'> {
+    return (await this.writeAccount(account)).outcome;
+  }
+
+  /** `createAccount`, answering also the password as the row holds it once this write made or replaced it. */
+  private async writeAccount(account: NewAccount): Promise<AccountWrite> {
     const email = account.email.toLowerCase();
     if (getMachineAccounts().some((machineAccount) => machineAccount.email === email)) {
       throw new Error(`This address can't be registered.`);
@@ -495,6 +517,7 @@ export class Signup implements SignupService {
         email,
         password,
         emailVerified: account.emailVerified,
+        emailConfirmationAsked: new EmailConfirmation().asksOfNew(account) ? true : null,
         roles: [],
         invitedBy: account.invitedBy,
       });
@@ -504,7 +527,7 @@ export class Signup implements SignupService {
       }
       throw error;
     }
-    return 'created';
+    return { outcome: 'created', stored: password };
   }
 
   /**
@@ -540,23 +563,44 @@ export class Signup implements SignupService {
    * abandoned sign-up never blocks the person who really has the address, and nothing needs sweeping.
    * A confirmed account, a deactivated one, and every create that is not such a sign-up (an invite's,
    * the dev log-in's) are answered 'exists'.
+   *
+   * THE ACCOUNT IS WRITTEN ONLY WHILE IT STILL WAITS: the write carries that as its own condition
+   * (`whileItStillWaits`), the way a mailed link is used up by one conditional write (`MailedToken`).
+   * An address confirmed since this sign-up read the account has an account like any other: it is
+   * answered 'exists' too, and its password, its name and its sessions stand as they were.
    */
   private async existsOrStartsOver(
     held: User,
     account: { name: string; password: string; emailVerified: boolean }
-  ): Promise<'exists' | 'startedOver'> {
+  ): Promise<AccountWrite> {
     if (account.emailVerified || held.status === 'deactivated' || !new EmailConfirmation().holdsBack(held)) {
-      return 'exists';
+      return { outcome: 'exists' };
     }
 
     const db = getDbAsSystem();
-    await db.update(tables.User, {
-      id: held.id,
-      name: account.name,
-      password: await new PasswordHasher().hash(account.password),
-    });
+    const password = await new PasswordHasher().hash(account.password);
+    const startedOver = await db.update(tables.User, { name: account.name, password }, this.whileItStillWaits(held));
+    if (startedOver === 0) {
+      return { outcome: 'exists' };
+    }
+
     await db.delete(tables.Session, { userEmail: held.email });
-    return 'startedOver';
+    return { outcome: 'startedOver', stored: password };
+  }
+
+  /**
+   * The account's own row, and only while its address is not confirmed: anything but `true` is not
+   * confirmed (`EmailConfirmation.holdsBack`), so a mark that is false and one that was never written
+   * both match.
+   */
+  private whileItStillWaits(account: User) {
+    return new QueryBuilderFactory()
+      .getQueryBuilder(tables.User)
+      .condition({ field: 'id', operator: '=', value: account.id })
+      .or([
+        { field: 'emailVerified', operator: '=', value: false },
+        { field: 'emailVerified', operator: 'IS NULL' },
+      ]);
   }
 
   /**
@@ -667,7 +711,7 @@ export class Signup implements SignupService {
 
     const token = await verification.mint(user);
     try {
-      await this.emailVerificationLink(user.email, this.verifyEmailLink(token));
+      await this.emailVerificationLink(user, this.verifyEmailLink(token));
     } catch (error: any) {
       logger.error({
         message: `Failed to send the email verification mail`,
@@ -683,13 +727,13 @@ export class Signup implements SignupService {
   }
 
   /**
-   * The mail that carries a confirm link: where the product asks for the email confirmation, the
-   * confirmation's own mail (emails/EmailConfirmationLinkEmailConfig); else the welcome-shaped mail
-   * with the link, through the sign-up's config, as before.
+   * The mail that carries `user`'s confirm link: where the email confirmation is asked of the account
+   * (`EmailConfirmation.isAskedOf`), the confirmation's own mail (emails/EmailConfirmationLinkEmailConfig);
+   * else the welcome-shaped mail with the link, through the sign-up's config, as before.
    */
-  private async emailVerificationLink(email: string, link: string): Promise<void> {
-    if (!new EmailConfirmation().isRequired()) {
-      await this.emailWelcome(new EmailSender(), email, this.signupConfirmationEmailConfig(), {
+  private async emailVerificationLink(user: User, link: string): Promise<void> {
+    if (!new EmailConfirmation().isAskedOf(user)) {
+      await this.emailWelcome(new EmailSender(), user.email, this.signupConfirmationEmailConfig(), {
         verifyEmailLink: link,
       });
       return;
@@ -697,7 +741,7 @@ export class Signup implements SignupService {
 
     const config = getDefaultEmailConfirmationLinkEmailConfigFactory().getConfig();
     const { text, html } = config.getEmailContent(link);
-    await new EmailSender().sendEmail({ to: email, subject: config.subject, text, html });
+    await new EmailSender().sendEmail({ to: user.email, subject: config.subject, text, html });
   }
 
   /** A fresh verification token on the account's row, with the confirm link that carries it. */
