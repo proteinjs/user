@@ -1,0 +1,10 @@
+{
+  "branch": "chore/floors-for-a-tables-own-choice-1203",
+  "packages": [
+    "server",
+    "ui",
+    "user"
+  ],
+  "suites": [],
+  "removes": []
+}
