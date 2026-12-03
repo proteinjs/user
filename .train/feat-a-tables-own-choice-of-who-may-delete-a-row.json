@@ -12,7 +12,7 @@
   "removes": [],
   "section": {
     "heading": "## User library — A shared table can choose that a row attached to a scope is deleted with write access",
-    "text": "- **A table's own choice of who deletes an attached row.** A shared table can set one option so that a row attached to a scope is deleted by a caller who holds write on that scope, while a scope root is still deleted only with admin or owner, and a table that leaves the option out keeps the rule it had.",
+    "text": "- **A table's own choice of who deletes an attached row.** A shared table can set one option so that a caller with write on a scope deletes a row attached to it, while a scope root still needs admin or owner; a table that leaves the option out keeps its rule.",
     "smoke": [
       "- In a product whose table sets the option, as a person who may write a scope and not administer it, delete a row attached to that scope: the row is gone. Delete the scope's own row: it stands."
     ]
