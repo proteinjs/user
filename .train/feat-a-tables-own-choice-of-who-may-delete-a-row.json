@@ -1,0 +1,21 @@
+{
+  "branch": "feat/a-tables-own-choice-of-who-may-delete-a-row",
+  "packages": ["user"],
+  "suites": [
+    "packages/user/test/AccessGrantWellFormed.test.ts",
+    "packages/user/test/CapabilityEnforcement.test.ts",
+    "packages/user/test/ClientRootCreationBootstrap.test.ts",
+    "packages/user/test/SharedRecord.test.ts",
+    "packages/user/test/SharedRecordDuplicateModuleState.test.ts",
+    "packages/user/test/SharedRecordNoPrincipal.test.ts"
+  ],
+  "removes": [],
+  "section": {
+    "heading": "## User library — A shared table can choose that a row attached to a scope is deleted with write access",
+    "text": "- **A table's own choice of who deletes an attached row.** A shared table can set one option so that a row attached to a scope is deleted by a caller who holds write on that scope, while a scope root is still deleted only with admin or owner, and a table that leaves the option out keeps the rule it had.",
+    "smoke": [
+      "- In a product whose table sets the option, as a person who may write a scope and not administer it, delete a row attached to that scope: the row is gone. Delete the scope's own row: it stands."
+    ]
+  },
+  "notes": "SharedRecord's options gain writersDeleteAttachedRows (packages/user/src/SharedRecord.ts). Left out, a table's delete rule is as it was: admin or owner on the row's permission source, for every row. Set, a row attached to a scope is also reached by the delete of a caller who holds write on that scope, the level an insert of the same row asks, and a scope root (a row that is its own permission source, in its own table) is reached as before. The delete tells the two apart by leaving out every row whose own id is among the resources the caller holds write on, so no scope root is reached by the choice; an attached row that a grant of the caller's also names by its own id is left out with them. In a table whose scopes are rows of another table no row is a scope root, so write on its scope reaches every row. Reads, writes, inserts and the refusal by name of a delete by one id are unchanged. One function is exported with it, addScopeRootDeleteAccess, which adds to a query what a delete of a scope root asks (admin or owner), for a caller that must know who may end a scope where its table's delete rule reaches further. Four cases join the capability suite. A change of who a delete reaches: read by the security review before it ships. This library is published first, before any library whose table sets the option. Held: nothing landed or published."
+}
