@@ -230,15 +230,8 @@ const LoginComponent: React.FC = () => {
               data-signin-link='other-account'
               onClick={() => leaveStep()}
               underline='hover'
-              sx={{
-                fontFamily: 'inherit',
-                fontSize: '0.875rem',
-                lineHeight: 1.5,
-                color: 'text.secondary',
-                // 44px touch target without visual bulk.
-                py: '13px',
-                px: 2,
-              }}
+              // A link drawn as a button: the button's own font and line height give way to the page's.
+              sx={{ ...quietLinkSx, fontFamily: 'inherit', lineHeight: 1.5 }}
             >
               {WORDS.otherAccount}
             </Link>
