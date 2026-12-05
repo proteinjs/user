@@ -1,11 +1,6 @@
 {
-  "branch": "feat/admin-passkeys-part-9",
-  "packages": [
-    "auth",
-    "server",
-    "ui",
-    "user"
-  ],
+  "branch": "feat/admins-sign-in-with-a-passkey",
+  "packages": ["auth", "server", "ui", "user"],
   "suites": [
     "packages/auth/test/UserAuth.test.ts",
     "packages/server/test/AccessGrantPrincipalReference.integration.test.ts",
