@@ -3,6 +3,25 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.26.0](https://github.com/proteinjs/user/compare/@proteinjs/user@1.25.2...@proteinjs/user@1.26.0) (2026-12-03)
+
+
+### Features
+
+* **user:** a shared table can choose that a row attached to a scope is deleted with write access ([de3b8b6](https://github.com/proteinjs/user/commit/de3b8b6d4f0769a2ec116b25cc1501314a0c2fc6))
+
+
+
+
+
+## [1.25.2](https://github.com/proteinjs/user/compare/@proteinjs/user@1.25.1...@proteinjs/user@1.25.2) (2026-11-25)
+
+**Note:** Version bump only for package @proteinjs/user
+
+
+
+
+
 ## [1.25.1](https://github.com/proteinjs/user/compare/@proteinjs/user@1.25.0...@proteinjs/user@1.25.1) (2026-10-29)
 
 

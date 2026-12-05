@@ -1,6 +1,6 @@
 {
   "name": "@proteinjs/user-server",
-  "version": "1.28.1",
+  "version": "1.28.3",
   "description": "User server components",
   "publishConfig": {
     "access": "public"
@@ -22,15 +22,15 @@
     "test": "jest --runInBand --passWithNoTests"
   },
   "dependencies": {
-    "@proteinjs/db": "^1.59.1",
-    "@proteinjs/db-file": "^1.11.3",
+    "@proteinjs/db": "^1.63.2",
+    "@proteinjs/db-file": "^1.12.0",
     "@proteinjs/email-server": "^1.5.0",
     "@proteinjs/logger": "^1.2.0",
     "@proteinjs/reflection": "^1.2.2",
-    "@proteinjs/server": "^3.12.1",
+    "@proteinjs/server": "^3.12.2",
     "@proteinjs/server-api": "^3.6.0",
     "@proteinjs/service": "^1.10.0",
-    "@proteinjs/user": "^1.25.1",
+    "@proteinjs/user": "^1.26.0",
     "@proteinjs/util": "^1.6.2",
     "@proteinjs/util-node": "^1.11.2",
     "@simplewebauthn/server": "14.0.3",
@@ -43,7 +43,7 @@
     "sharp": "0.33.4"
   },
   "devDependencies": {
-    "@proteinjs/db-driver-spanner": "^1.36.5",
+    "@proteinjs/db-driver-spanner": "^1.38.3",
     "@proteinjs/reflection-build": "^2.1.1",
     "@types/jest": "29.5.5",
     "@types/node": "14.0.13",

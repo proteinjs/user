@@ -11,6 +11,7 @@ import { AuthFormError } from '../auth/AuthFormError';
 import { AuthApi, SignInSecondStep, SignInSecondStepAnswer } from '../auth/AuthApi';
 import { AuthFormFields } from '../auth/AuthFormFields';
 import { AuthFieldErrors, AuthValidation } from '../auth/AuthValidation';
+import { AuthPageProducts } from '../auth/AuthPageProduct';
 
 type LoginField = 'email' | 'password';
 
@@ -49,6 +50,14 @@ const WORDS = {
   unavailable: 'Passkeys aren’t available here. Log in from another browser or device.',
 };
 
+/** The quiet links under the form: 0.875rem in the secondary text color, a 44px tap target without visual bulk. */
+const quietLinkSx = {
+  fontSize: '0.875rem',
+  color: 'text.secondary',
+  py: '13px',
+  px: 2,
+} as const;
+
 /**
  * The login page. A person types an address and a password; for most accounts that is all of it.
  * For an account that must use a passkey the door answers a second step instead of a session, and
@@ -83,6 +92,8 @@ const LoginComponent: React.FC = () => {
   // called on one side of a choice.
   const arrival = arrivalMessage(useLocation().state);
   const message = returnedWith ?? arrival;
+  // The product's own line under "Forgot password?" (AuthPageProduct), read at render; none registered, no line.
+  const productLine = AuthPageProducts.registered()?.signupClosedLine;
   /**
    * The tap whose outcome the page is waiting for, while one is out — held as the handle that
    * cancels its request. Leaving the step cancels and forgets it, and a tap that is no longer this
@@ -288,20 +299,17 @@ const LoginComponent: React.FC = () => {
           <AuthButton busy={busy}>Log in</AuthButton>
         </form>
         <Box sx={{ display: 'flex', justifyContent: 'center', mt: 3 }}>
-          <Link
-            href={`/${uiRoutes.auth.forgotPassword}`}
-            underline='hover'
-            sx={{
-              fontSize: '0.875rem',
-              color: 'text.secondary',
-              // 44px touch target without visual bulk.
-              py: '13px',
-              px: 2,
-            }}
-          >
+          <Link href={`/${uiRoutes.auth.forgotPassword}`} underline='hover' sx={quietLinkSx}>
             Forgot password?
           </Link>
         </Box>
+        {productLine && (
+          <Box sx={{ display: 'flex', justifyContent: 'center' }}>
+            <Link href={productLine.href} underline='hover' sx={quietLinkSx}>
+              {productLine.words}
+            </Link>
+          </Box>
+        )}
       </AuthLayout>
     </>
   );
