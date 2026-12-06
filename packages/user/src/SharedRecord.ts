@@ -25,8 +25,6 @@ import { tables } from './tables/tables';
 
 /** Levels that satisfy a WRITE capability on a permission source (read ⊂ write ⊂ admin ⊂ owner). */
 const WRITE_ACCESS_LEVELS: AccessGrant['accessLevel'][] = ['write', 'admin', 'owner'];
-/** Levels that satisfy a DELETE of a row, held on its permission source. */
-const DELETE_ACCESS_LEVELS: AccessGrant['accessLevel'][] = ['admin', 'owner'];
 
 /** Levels that satisfy a DELETE of a scope root: ending a scope is its admins' and its owners'. */
 const SCOPE_ROOT_DELETE_ACCESS_LEVELS: AccessGrant['accessLevel'][] = ['admin', 'owner'];
@@ -117,43 +115,6 @@ async function callerHasWriteAccess(
 }
 
 /**
- * The permission sources, among the rows of `sourceTableName`, on which the CURRENT caller holds one
- * of `levels`: the grants subquery the row rule is written with (`addToQuery`), and the one an
- * update's own conditions are narrowed with when it names another source for a row that is its own
- * (`onBeforeUpdate`). `on` names the table and operation asked, for the no-principal refusal.
- */
-function sourcesTheCallerHolds(
-  levels: AccessGrant['accessLevel'][],
-  sourceTableName: string,
-  on: { table: string; operation: string }
-): QueryBuilder {
-  const subQuery = new QueryBuilder(tables.AccessGrant.name);
-  subQuery.select({
-    fields: ['resource'],
-  });
-
-  subQuery.condition({
-    field: 'principal',
-    operator: '=',
-    value: requirePrincipal(on.table, on.operation),
-  });
-
-  subQuery.condition({
-    field: 'accessLevel',
-    operator: 'IN',
-    value: levels,
-  });
-
-  subQuery.condition({
-    field: 'resourceTable',
-    operator: '=',
-    value: sourceTableName,
-  });
-
-  return subQuery;
-}
-
-/**
  * Does the CURRENT caller hold admin or owner on the given permission source? The caller's own
  * grants, read as SYSTEM, as {@link callerHasWriteAccess} reads them. Asked after a write that
  * matched nothing, to say why by name (`onZeroRowFilteredWrite`); the rule itself is in the
@@ -168,7 +129,7 @@ async function callerHoldsAdminOrOwner(
   qb.condition({ field: 'principal', operator: '=', value: requirePrincipal(on.table, on.operation) });
   qb.condition({ field: 'resource', operator: '=', value: permissionSourceId });
   qb.condition({ field: 'resourceTable', operator: '=', value: permissionSourceTableName });
-  qb.condition({ field: 'accessLevel', operator: 'IN', value: DELETE_ACCESS_LEVELS });
+  qb.condition({ field: 'accessLevel', operator: 'IN', value: SCOPE_ROOT_DELETE_ACCESS_LEVELS });
   return (await getDbAsSystem<AccessGrant>().query(tables.AccessGrant, qb)).length > 0;
 }
 
@@ -426,15 +387,17 @@ const getSharedRecordColumns = ({
       // ON IT. Such a row is the root of a scope: its people reach it by the grants on it, and under
       // another source it answers to that source's grants. So an update that names another source
       // for the row it names adds to its own conditions: the row is the one it was told, and it is
-      // not its own source, or the caller holds on it what a delete of it asks
-      // (`DELETE_ACCESS_LEVELS`). The rule is part of the conditions the update's row is chosen by,
-      // and a row the rule leaves out is not written. Where the update is one statement, the row is
-      // asked and written at once; an update that also writes an encrypted column chooses its row
-      // by a read under the same conditions and writes the row it read. The caller is told by name
-      // where a write that matched nothing is explained (`onZeroRowFilteredWrite`). A row that
-      // takes its permission from another row is a writer's to move, and an update that names the
-      // row itself adds nothing. In a table whose rows take their permission from another table's
-      // rows, no row is its own source: the first rule holds there and the second adds nothing.
+      // not its own source, or the caller holds on it what a delete of a scope root asks
+      // (`SCOPE_ROOT_DELETE_ACCESS_LEVELS`), whatever the table chose for the rows attached to one
+      // (`writersDeleteAttachedRows`). The rule is part of the conditions the update's row is
+      // chosen by, and a row the rule leaves out is not written. Where the update is one statement,
+      // the row is asked and written at once; an update that also writes an encrypted column
+      // chooses its row by a read under the same conditions and writes the row it read. The caller
+      // is told by name where a write that matched nothing is explained (`onZeroRowFilteredWrite`).
+      // A row that takes its permission from another row is a writer's to move, and an update that
+      // names the row itself adds nothing. In a table whose rows take their permission from another
+      // table's rows, no row is its own source: the first rule holds there and the second adds
+      // nothing.
       onBeforeUpdate: async (table, updateObj, runAsSystem, rows) => {
         if (runAsSystem || skipAccessGrantsEnabled()) {
           return;
@@ -481,7 +444,11 @@ const getSharedRecordColumns = ({
           {
             field: 'permissionSource',
             operator: 'IN',
-            value: sourcesTheCallerHolds(DELETE_ACCESS_LEVELS, sourceTable, { table: table.name, operation: 'update' }),
+            value: resourcesGrantedAt(
+              requirePrincipal(table.name, 'update'),
+              SCOPE_ROOT_DELETE_ACCESS_LEVELS,
+              sourceTable
+            ),
           },
         ]);
       },
