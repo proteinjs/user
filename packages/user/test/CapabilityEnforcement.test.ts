@@ -7,6 +7,7 @@ import {
   getDb,
   getDbAsSystem,
   ObjectColumn,
+  QueryBuilder,
   QueryBuilderFactory,
   Reference,
   ReferenceArray,
@@ -17,6 +18,7 @@ import {
 } from '@proteinjs/db';
 import { KnexDriver } from '@proteinjs/db-driver-knex';
 import {
+  addScopeRootDeleteAccess,
   getSharedDb,
   getSharedDbAsSystem,
   setSkipAccessGrants,
@@ -109,10 +111,46 @@ export class SharedNoteTable extends Table<SharedNote> {
   );
 }
 
+export interface ChoosingItem extends SharedRecord {
+  name: string;
+}
+
+/** A shared table that chooses `writersDeleteAttachedRows`. Its rows' scopes are rows of this same table. */
+export class ChoosingItemTable extends Table<ChoosingItem> {
+  name = 'user_test_choosing_item';
+  auth: Table<ChoosingItem>['auth'] = {
+    db: { all: 'authenticated' },
+    service: { all: 'authenticated' },
+  };
+  columns = withSharedRecordColumns<ChoosingItem>(
+    { name: new StringColumn('name') },
+    { writersDeleteAttachedRows: true }
+  );
+}
+
+export interface ChoosingNote extends SharedRecord {
+  text: string;
+}
+
+/** A shared table that chooses it too, and whose rows' scopes are rows of ANOTHER table: the one above. */
+export class ChoosingNoteTable extends Table<ChoosingNote> {
+  name = 'user_test_choosing_note';
+  auth: Table<ChoosingNote>['auth'] = {
+    db: { all: 'authenticated' },
+    service: { all: 'authenticated' },
+  };
+  columns = withSharedRecordColumns<ChoosingNote>(
+    { text: new StringColumn('text') },
+    { permissionSourceTableName: 'user_test_choosing_item', writersDeleteAttachedRows: true }
+  );
+}
+
 const dbDriver = new KnexDriver({ host: 'localhost', user: 'root', password: '', dbName: 'test' });
 const userRepo = new UserRepo();
 const sharedItemTable = new SharedItemTable() as Table<SharedItem>;
 const sharedNoteTable = new SharedNoteTable() as Table<SharedNote>;
+const choosingItemTable = new ChoosingItemTable() as Table<ChoosingItem>;
+const choosingNoteTable = new ChoosingNoteTable() as Table<ChoosingNote>;
 
 const dropTable = async (table: Table<any>) => {
   if (await dbDriver.getKnex().schema.withSchema(dbDriver.getDbName()).hasTable(table.name)) {
@@ -147,6 +185,8 @@ describe('Sharing capability enforcement floor', () => {
       tables.AccessInvite,
       sharedItemTable,
       sharedNoteTable,
+      choosingItemTable,
+      choosingNoteTable,
     ];
     (SourceRepository.get() as any).objectCache['@proteinjs/user-auth/AuthenticatedUserRepo'] = [userRepo];
 
@@ -163,6 +203,8 @@ describe('Sharing capability enforcement floor', () => {
   beforeEach(async () => {
     await dbDriver.getTableManager().loadTable(sharedItemTable);
     await dbDriver.getTableManager().loadTable(sharedNoteTable);
+    await dbDriver.getTableManager().loadTable(choosingItemTable);
+    await dbDriver.getTableManager().loadTable(choosingNoteTable);
     await dbDriver.getTableManager().loadTable(tables.AccessGrant);
     await dbDriver.getTableManager().loadTable(tables.AccessInvite);
   });
@@ -170,6 +212,8 @@ describe('Sharing capability enforcement floor', () => {
   afterEach(async () => {
     await dropTable(sharedItemTable);
     await dropTable(sharedNoteTable);
+    await dropTable(choosingItemTable);
+    await dropTable(choosingNoteTable);
     await dropTable(new AccessGrantTable());
     await dropTable(new AccessInviteTable());
   });
@@ -952,5 +996,161 @@ describe('Sharing capability enforcement floor', () => {
     expect(count).toBe(1);
     const persisted = await getSharedDbAsSystem().get(sharedItemTable, { id: item.id });
     expect(persisted?.name).toBe('system edit');
+  });
+
+  // ————————————————————————————————— WHO DELETES A ROW ATTACHED TO A SCOPE —————————————————————————————————
+  //
+  // `writersDeleteAttachedRows` (SharedRecord's options): a table's own choice. Left out, a delete reaches a row
+  // only for a caller who holds admin or owner on the row's permission source, whatever the row is. Chosen, a row
+  // ATTACHED to a scope is also reached for a caller who holds write on that scope, and a SCOPE ROOT is reached as
+  // before. Every outcome below is a row read back as the system.
+
+  /** A grant written as the system: the level `userIndex` holds on a scope that is a row of `sourceTable`. */
+  const grantOn = async (
+    userIndex: number,
+    sourceTable: Table<any>,
+    resourceId: string,
+    accessLevel: AccessGrant['accessLevel']
+  ) => {
+    await getDbAsSystem().insert(tables.AccessGrant, {
+      principal: new Reference('user', users[userIndex].id),
+      resource: new Reference(sourceTable.name, resourceId),
+      resourceTable: sourceTable.name,
+      accessLevel,
+    });
+  };
+
+  /** What a query that names no id asks for: every row attached to this scope, the scope's own row among them. */
+  const everyRowOfTheScope = <T extends SharedRecord>(table: Table<T>, scopeId: string) =>
+    new QueryBuilderFactory()
+      .getQueryBuilder(table)
+      .condition({ field: 'permissionSource', operator: '=', value: scopeId as any });
+
+  const refusalOf = async (attempt: () => Promise<unknown>): Promise<string | undefined> => {
+    try {
+      await attempt();
+      return undefined;
+    } catch (error: any) {
+      return error?.name;
+    }
+  };
+
+  it('ATTACHED ROWS: a table that makes no choice keeps its rule, and a write holder deletes neither an attached row nor the scope root', async () => {
+    runAs(0);
+    const root = await getSharedDbAsSystem().insert(sharedItemTable, { name: 'root' });
+    const attached = await getSharedDbAsSystem().insert(sharedItemTable, {
+      name: 'attached',
+      permissionSource: new Reference(sharedItemTable.name, root.id),
+      permissionSourceTable: sharedItemTable.name,
+    } as Partial<SharedItem> as SharedItem);
+    await grantOn(1, sharedItemTable, root.id, 'write');
+
+    runAs(1);
+    expect(await getSharedDb().delete(sharedItemTable, { id: attached.id })).toBe(0);
+    expect(await getSharedDb().delete(sharedItemTable, everyRowOfTheScope(sharedItemTable, root.id))).toBe(0);
+
+    const standing = await getSharedDbAsSystem().query(sharedItemTable, everyRowOfTheScope(sharedItemTable, root.id));
+    expect(standing.map((row) => row.name).sort()).toEqual(['attached', 'root']);
+  });
+
+  it('ATTACHED ROWS: a table that chooses writersDeleteAttachedRows lets a write holder delete a row attached to the scope, by its id and by a query that names no id, and never the scope root; a read holder deletes nothing; the owner still deletes the root', async () => {
+    runAs(0);
+    const root = await getSharedDbAsSystem().insert(choosingItemTable, { name: 'root' });
+    const attach = async (name: string) =>
+      await getSharedDbAsSystem().insert(choosingItemTable, {
+        name,
+        permissionSource: new Reference(choosingItemTable.name, root.id),
+        permissionSourceTable: choosingItemTable.name,
+      } as Partial<ChoosingItem> as ChoosingItem);
+    const first = await attach('first');
+    await attach('second');
+    await attach('third');
+    // A row attached to the scope that is ALSO named by a grant of the write holder's own: the choice leaves it to
+    // the rule a scope root has, because a row whose own id is among the caller's grants is never reached by it.
+    const granted = await attach('named by a grant');
+    await grantOn(1, choosingItemTable, root.id, 'write');
+    await grantOn(1, choosingItemTable, granted.id, 'write');
+    await grantOn(2, choosingItemTable, root.id, 'read');
+    const names = async () =>
+      (await getSharedDbAsSystem().query(choosingItemTable, everyRowOfTheScope(choosingItemTable, root.id)))
+        .map((row) => row.name)
+        .sort();
+
+    // A read holder: refused by name for a row by its id, and a query that names no id reaches nothing.
+    runAs(2);
+    expect(await refusalOf(() => getSharedDb().delete(choosingItemTable, { id: first.id }))).toBe('RecordAccessError');
+    expect(await getSharedDb().delete(choosingItemTable, everyRowOfTheScope(choosingItemTable, root.id))).toBe(0);
+    expect(await names()).toEqual(['first', 'named by a grant', 'root', 'second', 'third']);
+
+    // A write holder: the attached row by its id, and never the scope root by its id.
+    runAs(1);
+    expect(await getSharedDb().delete(choosingItemTable, { id: first.id })).toBe(1);
+    expect(await getSharedDb().delete(choosingItemTable, { id: root.id })).toBe(0);
+    expect(await names()).toEqual(['named by a grant', 'root', 'second', 'third']);
+
+    // A write holder, by a query that names no id: every attached row it may reach, and never the scope root.
+    expect(await getSharedDb().delete(choosingItemTable, everyRowOfTheScope(choosingItemTable, root.id))).toBe(2);
+    expect(await names()).toEqual(['named by a grant', 'root']);
+
+    // The owner: the rule a scope root has is as it was.
+    runAs(0);
+    expect(await getSharedDb().delete(choosingItemTable, { id: granted.id })).toBe(1);
+    expect(await getSharedDb().delete(choosingItemTable, { id: root.id })).toBe(1);
+    expect(await names()).toEqual([]);
+  });
+
+  it('ATTACHED ROWS: a table that chooses it and whose scopes are rows of another table lets a write holder on the scope delete its rows; a read holder deletes nothing; the scope stands', async () => {
+    runAs(0);
+    const root = await getSharedDbAsSystem().insert(choosingItemTable, { name: 'root' });
+    const note = async (text: string) =>
+      await getSharedDbAsSystem().insert(choosingNoteTable, {
+        text,
+        permissionSource: new Reference(choosingItemTable.name, root.id),
+      } as Partial<ChoosingNote> as ChoosingNote);
+    const first = await note('first');
+    await note('second');
+    await grantOn(1, choosingItemTable, root.id, 'write');
+    await grantOn(2, choosingItemTable, root.id, 'read');
+    const texts = async () =>
+      (await getSharedDbAsSystem().query(choosingNoteTable, everyRowOfTheScope(choosingNoteTable, root.id)))
+        .map((row) => row.text)
+        .sort();
+
+    runAs(2);
+    expect(await refusalOf(() => getSharedDb().delete(choosingNoteTable, { id: first.id }))).toBe('RecordAccessError');
+    expect(await getSharedDb().delete(choosingNoteTable, everyRowOfTheScope(choosingNoteTable, root.id))).toBe(0);
+    expect(await texts()).toEqual(['first', 'second']);
+
+    runAs(1);
+    expect(await getSharedDb().delete(choosingNoteTable, { id: first.id })).toBe(1);
+    expect(await getSharedDb().delete(choosingNoteTable, everyRowOfTheScope(choosingNoteTable, root.id))).toBe(1);
+    expect(await texts()).toEqual([]);
+    expect((await getSharedDbAsSystem().get(choosingItemTable, { id: root.id }))?.name).toBe('root');
+  });
+
+  it('ATTACHED ROWS: what a delete of a scope root asks is handed out on its own, and it is admin or owner whatever the table chose', async () => {
+    runAs(0);
+    const root = await getSharedDbAsSystem().insert(choosingItemTable, { name: 'root' });
+    const attached = await getSharedDbAsSystem().insert(choosingItemTable, {
+      name: 'attached',
+      permissionSource: new Reference(choosingItemTable.name, root.id),
+      permissionSourceTable: choosingItemTable.name,
+    } as Partial<ChoosingItem> as ChoosingItem);
+    await grantOn(1, choosingItemTable, root.id, 'write');
+    /** How many of the rows named are reached under the scope root's own rule, counted as the system. */
+    const reachedUnderTheRootsRule = async (ids: string[]) => {
+      const qb = new QueryBuilder<ChoosingItem>(choosingItemTable.name).condition({
+        field: 'id',
+        operator: 'IN',
+        value: ids as any,
+      });
+      await addScopeRootDeleteAccess(qb);
+      return await getDbAsSystem().getRowCount(choosingItemTable, qb);
+    };
+
+    runAs(1);
+    expect(await reachedUnderTheRootsRule([root.id, attached.id])).toBe(0);
+    runAs(0);
+    expect(await reachedUnderTheRootsRule([root.id, attached.id])).toBe(2);
   });
 });
