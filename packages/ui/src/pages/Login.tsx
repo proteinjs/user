@@ -22,8 +22,8 @@ type LoginField = 'email' | 'password';
  * above the fields. The state key is this page's API; anything that is not a non-empty string is no
  * message.
  *
- * Where the sign-in should land travels separately, in the URL's query string (`?returnTo=<path>`,
- * `ReturnTo`): state is lost on a reload of the page, the query is not.
+ * Where the sign-in should land travels separately, in the URL's fragment (`#returnTo=<path>`,
+ * `ReturnTo`): state is lost on a reload of the page, the fragment is not.
  */
 export type LoginLocationState = { message?: string };
 
@@ -48,8 +48,10 @@ const LoginComponent: React.FC = () => {
   const message = arrivalMessage(location.state);
   // The product's own line under "Forgot password?" (AuthPageProduct), read at render; none registered, no line.
   const productLine = AuthPageProducts.registered()?.signupClosedLine;
-  // Where a successful sign-in lands: the same-origin path the URL asked for, else home.
-  const landing = ReturnTo.landing(location.search);
+  // Where a successful sign-in lands: the same-origin path the URL's fragment asked for, else home.
+  // The links below to forgot password and the product's line leave it behind on purpose: each
+  // starts a flow of its own that does not end in a sign-in on this page.
+  const landing = ReturnTo.landing(location.hash);
 
   const clearFieldError = (name: LoginField) =>
     setFieldErrors((errors) => (errors[name] ? { ...errors, [name]: undefined } : errors));

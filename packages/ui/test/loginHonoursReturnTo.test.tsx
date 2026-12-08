@@ -2,10 +2,10 @@
  * @jest-environment jsdom
  * @jest-environment-options {"customExportConditions": ["node", "node-addons"]}
  *
- * A successful sign-in lands where the login URL's `?returnTo=` asked — when that is a same-origin
- * path — and on home otherwise.
+ * A successful sign-in lands where the login URL's `#returnTo=` asked — when that is a same-origin
+ * path — and on home otherwise. The return address rides the fragment, so no server is handed it.
  *
- * The class this pins down: a page that needs a session sent the person to `/login?returnTo=<its
+ * The class this pins down: a page that needs a session sent the person to `/login#returnTo=<its
  * own address>`, and the login page landed every sign-in on `/`. The person signed in to open one
  * thing and had to find it again.
  *
@@ -73,7 +73,7 @@ afterEach(async () => {
   delete (global as any).fetch;
 });
 
-/** Renders the login page at `url` — the query string is what the page reads its return-to from. */
+/** Renders the login page at `url` — the fragment is what the page reads its return-to from. */
 async function renderLogin(url: string) {
   const Login = loginPage.component;
   await act(async () => {
@@ -115,7 +115,7 @@ function landing(): string {
 
 describe('a sign-in honours the login URL’s returnTo', () => {
   it('lands on the same-origin path the URL asked for, query and all', async () => {
-    await renderLogin(`/login?returnTo=${encodeURIComponent(RETURN_TO)}`);
+    await renderLogin(`/login#returnTo=${encodeURIComponent(RETURN_TO)}`);
     await signIn();
     expect(landing()).toBe(RETURN_TO);
   });
@@ -125,7 +125,7 @@ describe('a sign-in honours the login URL’s returnTo', () => {
       .fn()
       .mockResolvedValueOnce({ status: 200, statusText: 'OK', json: async () => ({ error: 'Wrong password' }) })
       .mockResolvedValueOnce({ status: 200, statusText: 'OK', json: async () => ({}) });
-    await renderLogin(`/login?returnTo=${encodeURIComponent(RETURN_TO)}`);
+    await renderLogin(`/login#returnTo=${encodeURIComponent(RETURN_TO)}`);
     await signIn();
     expect(container.textContent).toContain('Wrong password');
     expect(locationSpy.replace).not.toHaveBeenCalled();
@@ -138,7 +138,13 @@ describe('a sign-in honours the login URL’s returnTo', () => {
     ['a protocol-relative URL', '//evil.example/steal'],
     ['a javascript: value', 'javascript:alert(document.cookie)'],
   ])('refuses %s — it lands on home', async (_case, value) => {
-    await renderLogin(`/login?returnTo=${encodeURIComponent(value)}`);
+    await renderLogin(`/login#returnTo=${encodeURIComponent(value)}`);
+    await signIn();
+    expect(landing()).toBe('/');
+  });
+
+  it('reads the return address from the fragment only: a returnTo in the query lands on home', async () => {
+    await renderLogin(`/login?returnTo=${encodeURIComponent(RETURN_TO)}`);
     await signIn();
     expect(landing()).toBe('/');
   });
