@@ -2,5 +2,12 @@
   "branch": "feat/a-scoped-rows-cascade-keeps-to-its-own-scope",
   "packages": ["user"],
   "suites": ["packages/user/"],
-  "removes": []
+  "removes": [],
+  "section": {
+    "heading": "## Data — a scoped row’s delete removes the rows of its own scope",
+    "text": "- **A scoped row’s delete keeps to its own scope.** The rows removed along with a deleted row are the ones in that row’s own scope.",
+    "smoke": [
+      "- About 2 minutes, NOT RUN: delete a space of yours. Expect: it leaves your list of spaces, and every other space opens with its thoughts and chats as before."
+    ]
+  }
 }
