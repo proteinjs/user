@@ -13,5 +13,12 @@
     "packages/user/test/sessionTableAuth.test.ts",
     "packages/user/test/tablesAuth.test.ts"
   ],
-  "removes": []
+  "removes": [],
+  "section": {
+    "heading": "## Sharing — a record moves to a place its mover may write",
+    "text": "- **A shared record moves to a place its mover may write.** A record is moved under another one when the person moving it may write there.",
+    "smoke": [
+      "- About 1 minute, NOT RUN: cut a few lines from one thought of yours and paste them into another, then reload both. Expect: the lines are in the second thought and gone from the first."
+    ]
+  }
 }
