@@ -13,5 +13,12 @@
     "packages/user/test/sessionTableAuth.test.ts",
     "packages/user/test/tablesAuth.test.ts"
   ],
-  "removes": []
+  "removes": [],
+  "section": {
+    "heading": "## Sharing — a share link’s invite is kept by the services that make and accept links",
+    "text": "- **An access invite is kept by its own services.** The row behind a share link is written and read by the services that make and accept links.",
+    "smoke": [
+      "- About 2 minutes, NOT RUN, two accounts: share a thought by link from one account and accept the link in the other. Expect: the thought opens for the second account, and the first sees that person on the thought."
+    ]
+  }
 }
