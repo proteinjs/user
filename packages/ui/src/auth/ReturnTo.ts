@@ -2,9 +2,10 @@
  * Where a successful sign-in lands.
  *
  * A page that sends a person to sign in (a link that needs a session before it can open) may
- * name the place to come back to as `?returnTo=<path>` on the login URL. The query string is the
- * keeper: the value survives a reload of the login page and the sign-in's own round trip without
- * any state the page would have to carry itself.
+ * name the place to come back to as `#returnTo=<path>` on the login URL. The return address rides
+ * the fragment, so no server is handed it, and it still survives a reload of the login page and the
+ * sign-in's own round trip without any state the page would have to carry itself. The query string
+ * is not read for it.
  *
  * The value is honoured ONLY as a same-origin path — the site's own address space, never a way
  * off it. The rule, in full:
@@ -19,7 +20,7 @@
  * the raw value.
  */
 export class ReturnTo {
-  /** The query parameter a page sets on the login URL to name where the sign-in should land. */
+  /** The fragment parameter a page sets on the login URL to name where the sign-in should land. */
   static readonly PARAM = 'returnTo';
   /** The landing when nothing (safe) was asked for. */
   static readonly HOME = '/';
@@ -29,9 +30,9 @@ export class ReturnTo {
    */
   private static readonly PROBE_ORIGIN = 'https://same-origin.invalid';
 
-  /** The landing for a login page whose URL carries `search` (its `?…` query string). */
-  static landing(search: string): string {
-    const value = new URLSearchParams(search).get(ReturnTo.PARAM);
+  /** The landing for a login page whose URL carries `hash` (its `#…` fragment, the `#` optional). */
+  static landing(hash: string): string {
+    const value = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash).get(ReturnTo.PARAM);
     if (value === null) {
       return ReturnTo.HOME;
     }
