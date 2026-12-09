@@ -1,0 +1,29 @@
+{
+  "branch": "fix/a-session-that-is-ended-stays-ended",
+  "packages": ["server"],
+  "suites": [
+    "packages/server/test/AccountDeletion.integration.test.ts",
+    "packages/server/test/DbSessionStore.integration.test.ts",
+    "packages/server/test/DevLogin.test.ts",
+    "packages/server/test/DevLoginBootstrapAdmin.test.ts",
+    "packages/server/test/DevLoginBootstrapRoles.test.ts",
+    "packages/server/test/DevLoginStaleCookieFirstHit.test.ts",
+    "packages/server/test/EstablishSessionRuntimeContract.test.ts",
+    "packages/server/test/InitiatePasswordReset.test.ts",
+    "packages/server/test/LoginThrottle.integration.test.ts",
+    "packages/server/test/NoAddressesInLogs.integration.test.ts",
+    "packages/server/test/SharedThrottleWindows.integration.test.ts",
+    "packages/server/test/SignupGuardSeam.test.ts",
+    "packages/server/test/SignupRace.integration.test.ts",
+    "packages/server/test/SignupRoute.test.ts"
+  ],
+  "removes": [],
+  "section": {
+    "heading": "## Sign-in — a session that is ended stays ended",
+    "text": "- **Signing out holds.** A session that is ended, by a sign-out or by anything else that ends an account’s sessions, stays ended even while a page of it is still loading.",
+    "smoke": [
+      "- About 2 minutes, NOT RUN: sign in, open the app in a second tab, sign out in the first tab, then use the second tab. Expect: the second tab is signed out, and signing in again works at the first try.",
+      "- About 1 minute, NOT RUN: sign up as a new person. Expect: you land in the app signed in."
+    ]
+  }
+}
