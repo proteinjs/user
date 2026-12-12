@@ -38,7 +38,10 @@ import { SourceRepository } from '@proteinjs/reflection';
 import { Session } from '@proteinjs/server-api';
 import { routes, tables } from '@proteinjs/user';
 import { DbSessionStore } from '../src/authentication/DbSessionStore';
+import { login } from '../src/routes/login';
 import { signup } from '../src/routes/signup';
+import { AccountDeletion } from '../src/services/AccountDeletion';
+import { productAsksForConfirmation } from './emailConfirmationHarness';
 import { UserServerTestEnvironment } from './UserServerTestEnvironment';
 
 const testEnv = new UserServerTestEnvironment();
@@ -327,6 +330,149 @@ describe('the session store behind the real session machinery', () => {
     expect(refused.status).toBe(500);
     expect(await sessionIdsOf(address)).toEqual([]);
     expect(await whoIs(refused.cookie)).toBeNull();
+  });
+
+  /**
+   * A session made on a password stands only while the account holds that password (`PasswordSession`),
+   * in each order of a sign-up that starts a waiting account over beside a sign-up or a log-in that is
+   * still at work; and a session whose account cannot be read back is ended. The product asks for the
+   * email confirmation here, so an account made by a sign-up waits and a second sign-up for its address
+   * starts it over. The group's server and helpers above are used as they stand.
+   */
+  describe('a session made on a password, beside a sign-up that starts a waiting account over', () => {
+    beforeAll(() => {
+      productAsksForConfirmation(true);
+    });
+
+    afterAll(() => {
+      productAsksForConfirmation(false);
+    });
+
+    /**
+     * Holds the sign-up of `address` with `password` where its route is done and its answer is not sent,
+     * then lets every later request answer at once. Resolves with the held point and the answer to come.
+     */
+    async function signUpHeldBeforeItsAnswer(
+      address: string,
+      password: string
+    ): Promise<{ point: Held; answer: Promise<Answer> }> {
+      const point = held();
+      beforeItsAnswer = point;
+      const answer = signUp(address, password);
+      await point.arrived;
+      beforeItsAnswer = undefined;
+      return { point, answer };
+    }
+
+    it('a sign-up that starts the account over before a sign-up whose session row could not be written has sent its answer leaves its own session the only one', async () => {
+      const address = 'started.over.before.the.failure.answers@test.local';
+      const write = theFirstSessionWriteFails(new Error('the session table is away'));
+      let first: Answer;
+      let second: Answer;
+      try {
+        // The first sign-up's route is done and its answer is not sent: the second runs whole there.
+        const failing = await signUpHeldBeforeItsAnswer(address, 'pw-first-1');
+        second = await signUp(address, 'pw-second-2');
+        failing.point.release();
+        first = await failing.answer;
+      } finally {
+        write.restore();
+      }
+
+      expect(write.failed()).toBe(true);
+      expect(await sessionIdsOf(address)).toEqual([second.sid]);
+      expect(await whoIs(first.cookie)).toBeNull();
+      expect(await whoIs(second.cookie)).toBe(address);
+      expect(first.status).toBe(500);
+      expect([second.status, second.body]).toEqual([200, '{}']);
+    });
+
+    it('a sign-up that starts a waiting account over ends the session of an earlier sign-up for the address that has not finished answering', async () => {
+      const address = 'not.finished.answering@test.local';
+      // The first sign-up has made its session and has not sent its answer: the second runs whole there.
+      const earlier = await signUpHeldBeforeItsAnswer(address, 'pw-first-1');
+      const second = await signUp(address, 'pw-second-2');
+      earlier.point.release();
+      const first = await earlier.answer;
+
+      expect([first.status, first.body]).toEqual([200, '{}']);
+      expect([second.status, second.body]).toEqual([200, '{}']);
+      expect(await sessionIdsOf(address)).toEqual([second.sid]);
+      expect(await whoIs(first.cookie)).toBeNull();
+      expect(await whoIs(second.cookie)).toBe(address);
+    });
+
+    it("a log-in whose password was judged before a sign-up started the account over ends signed out, answered as a log-in whose password is not the account's", async () => {
+      const address = 'judged.before@test.local';
+      // The group's server hands every POST to the sign-up route; one to the log-in's path goes on to the log-in route.
+      const signUpRoute = signup.onRequest;
+      const routed = jest
+        .spyOn(signup, 'onRequest')
+        .mockImplementation(async (request: any, response: any) =>
+          request.url === routes.login.path
+            ? await login.onRequest(request, response)
+            : await signUpRoute(request, response)
+        );
+      const logIn = (password: string) => ask(routes.login.path, { body: { email: address, password } });
+      // The log-in has judged its password and has not made its session: the sign-up runs whole there.
+      const afterTheJudgment = AccountDeletion.prototype.cancelPendingDeletion;
+      const judged = held();
+      const afterJudging = jest
+        .spyOn(AccountDeletion.prototype, 'cancelPendingDeletion')
+        .mockImplementationOnce(async function (this: AccountDeletion, email: string) {
+          await judged.wait();
+          return await afterTheJudgment.call(this, email);
+        });
+      let refusal: { error?: string };
+      let again: Answer;
+      let loggedIn: Answer;
+      try {
+        await signUp(address, 'pw-first-1');
+        // A log-in whose password is not the account's is refused at the judgment, before the point held above.
+        refusal = JSON.parse((await logIn('not-the-password')).body);
+        expect(refusal.error).toBeTruthy();
+
+        const loggingIn = logIn('pw-first-1');
+        await judged.arrived;
+        again = await signUp(address, 'pw-second-2');
+        judged.release();
+        loggedIn = await loggingIn;
+      } finally {
+        afterJudging.mockRestore();
+        routed.mockRestore();
+      }
+
+      expect(JSON.parse(loggedIn.body)).toEqual(refusal);
+      expect(await sessionIdsOf(address)).toEqual([again.sid]);
+      expect(await whoIs(loggedIn.cookie)).toBeNull();
+      expect(await whoIs(again.cookie)).toBe(address);
+    });
+
+    it('a session whose account cannot be read back once it is made is ended: the sign-up fails and leaves no session', async () => {
+      const address = 'not.read.back@test.local';
+      const read = Db.prototype.get;
+      let failed = false;
+      const reads = jest.spyOn(Db.prototype, 'get').mockImplementation(async function (this: Db, ...args: any[]) {
+        // The first read of an account once this account's session has its row.
+        if (!failed && args[0].name === tables.User.name && (await sessionIdsOf(address)).length > 0) {
+          failed = true;
+          throw new Error('the account table is away');
+        }
+        return await (read as (...args: any[]) => Promise<any>).apply(this, args);
+      });
+
+      let answer: Answer;
+      try {
+        answer = await signUp(address, 'pw-not-read-1');
+      } finally {
+        reads.mockRestore();
+      }
+
+      expect(failed).toBe(true);
+      expect(answer.status).toBe(500);
+      expect(await sessionIdsOf(address)).toEqual([]);
+      expect(await whoIs(answer.cookie)).toBeNull();
+    });
   });
 
   // ── The server, and its client ─────────────────────────────────────────────
