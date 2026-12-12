@@ -1,3 +1,4 @@
+import { SourceRepository } from '@proteinjs/reflection';
 import { PasskeyCeremonies } from '../src/passkeys/PasskeyCeremonies';
 
 /**
@@ -113,5 +114,33 @@ describe('PasskeyCeremonies', () => {
     expect(await ceremonies.register(CREATION)).toEqual({ status: 'unavailable' });
     expect(get).not.toHaveBeenCalled();
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it('where the product says a passkey cannot start here a page knows it at once, with no wait and no sheet asked for; with no word from the product the browser’s own answer stands, and a product’s yes makes no passkey where the browser has none', () => {
+    const get = jest.fn();
+    const create = jest.fn();
+    device({ get, create });
+    const ceremonies = new PasskeyCeremonies();
+    const registered = (SourceRepository.get() as unknown as { objectCache: Record<string, unknown[]> }).objectCache;
+    const PRODUCT = '@proteinjs/user/PasskeySupport';
+    try {
+      // No registration at all (the graph holds no such type), then one that registered nothing.
+      expect(ceremonies.canStartHere()).toBe(true);
+      registered[PRODUCT] = [];
+      expect(ceremonies.canStartHere()).toBe(true);
+
+      registered[PRODUCT] = [{ canStartHere: () => false }];
+      expect(ceremonies.canStartHere()).toBe(false);
+
+      registered[PRODUCT] = [{ canStartHere: () => true }];
+      expect(ceremonies.canStartHere()).toBe(true);
+      platform.PublicKeyCredential = undefined;
+      expect(ceremonies.canStartHere()).toBe(false);
+
+      expect(get).not.toHaveBeenCalled();
+      expect(create).not.toHaveBeenCalled();
+    } finally {
+      delete registered[PRODUCT];
+    }
   });
 });

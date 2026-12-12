@@ -4,6 +4,7 @@ import type {
   PublicKeyCredentialRequestOptionsJSON,
   RegistrationResponseJSON,
 } from '@simplewebauthn/browser';
+import { PasskeySupports } from './PasskeySupport';
 
 /** What a device's passkey sheet takes to create a passkey, as JSON — the form the server sends it in. */
 export type PasskeyCreationOptions = PublicKeyCredentialCreationOptionsJSON;
@@ -52,6 +53,19 @@ export class PasskeyCeremonies {
   async supported(): Promise<boolean> {
     const { browserSupportsWebAuthn } = await import('@simplewebauthn/browser');
     return browserSupportsWebAuthn();
+  }
+
+  /**
+   * Whether a passkey can start here, answered at once: for a page that shows a passkey act only
+   * where one can start, and must know it at its first paint. It is the browser's own answer (the
+   * one `supported` asks for) and, where the product registered its word (`PasskeySupport`), that
+   * word too: a product whose own shell cannot run a ceremony says so.
+   */
+  canStartHere(): boolean {
+    // Loaded inside the method, as every use of the browser library here is, and with no await:
+    // the answer is read while a page renders.
+    const { browserSupportsWebAuthn } = require('@simplewebauthn/browser') as typeof import('@simplewebauthn/browser');
+    return browserSupportsWebAuthn() && (PasskeySupports.registered()?.canStartHere() ?? true);
   }
 
   /** Create a passkey: raises the device's sheet for `options` and resolves to how it ended. */
