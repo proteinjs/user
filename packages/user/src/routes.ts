@@ -1,5 +1,13 @@
 export const routes: { [name: string]: { path: string; method: 'get' | 'post' | 'put' | 'patch' | 'delete' } } = {
   login: { path: '/user/login', method: 'post' },
+  /**
+   * Logs a person in with a passkey alone, with nothing typed (user-server src/routes/passkeyLogin.ts).
+   * One path, two bodies: an empty body begins and answers `{ options }` for the device's sheet; a
+   * body `{ passkey }` carries the sheet's answer and answers `{}` once the session is open,
+   * `{ ending }` (a name from a closed list, which the page puts into words) or `{ error }` (the
+   * log-in's own sentence). It answers 404 where the product has not turned passkeys on for everyone.
+   */
+  passkeyLogin: { path: '/user/passkey-login', method: 'post' },
   signup: { path: '/user/signup', method: 'post' },
   initiatePasswordReset: { path: '/user/initiate-password-reset', method: 'post' },
   executePasswordReset: { path: '/user/execute-password-reset', method: 'post' },
