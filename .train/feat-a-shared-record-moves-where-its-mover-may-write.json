@@ -1,0 +1,14 @@
+{
+  "branch": "feat/a-shared-record-moves-where-its-mover-may-write",
+  "packages": ["user"],
+  "suites": ["packages/user/"],
+  "removes": [],
+  "section": {
+    "heading": "## Sharing — a record moves to a place its mover may write",
+    "text": "- **A shared record moves to a place its mover may write.** A record is moved under another one when the person moving it may write there.",
+    "smoke": [
+      "- About 1 minute, NOT RUN: cut a few lines from one thought of yours and paste them into another, then reload both. Expect: the lines are in the second thought and gone from the first."
+    ]
+  },
+  "notes": "CUT AGAIN from feat/a-shared-record-moves-to-a-source-its-mover-may-write (075287d0): its own two files of the user package as that tip holds them (src/SharedRecord.ts, test/CapabilityEnforcement.test.ts), one plain commit under its three commits' messages, on fix/an-access-invites-row-is-kept-by-its-own-services-r2 (d0a6dffc), which it stands on; then the database library's floors, derived by land floors (@proteinjs/db ^1.64.1, db-file ^1.12.2, db-driver-spanner ^1.39.1, db-ui ^1.21.28, db-driver-knex ^1.16.21; three package files and their three locks; eight lock entries moved, all the database library's). RUN on those versions from the registry: the user package installed from its lock and built, 12 suites and 65 cases green in 4 s. On database 1.64.0 one case of that suite was red (test/SharedRecordNoPrincipal.test.ts), whatever branch stood there; 1.64.1 answers it. COST: no suite added or changed by the re-cut."
+}
