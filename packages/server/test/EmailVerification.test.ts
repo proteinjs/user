@@ -15,8 +15,11 @@ import moment from 'moment';
  *   is 'expired' with the flag unchanged; an unknown, malformed or missing token is 'invalid';
  *   no answer names an address;
  * - the signed-in account's re-send mints a fresh pair (the earlier link stops working) and sends
- *   one mail; inside the gap it sends nothing and the pair stands; a verified account gets
- *   `{ sent: false }` and no mail.
+ *   one mail; inside the gap it sends nothing and the pair stands; a verified account gets no mail;
+ *   each time nothing is sent the answer says why;
+ * - where the product asks for the confirmation, what a session whose account waits can still reach of
+ *   its own account: the re-send, the question on coming back, and the fact its page carries; and the
+ *   link confirms only in the account's own session, ends no session, and sends the welcome once.
  * The mail transport and the config are doubled at the module boundary (SignupRoute.test.ts
  * pattern) — the config double records every context it is handed; the db stays real.
  */
@@ -44,16 +47,22 @@ jest.mock('@proteinjs/email-server', () => ({
 
 import { getDbAsSystem, Reference } from '@proteinjs/db';
 import { SourceRepository } from '@proteinjs/reflection';
-import { tables, uiRoutes, User } from '@proteinjs/user';
+import { Session } from '@proteinjs/server-api';
+import { SIGN_IN_PAGE_FACTS_SCRIPT_KEY, tables, uiRoutes, User, UserAuth, UserRepo } from '@proteinjs/user';
 import { EmailVerificationToken } from '../src/authentication/EmailVerificationToken';
+import { userCache } from '../src/authorization/userCache';
 import { verifyEmail } from '../src/routes/verifyEmail';
+import { SignInPageFactsScript } from '../src/scripts/SignInPageFactsScript';
 import { EMAIL_VERIFICATION_RESEND_GAP_MINUTES, Signup } from '../src/services/Signup';
+import { DbTraffic } from './DbTraffic';
+import { CONFIRMATION_MAIL, productAsksForConfirmation, requestFrom } from './emailConfirmationHarness';
 import { UserServerTestEnvironment } from './UserServerTestEnvironment';
 
 const testEnv = new UserServerTestEnvironment();
 
 type ObjectCache = { objectCache: Record<string, unknown[]> };
 type RouteOutcome = { status?: number; body?: { state?: string } };
+type MailedTokenInternals = { spend(...args: unknown[]): Promise<boolean> };
 
 const TOKEN_SHAPE = /^[0-9a-f]{64}$/;
 const EXPECTED_LIFETIME_DAYS = 7;
@@ -105,6 +114,13 @@ const invokeVerify = async (query: Record<string, unknown>): Promise<RouteOutcom
   };
   await verifyEmail.onRequest({ query } as never, response as never);
   return outcome;
+};
+
+/** Runs the page's script as the page runs it, against the page's `proteinjs` object, and reads the sign-in pages' facts back. */
+const factsWritten = async (): Promise<unknown> => {
+  const proteinjs: Record<string, unknown> = {};
+  new Function('proteinjs', await new SignInPageFactsScript().script())(proteinjs);
+  return proteinjs[SIGN_IN_PAGE_FACTS_SCRIPT_KEY];
 };
 
 /** Moves an account's last mint back past the re-send gap, so only the flag can refuse. */
@@ -242,7 +258,7 @@ describe('email verification after sign-up', () => {
 
     // Inside the gap: no mail, the pair stands.
     const tooSoon = await new Signup().resendEmailVerification();
-    expect(tooSoon).toEqual({ sent: false });
+    expect(tooSoon).toEqual({ sent: false, whyNot: 'tooSoon' });
     expect(sendEmail).toHaveBeenCalledTimes(1);
     expect((await userRow(user.email)).emailVerificationToken).toBe(sha256Hex(first));
 
@@ -268,9 +284,9 @@ describe('email verification after sign-up', () => {
     expect(await invokeVerify({ token: first })).toEqual({ status: 200, body: { state: 'invalid' } });
     expect(await invokeVerify({ token: second })).toEqual({ status: 200, body: { state: 'confirmed' } });
 
-    // Verified now: the re-send refuses without a word and sends nothing.
+    // Verified now: the re-send sends nothing and says why.
     const verified = await new Signup().resendEmailVerification();
-    expect(verified).toEqual({ sent: false });
+    expect(verified).toEqual({ sent: false, whyNot: 'alreadyConfirmed' });
     expect(sendEmail).toHaveBeenCalledTimes(2);
     expect((await userRow(user.email)).emailVerificationToken).toBeNull();
   });
@@ -283,7 +299,7 @@ describe('email verification after sign-up', () => {
 
     const failed = await new Signup().resendEmailVerification();
 
-    expect(failed).toEqual({ sent: false });
+    expect(failed).toEqual({ sent: false, whyNot: 'notSent' });
     const withdrawn = await userRow(user.email);
     expect(withdrawn.emailVerificationToken).toBeNull();
     expect(withdrawn.emailVerified).toBe(false);
@@ -292,5 +308,205 @@ describe('email verification after sign-up', () => {
     const retried = await new Signup().resendEmailVerification();
     expect(retried).toEqual({ sent: true });
     expect(await invokeVerify({ token: mailedToken() })).toEqual({ status: 200, body: { state: 'confirmed' } });
+  });
+
+  describe('where the product asks for the confirmation', () => {
+    const REPO_KEY = '@proteinjs/user-auth/AuthenticatedUserRepo';
+
+    beforeAll(() => {
+      productAsksForConfirmation(true);
+      (SourceRepository.get() as unknown as ObjectCache).objectCache[REPO_KEY] = [new UserRepo()];
+    });
+
+    afterAll(() => {
+      productAsksForConfirmation(false);
+      delete (SourceRepository.get() as unknown as ObjectCache).objectCache[REPO_KEY];
+      Session.setData({ sessionId: 'test-session', user: 'guest', data: {} });
+    });
+
+    it("the link confirms only in the account's own session: with no session, or in another account's, it answers log in first and stays usable", async () => {
+      const { user, token } = await signUp('own-session@test.local');
+      const another = await testEnv.createUser({ name: 'Another', email: 'another-account@test.local' });
+
+      await requestFrom(undefined);
+      expect(await invokeVerify({ token })).toEqual({ status: 200, body: { state: 'logInFirst' } });
+      await requestFrom(another.email);
+      expect(await invokeVerify({ token })).toEqual({ status: 200, body: { state: 'logInFirst' } });
+
+      // Nothing was used up, nothing marked, and no welcome went: the one mail is the sign-up's.
+      const untouched = await userRow(user.email);
+      expect(untouched.emailVerified).toBe(false);
+      expect(untouched.emailVerificationToken).toBe(sha256Hex(token));
+      expect(sendEmail).toHaveBeenCalledTimes(1);
+
+      // A link that is unknown, or lapsed, is answered as ever, before any session is asked about.
+      const { user: lapsedUser, token: lapsed } = await signUp('own-session-lapsed@test.local');
+      await getDbAsSystem().update(tables.User, {
+        id: lapsedUser.id,
+        emailVerificationTokenExpiration: moment().subtract(1, 'minute'),
+      });
+      await requestFrom(undefined);
+      expect(await invokeVerify({ token: sha256Hex('never issued') })).toEqual({
+        status: 200,
+        body: { state: 'invalid' },
+      });
+      expect(await invokeVerify({ token: lapsed })).toEqual({ status: 200, body: { state: 'expired' } });
+
+      // In the account's own session the same link confirms.
+      await requestFrom(user.email);
+      expect(await invokeVerify({ token })).toEqual({ status: 200, body: { state: 'confirmed' } });
+      expect((await userRow(user.email)).emailVerified).toBe(true);
+    });
+
+    it('confirming ends no session: a second waiting session of the account answers as itself after it; the welcome goes once, also when the write finds the link already used', async () => {
+      const { user, token } = await signUp('two-sessions@test.local');
+      const db = getDbAsSystem();
+      const expires = moment().add(1, 'day').toDate();
+      for (const sessionId of ['the-confirming-session', 'a-second-waiting-session']) {
+        await db.insert(tables.Session, { sessionId, session: '{}', expires, userEmail: user.email });
+      }
+      expect((await userCache.create('a-second-waiting-session', user.email)).id).toBe('guest');
+      await requestFrom(user.email);
+
+      // The same link in two requests at once: this one's write finds the link already used. It
+      // answers confirmed all the same, and sends no welcome of its own.
+      const lostWrite = jest
+        .spyOn(EmailVerificationToken.prototype as unknown as MailedTokenInternals, 'spend')
+        .mockResolvedValueOnce(false);
+      try {
+        expect(await invokeVerify({ token })).toEqual({ status: 200, body: { state: 'confirmed' } });
+      } finally {
+        lostWrite.mockRestore();
+      }
+      expect(sendEmail).toHaveBeenCalledTimes(1);
+
+      // The request whose write wins: confirmed, and the welcome goes, with no link in it.
+      expect(await invokeVerify({ token })).toEqual({ status: 200, body: { state: 'confirmed' } });
+      expect(sendEmail).toHaveBeenCalledTimes(2);
+      expect(sendEmail.mock.lastCall?.[0]).toMatchObject({ to: user.email, subject: 'Welcome aboard' });
+      expect(newUserContexts).toEqual([undefined]);
+
+      // No session was ended or made: both stand, and the second answers as the account.
+      expect(await db.query(tables.Session, { userEmail: user.email })).toHaveLength(2);
+      expect((await userCache.create('a-second-waiting-session', user.email)).id).toBe(user.id);
+    });
+
+    it("a re-send says sent, too soon, or could not be sent, for the session's own account while it waits", async () => {
+      const { user, token: first } = await signUp('waits-resend@test.local');
+      await requestFrom(user.email);
+      expect(UserAuth.isLoggedIn()).toBe(false);
+
+      // Inside the gap: no mail, and the link in the mailbox stands.
+      expect(await new Signup().resendEmailVerification()).toEqual({ sent: false, whyNot: 'tooSoon' });
+      expect(sendEmail).toHaveBeenCalledTimes(1);
+      expect((await userRow(user.email)).emailVerificationToken).toBe(sha256Hex(first));
+
+      await ageLastMint(user);
+      sendEmail.mockRejectedValueOnce(new Error('transport refused'));
+      expect(await new Signup().resendEmailVerification()).toEqual({ sent: false, whyNot: 'notSent' });
+
+      expect(await new Signup().resendEmailVerification()).toEqual({ sent: true });
+      // The mail is the confirmation's own, never the welcome.
+      expect(sendEmail.mock.lastCall?.[0]).toMatchObject({ to: user.email, subject: CONFIRMATION_MAIL.subject });
+      expect((await userRow(user.email)).emailVerificationToken).toBe(sha256Hex(mailedToken()));
+      expect(mailedToken()).not.toBe(first);
+
+      // A visitor's request reaches no account: nothing is mailed.
+      const mailsSoFar = sendEmail.mock.calls.length;
+      await requestFrom(undefined);
+      await ageLastMint(user);
+      expect(await new Signup().resendEmailVerification()).toEqual({ sent: false, whyNot: 'notSent' });
+      expect(sendEmail).toHaveBeenCalledTimes(mailsSoFar);
+    });
+
+    it('the question on coming back answers waiting, confirmed once the link was opened, and nobody for a session with no account to answer as', async () => {
+      const { user, token } = await signUp('waits-asks@test.local');
+      await requestFrom(user.email);
+      expect(await new Signup().emailConfirmationState()).toEqual({ state: 'waiting' });
+
+      expect(await invokeVerify({ token })).toEqual({ status: 200, body: { state: 'confirmed' } });
+      await requestFrom(user.email);
+      expect(await new Signup().emailConfirmationState()).toEqual({ state: 'confirmed' });
+
+      // An account that waits and is deactivated has no session that answers, waiting or not.
+      const { user: deactivated } = await signUp('waits-deactivated@test.local');
+      await getDbAsSystem().update(tables.User, { id: deactivated.id, status: 'deactivated' });
+      await requestFrom(deactivated.email);
+      expect(await new Signup().emailConfirmationState()).toEqual({ state: 'nobody' });
+    });
+
+    it("a waiting session's page says that it waits and where the link was sent; once confirmed the page says neither and reads no row", async () => {
+      const { user, token } = await signUp('waits-page@test.local');
+      await requestFrom(user.email);
+      expect(await factsWritten()).toEqual({ signupOpen: true, awaitingEmailConfirmation: { sentTo: user.email } });
+
+      expect(await invokeVerify({ token })).toEqual({ status: 200, body: { state: 'confirmed' } });
+      await requestFrom(user.email);
+      const { result, traffic } = await DbTraffic.during(testEnv.spannerDriver, factsWritten);
+      expect(result).toEqual({ signupOpen: true });
+      expect(traffic).toEqual(DbTraffic.NONE);
+
+      await requestFrom(undefined);
+      expect(await factsWritten()).toEqual({ signupOpen: true });
+    });
+
+    it('an account made before the product asked is never shown the confirmation and never asked: its session answers as itself, its page says nothing of waiting, its row stays as it was, and its mail is the one it was', async () => {
+      const db = getDbAsSystem();
+      await db.insert(tables.User, {
+        name: 'Made before',
+        email: 'made-before@test.local',
+        password: 'test',
+        emailVerified: false,
+        roles: [],
+      });
+      const madeBefore = await userRow('made-before@test.local');
+
+      await requestFrom(madeBefore.email);
+      expect(UserAuth.isLoggedIn()).toBe(true);
+      expect(await factsWritten()).toEqual({ signupOpen: true });
+      expect(await new Signup().emailConfirmationState()).toEqual({ state: 'confirmed' });
+      expect(await userRow(madeBefore.email)).toEqual(madeBefore);
+      expect(sendEmail).not.toHaveBeenCalled();
+
+      // A link it asks for comes in the mail it came in before the product asked: the welcome's.
+      expect(await new Signup().resendEmailVerification()).toEqual({ sent: true });
+      expect(sendEmail).toHaveBeenCalledTimes(1);
+      expect(sendEmail.mock.lastCall?.[0]).toMatchObject({ to: madeBefore.email, subject: 'Welcome aboard' });
+      expect((await userRow(madeBefore.email)).emailVerificationToken).toBe(sha256Hex(mailedToken()));
+    });
+
+    it('an account made before the product asked confirms by its link alone, as before: no session is asked for, the link works once, and no second welcome goes', async () => {
+      // The account as a sign-up left it before the product asked: its welcome carried its link.
+      productAsksForConfirmation(false);
+      try {
+        await new Signup().createUser({ email: 'made-before-with-a-link@test.local', password: 'a password' });
+      } finally {
+        productAsksForConfirmation(true);
+      }
+      const token = tokenIn(latestLink());
+      expect(sendEmail).toHaveBeenCalledTimes(1);
+
+      await requestFrom(undefined);
+      expect(await invokeVerify({ token })).toEqual({ status: 200, body: { state: 'confirmed' } });
+      expect((await userRow('made-before-with-a-link@test.local')).emailVerified).toBe(true);
+      expect(await invokeVerify({ token })).toEqual({ status: 200, body: { state: 'invalid' } });
+      expect(sendEmail).toHaveBeenCalledTimes(1);
+    });
+
+    it('a fact that holds a less-than sign is written as its escape: the script carries no less-than sign, and the page reads the same fact back', async () => {
+      const address = 'a</script><b>@test.local';
+      await getDbAsSystem().insert(tables.User, {
+        name: '',
+        email: address,
+        password: 'test',
+        emailVerified: false,
+        emailConfirmationAsked: true,
+        roles: [],
+      });
+      await requestFrom(address);
+
+      expect(await new SignInPageFactsScript().script()).not.toContain('<');
+      expect(await factsWritten()).toEqual({ signupOpen: true, awaitingEmailConfirmation: { sentTo: address } });
+    });
   });
 });

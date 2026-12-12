@@ -21,13 +21,22 @@
 import React from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
-import { MemoryRouter } from 'react-router-dom';
-import { routes } from '@proteinjs/user';
-import type { InitializeSignupResponse } from '@proteinjs/user';
+import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
+import { SourceRepository } from '@proteinjs/reflection';
+import { routes, uiRoutes, UserAuth } from '@proteinjs/user';
+import type {
+  EmailConfirmationStateResponse,
+  InitializeSignupResponse,
+  ResendEmailVerificationResponse,
+  VerifyEmailState,
+} from '@proteinjs/user';
+import { SIGN_IN_PAGE_FACTS_SCRIPT_KEY } from '@proteinjs/user';
+import { CONFIRM_EMAIL_WORDS, confirmEmailPage } from '../src/pages/ConfirmEmail';
 import { loginPage } from '../src/pages/Login';
 import { forgotPasswordPage } from '../src/pages/ForgotPassword';
 import { passwordResetPage } from '../src/pages/PasswordReset';
 import { signupPage } from '../src/pages/Signup';
+import type { AuthPageProduct } from '../src/auth/AuthPageProduct';
 
 declare global {
   // eslint-disable-next-line no-var
@@ -36,10 +45,12 @@ declare global {
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const initializeSignup = jest.fn<Promise<InitializeSignupResponse>, [string | undefined]>();
+const resendEmailVerification = jest.fn<Promise<ResendEmailVerificationResponse>, []>();
+const emailConfirmationState = jest.fn<Promise<EmailConfirmationStateResponse>, []>();
 
 jest.mock('@proteinjs/user', () => ({
   ...jest.requireActual('@proteinjs/user'),
-  getSignupService: () => ({ initializeSignup }),
+  getSignupService: () => ({ initializeSignup, resendEmailVerification, emailConfirmationState }),
 }));
 
 const EMAIL = 'ada@example.com';
@@ -54,6 +65,10 @@ let posts: FetchCall[];
 beforeEach(() => {
   posts = [];
   initializeSignup.mockReset();
+  resendEmailVerification.mockReset();
+  emailConfirmationState.mockReset();
+  // The page says sign-up is open (user-server SignInPageFactsScript): the sign-up form renders at once.
+  (globalThis as any).proteinjs = { [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: { signupOpen: true } };
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -63,6 +78,8 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   delete (global as any).fetch;
+  delete (globalThis as any).proteinjs;
+  jest.restoreAllMocks();
 });
 
 type Answer = { status: number; body: unknown };
@@ -324,31 +341,91 @@ describe('password-reset form', () => {
 });
 
 describe('signup form', () => {
+  /** The product the graph's lookup answers for the sign-in pages; none unless a case registers one. */
+  let product: Partial<AuthPageProduct> | undefined;
+
+  beforeEach(() => {
+    // No product registered (the suites load src, never the reflection graph): the sign-up form asks for the
+    // product's sentence, and the graph's lookup answers none; every other lookup is the repository's own.
+    product = undefined;
+    const repository = SourceRepository.get();
+    const lookup = repository.object.bind(repository);
+    jest
+      .spyOn(repository, 'object')
+      .mockImplementation(((type: string) =>
+        type === '@proteinjs/user-ui/AuthPageProduct' ? product : lookup(type)) as typeof repository.object);
+  });
+
   it('an autofill that fires no event reaches the server with the values', async () => {
     mockServer();
-    initializeSignup.mockResolvedValue({ isReady: true, isInviteOnly: false });
     await renderPage(signupPage.component, '/signup');
 
-    fillSilently(field('Name'), 'Ada Lovelace');
     fillSilently(field('Email'), EMAIL);
+    fillSilently(field('Password'), PASSWORD);
+    await submit();
+
+    expect(posts).toEqual([{ path: routes.signup.path, body: { email: EMAIL, password: PASSWORD, website: '' } }]);
+  });
+
+  it("the sign-up page sends its hidden field and the product's timing token with the sign-up, asks the product for a new token after a refusal, and sends neither with an invite", async () => {
+    let renewals = 0;
+    product = {
+      signupFormToken: () => ({
+        renew: () => {
+          renewals += 1;
+        },
+        forSubmit: async () => `timing-token-${renewals}`,
+      }),
+    };
+    mockServer();
+    await renderPage(signupPage.component, '/signup');
+
+    fillSilently(field('Email'), EMAIL);
+    fillSilently(field('Password'), PASSWORD);
+    await submit(); // refused by the server
+    // The hidden field as a bot fills it: the value it was given is what the server reads.
+    const hidden = container.querySelector<HTMLInputElement>('form input[name="website"]');
+    expect(hidden).not.toBeNull();
+    fillSilently(hidden!, 'filled-by-a-bot');
+    await submit();
+
+    expect(posts).toEqual([
+      {
+        path: routes.signup.path,
+        body: { email: EMAIL, password: PASSWORD, website: '', formToken: 'timing-token-1' },
+      },
+      {
+        path: routes.signup.path,
+        body: { email: EMAIL, password: PASSWORD, website: 'filled-by-a-bot', formToken: 'timing-token-2' },
+      },
+    ]);
+
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    initializeSignup.mockResolvedValue({
+      isReady: true,
+      isInviteOnly: true,
+      invite: { email: EMAIL } as InitializeSignupResponse['invite'],
+    });
+    posts = [];
+    await renderPage(signupPage.component, '/signup?token=invite-token-1');
+    fillSilently(field('Name'), 'Ada');
     fillSilently(field('Password'), PASSWORD);
     fillSilently(field('Confirm password'), PASSWORD);
     await submit();
 
     expect(posts).toEqual([
-      { path: routes.signup.path, body: { name: 'Ada Lovelace', email: EMAIL, password: PASSWORD } },
+      { path: routes.signup.path, body: { name: 'Ada', password: PASSWORD, token: 'invite-token-1' } },
     ]);
   });
 
   it('a blank submit never leaves the page: each empty field is marked', async () => {
     mockServer();
-    initializeSignup.mockResolvedValue({ isReady: true, isInviteOnly: false });
     await renderPage(signupPage.component, '/signup');
 
     await submit();
 
     expect(posts).toEqual([]);
-    expect(fieldError(field('Name'))).toBe('Enter your name');
     expect(fieldError(field('Email'))).toBe('Enter your email');
     expect(fieldError(field('Password'))).toBe('Enter a password');
   });
@@ -389,6 +466,200 @@ describe('the fields own their values (what the fix rests on)', () => {
     } finally {
       consoleError.mockRestore();
     }
+  });
+});
+
+describe("the email confirmation's page", () => {
+  const WORDS = CONFIRM_EMAIL_WORDS;
+  const TOKEN = 'c0ffee'.padEnd(64, '0');
+  const LINK = `/${uiRoutes.account.verifyEmail}?token=${TOKEN}`;
+
+  /** A stand-in for `window.location`: the address the page was opened at, and how the page left it. */
+  let location: { pathname: string; search: string; replace: jest.Mock };
+  let realLocation: Location;
+  /** Where the router went when the page moved inside the app (never a load anew), and how. */
+  let movedTo: { pathname: string; state: unknown; how: string } | undefined;
+
+  const ElsewhereProbe = () => {
+    const there = useLocation();
+    movedTo = { pathname: there.pathname, state: there.state, how: useNavigationType() };
+    return null;
+  };
+
+  beforeEach(() => {
+    realLocation = window.location;
+    movedTo = undefined;
+  });
+
+  afterEach(() => {
+    Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
+  });
+
+  /**
+   * Opens the page at the mail's link, under React's strict mode (which runs an effect twice): the
+   * route answers `state`, every POST is recorded and answered with no error. Resolves with every
+   * request the link's route was asked.
+   */
+  async function openTheLink(state: VerifyEmailState): Promise<string[]> {
+    const asked: string[] = [];
+    (global as any).fetch = jest.fn(async (path: string, init?: { method?: string; body?: string }) => {
+      if (path.startsWith(routes.verifyEmail.path)) {
+        asked.push(path);
+        return { status: 200, statusText: 'OK', json: async () => ({ state }) };
+      }
+      if (init?.method === 'post') {
+        posts.push({ path, body: JSON.parse(init.body ?? '{}') });
+      }
+      return { status: 200, statusText: 'OK', json: async () => ({}) };
+    });
+    location = { pathname: `/${uiRoutes.account.verifyEmail}`, search: `?token=${TOKEN}`, replace: jest.fn() };
+    Object.defineProperty(window, 'location', { configurable: true, value: location });
+    const ConfirmEmail = confirmEmailPage.component;
+    await act(async () => {
+      root.render(
+        <React.StrictMode>
+          <MemoryRouter initialEntries={[LINK]}>
+            <Routes>
+              <Route path={`/${uiRoutes.account.verifyEmail}`} element={<ConfirmEmail urlParams={{}} />} />
+              <Route path='*' element={<ElsewhereProbe />} />
+            </Routes>
+          </MemoryRouter>
+        </React.StrictMode>
+      );
+    });
+    // The route's answer, and what the page asks after it, arrive after the first paint.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    return asked;
+  }
+
+  /** The line under the button, as a person reads it (its room's unseen sentences are not it). */
+  function answerLine(): string | null {
+    return container.querySelector('[role="status"], [role="alert"]')?.textContent ?? null;
+  }
+
+  async function tapResend() {
+    await act(async () => {
+      (container.querySelector('button[type="button"]') as HTMLButtonElement).click();
+    });
+  }
+
+  it('with a token, the page asks once and follows the answer: confirmed loads the root; log in first shows the log-in form, and a log-in reloads the same address', async () => {
+    let asked = await openTheLink('confirmed');
+
+    expect(asked).toEqual([`${routes.verifyEmail.path}?token=${TOKEN}`]);
+    expect(location.replace.mock.calls).toEqual([['/']]);
+    // Nothing is said, and nothing but the ground painted.
+    expect(container.textContent).toBe('');
+
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    asked = await openTheLink('logInFirst');
+
+    expect(asked).toHaveLength(1);
+    expect(location.replace).not.toHaveBeenCalled();
+    expect(container.querySelector('h1')?.textContent).toBe(WORDS.logInFirstTitle);
+    fillSilently(field('Email'), EMAIL);
+    fillSilently(field('Password'), PASSWORD);
+    await submit();
+    expect(posts).toEqual([{ path: routes.login.path, body: { email: EMAIL, password: PASSWORD } }]);
+    // The same address, link and all, loaded anew under the session the log-in made.
+    expect(location.replace.mock.calls).toEqual([[LINK]]);
+  });
+
+  it("a link that no longer works opens the waiting screen saying so, and Resend's answer takes that line's place: it stays while Resend is in flight, then sent, sent a moment ago, could not be sent; confirmed elsewhere loads the root", async () => {
+    (globalThis as any).proteinjs = {
+      [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: { signupOpen: true, awaitingEmailConfirmation: { sentTo: EMAIL } },
+    };
+    emailConfirmationState.mockResolvedValue({ state: 'waiting' });
+    await openTheLink('invalid');
+
+    // The page's fact can be older than a confirmation made a moment ago: asked once before saying so.
+    expect(emailConfirmationState).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('h1')?.textContent).toBe(WORDS.title);
+    expect(answerLine()).toBe(WORDS.answers.linkGone.words);
+
+    let answerTheResend!: (response: ResendEmailVerificationResponse) => void;
+    resendEmailVerification.mockReturnValueOnce(new Promise((resolve) => (answerTheResend = resolve)));
+    await tapResend();
+    expect(answerLine()).toBe(WORDS.answers.linkGone.words);
+    await act(async () => answerTheResend({ sent: true }));
+    expect(answerLine()).toBe(WORDS.answers.sent.words);
+
+    resendEmailVerification.mockResolvedValueOnce({ sent: false, whyNot: 'tooSoon' });
+    await tapResend();
+    expect(answerLine()).toBe(WORDS.answers.tooSoon.words);
+
+    resendEmailVerification.mockResolvedValueOnce({ sent: false, whyNot: 'notSent' });
+    await tapResend();
+    expect(answerLine()).toBe(WORDS.answers.notSent.words);
+
+    resendEmailVerification.mockResolvedValueOnce({ sent: true });
+    await tapResend();
+    resendEmailVerification.mockRejectedValueOnce(new Error('The call could not be made'));
+    await tapResend();
+    expect(answerLine()).toBe(WORDS.answers.notSent.words);
+
+    expect(location.replace).not.toHaveBeenCalled();
+    resendEmailVerification.mockResolvedValueOnce({ sent: false, whyNot: 'alreadyConfirmed' });
+    await tapResend();
+    expect(location.replace.mock.calls).toEqual([['/']]);
+
+    // A question that cannot be answered leaves the page's fact standing: the same screen, the same line.
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    emailConfirmationState.mockRejectedValue(new Error('The call could not be made'));
+    await openTheLink('expired');
+    expect(container.querySelector('h1')?.textContent).toBe(WORDS.title);
+    expect(answerLine()).toBe(WORDS.answers.linkGone.words);
+  });
+
+  it('a Resend that does not go through first asks whether this session still waits: ended somewhere else, Log in is loaded anew and nothing is said; when that cannot be answered either, the line says the mail did not go through', async () => {
+    (globalThis as any).proteinjs = {
+      [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: { signupOpen: true, awaitingEmailConfirmation: { sentTo: EMAIL } },
+    };
+    emailConfirmationState.mockResolvedValue({ state: 'waiting' });
+    await openTheLink('invalid');
+    expect(container.querySelector('h1')?.textContent).toBe(WORDS.title);
+
+    // Neither call can be made: the screen stays, and says what it knows.
+    resendEmailVerification.mockRejectedValueOnce(new Error('The call could not be made'));
+    emailConfirmationState.mockRejectedValueOnce(new Error('The call could not be made'));
+    await tapResend();
+    expect(answerLine()).toBe(WORDS.answers.notSent.words);
+    expect(location.replace).not.toHaveBeenCalled();
+
+    // The session has ended somewhere else since the screen was painted (the account started over by
+    // another sign-up, a log-out in another tab, its age): a visitor is refused the re-send, and asked
+    // whether it still waits is answered nobody.
+    resendEmailVerification.mockRejectedValueOnce(new Error('User not authorized'));
+    emailConfirmationState.mockResolvedValueOnce({ state: 'nobody' });
+    await tapResend();
+    expect(location.replace.mock.calls).toEqual([[`/${uiRoutes.auth.login}`]]);
+    // The line that was there stays until the page is gone: nothing new is said on the way out.
+    expect(answerLine()).toBe(WORDS.answers.notSent.words);
+  });
+
+  it('a link that no longer works, opened with nobody signed in, goes to Log in with the sentence for its message place; opened by a signed-in person, it goes to the root and says nothing', async () => {
+    await openTheLink('invalid');
+
+    expect(movedTo).toEqual({
+      pathname: `/${uiRoutes.auth.login}`,
+      state: { message: WORDS.linkGoneLogIn },
+      how: 'REPLACE',
+    });
+    // No session waits here, so nothing is asked about one; and nothing is loaded anew.
+    expect(emailConfirmationState).not.toHaveBeenCalled();
+    expect(location.replace).not.toHaveBeenCalled();
+
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    jest.spyOn(UserAuth, 'isLoggedIn').mockReturnValue(true);
+    await openTheLink('invalid');
+
+    expect(movedTo).toEqual({ pathname: '/', state: null, how: 'REPLACE' });
+    expect(location.replace).not.toHaveBeenCalled();
   });
 });
 

@@ -8,7 +8,9 @@ import { PasswordHasher } from './PasswordHasher';
 
 /**
  * What a sign-in is told when its address and password do not open an account: the door's ordinary
- * refusal, the same for an address with no account and for a wrong password.
+ * refusal, the same for an address with no account and for a wrong password. It is answered by the
+ * judgment (`judgeCredentials`), and by the log-in route when the account no longer holds the
+ * password once the session is made (`PasswordSession`).
  */
 export const WRONG_CREDENTIALS = 'User name or password incorrect';
 
@@ -20,13 +22,27 @@ export function createAuthentication(defaultAdminCredentials?: { username: strin
   return authenticate;
 }
 
+/**
+ * What a judgment of an email and a password answers. With a `refusal`, the sentence the person reads.
+ * Without one the pair was accepted, and `stored` is the password as the account's row holds it once the
+ * judgment is made (after its re-hash, when it made one): what a session made on this judgment is held
+ * to (`PasswordSession`). The default admin has no row, and so no `stored`.
+ */
+export type CredentialsJudgment = { refusal: string; stored?: undefined } | { refusal?: undefined; stored?: string };
+
+/** The server's credential check (`ServerConfig.authenticate`): true, or the sentence the person reads. */
 export async function authenticate(email: string, password: string): Promise<true | string> {
+  return (await judgeCredentials(email, password)).refusal ?? true;
+}
+
+/** The judgment `authenticate` answers the verdict of, with what a session made on it is held to. */
+export async function judgeCredentials(email: string, password: string): Promise<CredentialsJudgment> {
   const logger = new Logger({ name: 'authenticate' });
   // The built-in default admin's credentials are `DefaultAdminCredentials`' to compare — the one
   // owner of whose address it is, under the one case rule the door and the session cache ask by.
   if (DefaultAdminCredentials.opens(email, password)) {
     logger.info({ message: 'Authenitcated default admin user' });
-    return true;
+    return {};
   }
 
   // The default admin's address opens on the declared credentials ALONE. A session bound to that
@@ -37,7 +53,7 @@ export async function authenticate(email: string, password: string): Promise<tru
   // timing tell.
   const { user, matches } = await checkPassword(email, password);
   if (!user || !matches || DefaultAdminCredentials.is(email)) {
-    return WRONG_CREDENTIALS;
+    return { refusal: WRONG_CREDENTIALS };
   }
   const db = getDbAsSystem();
   const hasher = new PasswordHasher();
@@ -46,8 +62,10 @@ export async function authenticate(email: string, password: string): Promise<tru
   // current format in place — the only moment the plaintext is available to migrate with.
   // Machine rows (isLoadedFromSource) never rehash: sha256 IS their format (see PasswordHasher).
   const mode = user.isLoadedFromSource === true ? 'machine' : 'human';
+  let stored = user.password;
   if (hasher.needsRehash(user.password, mode)) {
-    await db.update(tables.User, { id: user.id, password: await hasher.hash(password) });
+    stored = await hasher.hash(password);
+    await db.update(tables.User, { id: user.id, password: stored });
   }
 
   // Deactivated accounts are refused a new session even with correct credentials, unless their
@@ -59,10 +77,10 @@ export async function authenticate(email: string, password: string): Promise<tru
       message: 'Refused login for deactivated account',
       obj: { account: new RequestDigests().account(email) },
     });
-    return refusal;
+    return { refusal };
   }
 
-  return true;
+  return { stored };
 }
 
 /**

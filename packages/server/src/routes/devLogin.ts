@@ -5,6 +5,7 @@ import { tables } from '@proteinjs/user';
 import { RequestDigests } from '@proteinjs/util-node';
 import { emailRegex } from '@proteinjs/util';
 import { establishSession } from '../authentication/establishSession';
+import { EmailConfirmation } from '../services/EmailConfirmation';
 import { Roles } from '../services/Roles';
 import { Signup } from '../services/Signup';
 import { DevBootstrapRoles } from './DevBootstrapRoles';
@@ -46,6 +47,12 @@ const emailDomain = (address: string) => address.slice(address.lastIndexOf('@') 
  * answers 400 with them). Composes with userCache's missing-account→guest seam: that covers
  * sessions whose account was deleted AFTER minting; this ensures dev-minted sessions reference a
  * real account from the start.
+ *
+ * The door's account is never held back: a new one is made with its address confirmed, and an existing
+ * one that a product holds back until its address is confirmed (`EmailConfirmation.holdsBack`: one made
+ * by a sign-up that was asked to confirm) is marked confirmed, its outstanding link withdrawn, before the
+ * session is made: a dev session that answers as nobody is no use to a dev loop. Every other existing
+ * account signs in as it stands, its confirmed mark untouched.
  *
  * First-admin door (`DEV_BOOTSTRAP_ADMIN_EMAIL`): a dev server on a FRESH real database has no
  * privileged account and no sanctioned raw write to make one. Behind the same two gates, when
@@ -106,16 +113,25 @@ export const devLogin: Route = {
     // under an address a declaration owns: createAccount refuses that in words (a row the sync does
     // not own would make it refuse the declaration), and the door answers the way its other refusals
     // do — the words, no session, no row.
-    let creation: 'created' | 'exists';
-    if (await getDbAsSystem().get(tables.User, { email })) {
+    let creation: Awaited<ReturnType<Signup['createAccount']>>;
+    const existing = await getDbAsSystem().get(tables.User, { email });
+    if (existing) {
       creation = 'exists';
+      if (new EmailConfirmation().holdsBack(existing)) {
+        await getDbAsSystem().update(tables.User, {
+          id: existing.id,
+          emailVerified: true,
+          emailVerificationToken: null,
+          emailVerificationTokenExpiration: null,
+        });
+      }
     } else {
       try {
         creation = await new Signup().createAccount({
           name: email.slice(0, email.indexOf('@')),
           email,
           password: 'test',
-          emailVerified: false, // same shape an inviteless signup produces
+          emailVerified: true,
           invitedBy: null,
         });
       } catch (error) {

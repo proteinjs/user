@@ -15,7 +15,8 @@ import { isScopedTable, retainedOnAccountPurge } from '../src/ScopedRecord';
  *   standing grant with no belt, since the protected list is enforced at the RPC gate alone).
  *   Every write is a named, audited service (UpdateUserInfo, UserAccountAdmin, Roles,
  *   SetUserStatus). The credential cells and the address are service-protected as the belt under
- *   the closed doors.
+ *   the closed doors, and so is the mark that an account was asked to confirm its email, which is
+ *   written only as the account is made.
  * - role_grant_event: the audit trail is readable by 'roles' holders and has NO generic write
  *   door — an explicit auth block with no write grants is a lock, not an admin default.
  * - user_status_event: the standing audit trail is admin-read (the same scope as the
@@ -74,8 +75,9 @@ describe('user table auth shape', () => {
 
   it(`service-protects roles and status (single write paths: the Roles and SetUserStatus
       services), the deletion-machinery datetimes (written only by the server-side deletion
-      flow), machine-account ownership (written only by the boot sync), and — the belt under
-      the closed doors — the credential cells and the address`, () => {
+      flow), machine-account ownership (written only by the boot sync), — the belt under
+      the closed doors — the credential cells and the address, and the mark that an account was
+      asked to confirm its email (written only as the account is made)`, () => {
     expect(tables.User.auth?.serviceProtectedColumns).toEqual([
       'roles',
       'status',
@@ -88,6 +90,7 @@ describe('user table auth shape', () => {
       'emailVerificationToken',
       'emailVerificationTokenExpiration',
       'email',
+      'emailConfirmationAsked',
     ]);
   });
 });
