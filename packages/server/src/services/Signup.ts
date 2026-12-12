@@ -29,6 +29,7 @@ import {
 } from '@proteinjs/email-server';
 import { Loadable, SourceRepository } from '@proteinjs/reflection';
 import { AccountAddresses } from '../authentication/AccountAddresses';
+import { AccountSessions } from '../authentication/AccountSessions';
 import { DefaultAdminCredentials } from '../authentication/DefaultAdminCredentials';
 import { EmailVerificationToken } from '../authentication/EmailVerificationToken';
 import { MailedTokenValue } from '../authentication/MailedTokenValue';
@@ -584,7 +585,8 @@ export class Signup implements SignupService {
       return { outcome: 'exists' };
     }
 
-    await db.delete(tables.Session, { userEmail: held.email });
+    // Every session of the account ends, through the one class that ends an account's sessions.
+    await new AccountSessions().endAll(held.email);
     return { outcome: 'startedOver', stored: password };
   }
 
