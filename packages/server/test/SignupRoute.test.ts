@@ -931,6 +931,41 @@ describe('signup route — auto-login after signup', () => {
       expect(sendEmail.mock.lastCall![0].text).toBe('exists');
     });
 
+    it("the built-in default admin's address is answered as an address in use, also where a row that still waits carries it: the row is not started over, its sessions stand, and the sign-up ends with no session", async () => {
+      const credentials = DefaultAdminCredentials as unknown as {
+        CREDENTIALS?: { username: string; password: string };
+      };
+      credentials.CREDENTIALS = { username: 'built-in.waiting@test.local', password: 'a-bootstrap-password' };
+      try {
+        const db = getDbAsSystem();
+        await db.insert(tables.User, {
+          name: 'A row under that address',
+          email: 'built-in.waiting@test.local',
+          password: 'test',
+          emailVerified: false,
+          emailConfirmationAsked: true,
+          roles: [],
+        });
+        const row = await getUserRow('built-in.waiting@test.local');
+        await db.insert(tables.Session, {
+          sessionId: 'a-session-under-that-address',
+          session: '{}',
+          expires: moment().add(1, 'day').toDate(),
+          userEmail: 'built-in.waiting@test.local',
+        });
+
+        const outcome = await invokeSignup({ email: 'Built-In.Waiting@test.local', password: 'pw-other-4' });
+
+        expect(outcome.body).toEqual({});
+        expect(outcome.loggedInAs).toBeUndefined();
+        expect(outcome.sessionEvents).toEqual([]);
+        expect(await getUserRow('built-in.waiting@test.local')).toEqual(row);
+        expect(await db.get(tables.Session, { sessionId: 'a-session-under-that-address' })).toBeDefined();
+      } finally {
+        credentials.CREDENTIALS = undefined;
+      }
+    });
+
     it('an invited sign-up never waits', async () => {
       await getDbAsSystem().insert(tables.Invite, {
         email: 'invited.never.waits@test.local',

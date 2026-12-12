@@ -633,6 +633,45 @@ describe('login route: the passkey step of an account that holds an administrati
     expect(next.step.signedInAs).toBeUndefined();
   });
 
+  it('a passkey step whose body was not sent as JSON is refused as the password step is, and nothing of it is read: a good registration stores no passkey and a good assertion opens no session, the step each answered stays open, and the same answer sent as JSON is carried out', async () => {
+    const admin = await createAccount('passkey-not-json@test.local', ['admin']);
+    const authenticator = new SoftwareAuthenticator();
+    const ip = '198.18.60.1';
+    const notJson = ['application/x-www-form-urlencoded', 'text/plain'];
+    const refusedUnread = (answered: Attempt) => {
+      expect(typeof answered.sent.error).toBe('string');
+      expect(answered.sent.secondStep).toBeUndefined();
+      expect(answered.sent.restart).toBeUndefined();
+      expect(answered.signedInAs).toBeUndefined();
+      expect(answered.saved).toEqual([]);
+      // The step's cookie is neither set nor cleared.
+      expect(answered.cookies).toEqual([]);
+    };
+
+    // The add step: a registration that would be stored.
+    const adding = await passwordStep(ip, admin.email);
+    expect(adding.kind).toBe('addPasskey');
+    const registration = authenticator.register(adding.options, ORIGIN);
+    for (const contentType of notJson) {
+      refusedUnread(await post(ip, { addPasskey: registration }, adding.jar, { 'content-type': contentType }));
+    }
+    expect(await passkeysOf(admin)).toEqual([]);
+    expect((await post(ip, { addPasskey: registration }, adding.jar)).sent).toEqual({});
+    expect(await passkeysOf(admin)).toHaveLength(1);
+
+    // The passkey step: an assertion that would open the session.
+    const asserting = await passwordStep(ip, admin.email);
+    expect(asserting.kind).toBe('passkey');
+    const assertion = authenticator.assert(asserting.options, ORIGIN);
+    for (const contentType of notJson) {
+      refusedUnread(await post(ip, { passkey: assertion }, asserting.jar, { 'content-type': contentType }));
+    }
+    expect(await openChallengesOf(admin)).toHaveLength(1);
+    const opened = await post(ip, { passkey: assertion }, asserting.jar);
+    expect(opened.sent).toEqual({});
+    expect(opened.signedInAs).toBe(admin.email);
+  });
+
   it('a register challenge taken before the account enrolled is refused once it has: still one passkey, no session', async () => {
     // Whoever holds the password takes a register challenge; then the owner enrolls — which voids
     // the account's other register challenges, and no other account's.
