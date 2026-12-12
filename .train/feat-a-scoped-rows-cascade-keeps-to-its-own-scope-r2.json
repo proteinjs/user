@@ -1,0 +1,14 @@
+{
+  "branch": "feat/a-scoped-rows-cascade-keeps-to-its-own-scope-r2",
+  "packages": ["user"],
+  "suites": ["packages/user/"],
+  "removes": [],
+  "section": {
+    "heading": "## Data — a scoped row’s delete removes the rows of its own scope",
+    "text": "- **A scoped row’s delete keeps to its own scope.** The rows removed along with a deleted row are the ones in that row’s own scope.",
+    "smoke": [
+      "- About 2 minutes, NOT RUN: delete a space of yours. Expect: it leaves your list of spaces, and every other space opens with its thoughts and chats as before."
+    ]
+  },
+  "notes": "CUT AGAIN from feat/a-scoped-rows-cascade-keeps-to-its-own-scope (9f2c33e3): its own two files of the user package as that tip holds them (src/ScopedRecord.ts, test/ScopedRecord.test.ts), one plain commit under its own commit's message, on the main (16fc32a6); then the database library's floors, derived by land floors (@proteinjs/db ^1.64.1, db-file ^1.12.2, db-driver-spanner ^1.39.1, db-ui ^1.21.28, db-driver-knex ^1.16.21; three package files and their three locks; eight lock entries moved, all the database library's). The same floors chore rides the re-cut that boards before it; on the train this one's is aboard already. RUN on those versions from the registry: the user package installed from its lock and built, 12 suites and 60 cases green in 3 s, its own suite among them (it needs the database library's 1.64 line, which the old lock did not hold). COST: no suite added or changed by the re-cut."
+}
