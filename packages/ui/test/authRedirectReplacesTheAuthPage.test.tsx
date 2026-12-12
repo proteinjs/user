@@ -534,6 +534,61 @@ describe('signing in with a passkey step: the page changes in place, and lands i
     expect(sent).toEqual([{ email: EMAIL, password: PASSWORD }, { addPasskey: REGISTRATION }]);
     expect(locationSpy.replace).toHaveBeenCalledWith('/');
   });
+
+  describe('on the email confirmation’s page, whose link asks for a log-in first', () => {
+    const LINK = `/${uiRoutes.account.verifyEmail}?token=${'c0ffee'.padEnd(64, '0')}`;
+
+    /**
+     * Opens the page at the mail's link, which the route answers with "log in first", and logs in with the
+     * password: the door answers each POST in turn (the last answer again after that) and keeps every body.
+     */
+    async function logInAtTheLink(...answers: object[]) {
+      const [pathname, search] = LINK.split('?');
+      Object.assign(locationSpy, { pathname, search: `?${search}` });
+      const sent: any[] = [];
+      (global as any).fetch = jest.fn(async (path: string, init: { body?: string }) => {
+        if (path.startsWith(routes.verifyEmail.path)) {
+          return { status: 200, statusText: 'OK', json: async () => ({ state: 'logInFirst' }) };
+        }
+        sent.push(JSON.parse(init.body ?? '{}'));
+        const answer = answers[Math.min(sent.length, answers.length) - 1];
+        return { status: 200, statusText: 'OK', json: async () => answer };
+      });
+      await renderPage(confirmEmailPage.component, LINK);
+      await settle();
+      fillSilently(field('Email'), EMAIL);
+      fillSilently(field('Password'), PASSWORD);
+      await submit();
+      await settle();
+      return sent;
+    }
+
+    const title = () => container.querySelector('h1')?.textContent;
+
+    it('the form hands the step to that page too: it stands in the form’s place under the page’s own title, the password alone loads nothing, and once the step passes the same address, link and all, is loaded anew', async () => {
+      sheet.authenticate.mockResolvedValue({ status: 'done', response: ASSERTION });
+      const sent = await logInAtTheLink({ secondStep: STEP }, {});
+
+      expect(locationSpy.replace).not.toHaveBeenCalled();
+      expect(title()).toBe(CONFIRM_EMAIL_WORDS.logInFirstTitle);
+      expect(page()).toMatchObject({ fields: [], address: EMAIL, acts: 1, line: null });
+
+      await tapTheStep();
+
+      expect(sent).toEqual([{ email: EMAIL, password: PASSWORD }, { passkey: ASSERTION }]);
+      expect(locationSpy.replace.mock.calls).toEqual([[LINK]]);
+    });
+
+    it('a step that is over brings that page’s log-in form back, with the door’s line above its fields', async () => {
+      sheet.authenticate.mockResolvedValue({ status: 'done', response: ASSERTION });
+      await logInAtTheLink({ secondStep: STEP }, { error: 'the door’s line for the end', restart: true });
+      await tapTheStep();
+
+      expect(title()).toBe(CONFIRM_EMAIL_WORDS.logInFirstTitle);
+      expect(page()).toMatchObject({ fields: ['email', 'password'], acts: 0, seat: 'the door’s line for the end' });
+      expect(locationSpy.replace).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe('signing up lands in the app by replacing the signup page', () => {

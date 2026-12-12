@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { AuthTextField } from './AuthTextField';
 import { AuthButton } from './AuthButton';
 import { AuthFormError } from './AuthFormError';
-import { AuthApi } from './AuthApi';
+import { AuthApi, SignInSecondStep } from './AuthApi';
 import { AuthFormFields } from './AuthFormFields';
 import { AuthFieldErrors, AuthValidation } from './AuthValidation';
 
@@ -18,8 +18,20 @@ type LoginField = 'email' | 'password';
  * history, that page sits one back-forward entry behind the destination, and a signed-in person's back
  * gesture from a route the app pushed afterwards can land on it — a page a signed-in person can never
  * be on. Replacing it makes the destination the base of their history.
+ *
+ * `onSecondStep` is what the form does when the door answers the password with a passkey step instead of
+ * a session (an account that must use a passkey): no session exists yet, so nothing is loaded, and the
+ * step with the address just typed is handed to the page, which draws it in the form's place
+ * (`usePasskeyStep`, `SignInPasskeyStep`). Every page that renders the form says what it does with a
+ * step: the property is not optional.
  */
-export function LoginForm({ destination }: { destination: string }) {
+export function LoginForm({
+  destination,
+  onSecondStep,
+}: {
+  destination: string;
+  onSecondStep: (secondStep: SignInSecondStep, address: string) => Promise<void>;
+}) {
   const [fieldErrors, setFieldErrors] = useState<AuthFieldErrors<LoginField>>({});
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
@@ -43,7 +55,13 @@ export function LoginForm({ destination }: { destination: string }) {
     setError(undefined);
     setBusy(true);
     try {
-      await new AuthApi().login(email.trim(), password);
+      const secondStep = await new AuthApi().login(email.trim(), password);
+      if (secondStep) {
+        // The page takes the form's place with the step: the form stays as it is until then.
+        await onSecondStep(secondStep, email.trim());
+        return;
+      }
+
       window.location.replace(destination);
     } catch (error: any) {
       setError(error.message);
