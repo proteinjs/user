@@ -81,7 +81,11 @@ export class WebAuthnVerifier {
     return new WebAuthnVerifier(new SecondFactorGate().relyingParty());
   }
 
-  /** The options for registering a passkey to `account`; the account's own passkeys are excluded, so one authenticator is not enrolled twice. */
+  /**
+   * The options for registering a passkey to `account`; the account's own passkeys are excluded,
+   * so one authenticator is not enrolled twice. The passkey is asked for as one the device lists
+   * by itself (a resident key), so it can answer a ceremony that names no passkey.
+   */
   async registrationOptions(
     account: Pick<User, 'id' | 'email' | 'name'>,
     passkeys: UserPasskey[]
@@ -94,7 +98,7 @@ export class WebAuthnVerifier {
       userID: isoUint8Array.fromUTF8String(account.id),
       attestationType: 'none',
       excludeCredentials: this.descriptors(passkeys),
-      authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
+      authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
     });
   }
 
