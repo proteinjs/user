@@ -268,6 +268,8 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
     const RELYING_PARTY_KEY = '@proteinjs/user-server/PasskeyRelyingParty';
     const MAIL_SENDER_KEY = '@proteinjs/email-server/DefaultEmailConfigFactory';
     const PASSKEY_MAIL_KEY = '@proteinjs/user-server/DefaultPasskeyChangedEmailConfigFactory';
+    /** A product's registered answer to which ways of signing in are on for every account; none registered, none is on. */
+    const SIGN_IN_METHODS_KEY = '@proteinjs/user-server/EnabledSignInMethods';
     const ORIGIN = { origin: RELYING_PARTY.origin };
     // The app's seam: its own words for each change. Its options never redirect or copy the mail.
     const passkeyMail = {
@@ -494,7 +496,14 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       const [row] = await passkeyRows(owner);
       expect(listed.required).toBe(true);
       expect(listed.passkeys.map((passkey) => passkey.id)).toEqual([row.id]);
-      expect(Object.keys(listed.passkeys[0]).sort()).toEqual(['backedUp', 'created', 'id', 'lastUsedAt', 'name']);
+      expect(Object.keys(listed.passkeys[0]).sort()).toEqual([
+        'backedUp',
+        'created',
+        'id',
+        'lastUsedAt',
+        'name',
+        'removable',
+      ]);
       const sent = JSON.stringify(listed);
       expect(sent).not.toContain(own.credentialId);
       expect(sent).not.toContain(row.publicKey);
@@ -503,7 +512,7 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       // Required is the gate's answer: an account that holds no administrative role is not, and
       // where no relying party is declared nobody is — the passkeys an account has are still its to see.
       await person('passkey.list.ordinary', ['people-desk']);
-      expect(await passkeys().list()).toEqual({ required: false, passkeys: [] });
+      expect(await passkeys().list()).toEqual({ required: false, mayAdd: false, passkeys: [] });
       testEnv.actAs(owner);
       objectCache()[RELYING_PARTY_KEY] = [];
       try {
@@ -577,6 +586,71 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
         passkeys().finishAdd(begun.token, new SoftwareAuthenticator().register(begun.options, ORIGIN))
       ).rejects.toThrow();
       expect(await passkeyRows(leaving)).toEqual([]);
+    });
+
+    it('a person whose account need not use a passkey adds one where passkeys are on for every account and is refused where they are off; a declared machine account adds none either way, and an add begun while they were on adds nothing once they are off', async () => {
+      const ordinary = await person('passkey.everyone.ordinary', ['people-desk']);
+      await expect(passkeys().beginAdd()).rejects.toThrow();
+      await expect(passkeys().beginConfirmation({ act: 'add' })).rejects.toThrow();
+      expect(await openSteps(ordinary)).toEqual([]);
+
+      objectCache()[SIGN_IN_METHODS_KEY] = [{ passkeysForEveryone: async () => true }];
+      try {
+        // The first passkey, then another with a confirmation by the one held: as for every account.
+        const first = await addFirst();
+        expect((await passkeyRows(ordinary)).map((row) => row.credentialId)).toEqual([first.credentialId]);
+        expect(await passkeyEvents(ordinary.id)).toEqual([{ actor: ordinary.id, field: 'passkeys', value: 'added' }]);
+        await expect(passkeys().beginAdd()).rejects.toThrow();
+        await addAnother(first);
+        expect(await passkeyRows(ordinary)).toHaveLength(2);
+
+        const machine = await person('passkey.everyone.machine', []);
+        await getDbAsSystem().update(tables.User, { id: machine.id, isLoadedFromSource: true });
+        await expect(passkeys().beginAdd()).rejects.toThrow();
+        expect(await passkeyRows(machine)).toEqual([]);
+
+        const late = await person('passkey.everyone.late', []);
+        const begun = await passkeys().beginAdd();
+        objectCache()[SIGN_IN_METHODS_KEY] = [];
+        await expect(
+          passkeys().finishAdd(begun.token, new SoftwareAuthenticator().register(begun.options, ORIGIN))
+        ).rejects.toThrow();
+        expect(await passkeyRows(late)).toEqual([]);
+      } finally {
+        objectCache()[SIGN_IN_METHODS_KEY] = [];
+      }
+    });
+
+    it('the list says what a page may offer: an account that must use a passkey may add, and its only passkey may not be removed while each of two may; a person who need not use one may add only where passkeys are on for every account, that person’s only passkey may be removed, and it still may once they are off', async () => {
+      await person('passkey.offer.admin', ['admin']);
+      const first = await addFirst();
+      const one = await passkeys().list();
+      expect({ required: one.required, mayAdd: one.mayAdd }).toEqual({ required: true, mayAdd: true });
+      expect(one.passkeys.map((passkey) => passkey.removable)).toEqual([false]);
+      await addAnother(first);
+      expect((await passkeys().list()).passkeys.map((passkey) => passkey.removable)).toEqual([true, true]);
+
+      const ordinary = await person('passkey.offer.ordinary', ['people-desk']);
+      expect(await passkeys().list()).toEqual({ required: false, mayAdd: false, passkeys: [] });
+      const own = new SoftwareAuthenticator();
+      objectCache()[SIGN_IN_METHODS_KEY] = [{ passkeysForEveryone: async () => true }];
+      try {
+        expect((await passkeys().list()).mayAdd).toBe(true);
+        const step = await passkeys().beginAdd();
+        const added = await passkeys().finishAdd(step.token, own.register(step.options, ORIGIN));
+        expect(added.removable).toBe(true);
+        expect((await passkeys().list()).passkeys.map((passkey) => passkey.removable)).toEqual([true]);
+      } finally {
+        objectCache()[SIGN_IN_METHODS_KEY] = [];
+      }
+
+      // Off again: the passkey the person added is still listed, and is still theirs to remove.
+      const off = await passkeys().list();
+      expect({ required: off.required, mayAdd: off.mayAdd }).toEqual({ required: false, mayAdd: false });
+      expect(off.passkeys.map((passkey) => passkey.removable)).toEqual([true]);
+      const [held] = off.passkeys;
+      await passkeys().remove(held.id, await confirm(own, { act: 'remove', passkeyId: held.id }));
+      expect(await passkeyRows(ordinary)).toEqual([]);
     });
 
     it('an add begun before the account had a passkey adds nothing once it has one', async () => {

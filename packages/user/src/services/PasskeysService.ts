@@ -20,10 +20,15 @@ export type PasskeyView = {
   lastUsedAt: Moment | null;
   /** Whether it was backed up (synced across the person's devices) when last used. */
   backedUp: boolean;
+  /** Whether its owner may remove it: the last passkey of an account that must use one may not go. */
+  removable: boolean;
 };
 
-/** The caller's passkeys, and whether the caller's account must sign in with one. */
-export type PasskeyList = { required: boolean; passkeys: PasskeyView[] };
+/**
+ * The caller's passkeys, whether the caller's account must sign in with one (`required`), and
+ * whether the caller may add one (`mayAdd`). A page shows what these say and keeps no rule of its own.
+ */
+export type PasskeyList = { required: boolean; mayAdd: boolean; passkeys: PasskeyView[] };
 
 /**
  * The act a confirmation is asked for. A confirmation made for one act — and, for a removal or a
@@ -49,10 +54,12 @@ export type PasskeyConfirmation = { token: string; assertion: PasskeyAssertion }
 
 /**
  * A person's own passkeys — the second factor an account that holds an administrative role signs
- * in with. The account is always the session's: no method takes an account id, and none reads or
- * writes another account's passkeys. The door is any signed-in account; adding is for an account
- * that must use a passkey (`list().required`), and nothing here runs where the deployment declares
- * no relying party.
+ * in with and, where the product has turned passkeys on for every account, a way any person's
+ * account logs in. The account is always the session's: no method takes an account id, and none
+ * reads or writes another account's passkeys. The door is any signed-in account; adding is for an
+ * account that must use a passkey (`list().required`) and, where passkeys are on for every
+ * account, for any person's account (`list().mayAdd` says whether the caller may), and nothing
+ * here runs where the deployment declares no relying party.
  *
  * ACTS ON THE PASSKEYS ASK AGAIN. Adding a passkey when the account already has one, and removing
  * one, each need a confirmation: a fresh assertion by one of the account's own passkeys, begun
@@ -63,20 +70,23 @@ export type PasskeyConfirmation = { token: string; assertion: PasskeyAssertion }
  * 'added' or 'removed'; the person is both actor and target) and mails the account's address.
  */
 export interface PasskeysService extends Service {
-  /** The caller's passkeys, oldest first, and whether the caller's account must use one. */
+  /**
+   * The caller's passkeys, oldest first, each with whether it may be removed; whether the caller's
+   * account must use one; and whether the caller may add one.
+   */
   list(): Promise<PasskeyList>;
   /**
    * Begin a confirmation for `purpose`: the step one of the caller's passkeys answers. Refused
-   * when the caller has no passkey; for adding one, when the caller's account need not use a
-   * passkey; and for a reset, whenever the reset itself would be refused (`PasskeyAdminService`):
-   * a caller who may not reset a person's passkeys, the caller's own account, a machine account.
-   * A refused begin writes no step.
+   * when the caller has no passkey; for adding one, when the caller may not add a passkey
+   * (`list().mayAdd`); and for a reset, whenever the reset itself would be refused
+   * (`PasskeyAdminService`): a caller who may not reset a person's passkeys, the caller's own
+   * account, a machine account. A refused begin writes no step.
    */
   beginConfirmation(purpose: PasskeyConfirmationPurpose): Promise<PasskeyConfirmationStep>;
   /**
    * Begin adding a passkey: the step the device's sheet answers by creating one. Needs a
    * confirmation made for `{ act: 'add' }` when the account already has a passkey; refused for an
-   * account that need not use one.
+   * account that may not add one (`list().mayAdd`).
    */
   beginAdd(confirmation?: PasskeyConfirmation): Promise<PasskeyAddStep>;
   /** Finish adding: `token` is the add step's, `registration` the device's answer. Resolves to the new passkey. */
