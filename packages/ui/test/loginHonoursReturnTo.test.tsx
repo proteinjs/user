@@ -19,6 +19,7 @@ import React from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
 import { MemoryRouter } from 'react-router-dom';
+import { SIGN_IN_PAGE_FACTS_SCRIPT_KEY, UserAuth } from '@proteinjs/user';
 import { loginPage } from '../src/pages/Login';
 
 declare global {
@@ -62,6 +63,10 @@ beforeEach(() => {
   document.body.appendChild(container);
   root = createRoot(container);
   installLocationSpy();
+  // A signed-out person, on a page that says sign-up is open (user-server SignInPageFactsScript), so no product
+  // registration is asked for.
+  jest.spyOn(UserAuth, 'isLoggedIn').mockReturnValue(false);
+  (globalThis as any).proteinjs = { [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: { signupOpen: true } };
   // The sign-in door accepts, so a submit runs through to the landing.
   (global as any).fetch = jest.fn(async () => ({ status: 200, statusText: 'OK', json: async () => ({}) }));
 });
@@ -71,6 +76,8 @@ afterEach(async () => {
   container.remove();
   Object.defineProperty(window, 'location', { configurable: true, value: realLocation });
   delete (global as any).fetch;
+  delete (globalThis as any).proteinjs;
+  jest.restoreAllMocks();
 });
 
 /** Renders the login page at `url` — the fragment is what the page reads its return-to from. */
