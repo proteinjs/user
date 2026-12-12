@@ -35,3 +35,9 @@ describe('UpdateUserInfo.updateName — persists AND refreshes the server sessio
     expect(new UserRepo().getUser().name).toBe('New Name');
   });
 });
+
+describe('UpdateUserInfo.updatePassword', () => {
+  it('names its arguments as kept out of the log', () => {
+    expect(new UpdateUserInfo().serviceMetadata).toMatchObject({ secretArgsMethod: { updatePassword: true } });
+  });
+});

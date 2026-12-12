@@ -151,6 +151,10 @@ describe('AccountDeletion — deactivation, manifest, resume, cancel-by-login', 
     expect(canRun()).toBe(false);
   });
 
+  it('a request to delete an account names its arguments as kept out of the log', () => {
+    expect(new AccountDeletion().serviceMetadata).toMatchObject({ secretArgsMethod: { requestDeletion: true } });
+  });
+
   it('deactivates: revokes grants both directions, persists the full manifest, flips + audits standing, kills sessions', async () => {
     testEnv.actAs(userA);
     const result = await new AccountDeletion().requestDeletion(PASSWORD_A);

@@ -1,7 +1,6 @@
 import moment, { Moment } from 'moment';
 import { Db, QueryBuilderFactory, Reference, getDbAsSystem } from '@proteinjs/db';
 import { Logger } from '@proteinjs/logger';
-import { Service } from '@proteinjs/service';
 import {
   AccessGrant,
   AccountDeletion as AccountDeletionRecord,
@@ -30,9 +29,13 @@ const GRANT_CHUNK_SIZE = 100;
  */
 export class AccountDeletion implements AccountDeletionService {
   /** Any authenticated user — the call acts only on the session user (re-auth inside). */
-  public serviceMetadata: Service['serviceMetadata'] = {
+  public serviceMetadata = {
     auth: {
       allUsers: true,
+    },
+    /** The argument is a password a person typed: the service library keeps it out of its log entries. */
+    secretArgsMethod: {
+      requestDeletion: true,
     },
   };
   private logger = new Logger({ name: this.constructor.name });
