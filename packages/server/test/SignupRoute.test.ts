@@ -78,6 +78,11 @@ import { DigestStandingInviteTokens } from '../src/migrations/DigestStandingInvi
 const INVITE_TOKEN = 'a1'.repeat(32);
 const INVITE_TOKEN_DIGEST = sha256Hex(INVITE_TOKEN);
 const DECLARED_INVITE_TOKEN = 'b2'.repeat(32);
+/** More well-formed invite tokens, one a case: each case's row holds its token's digest, and its request carries the token. */
+const BLANK_NAME_INVITE_TOKEN = 'd4'.repeat(32);
+const RULE_INVITE_TOKEN = 'e5'.repeat(32);
+const SHAPE_INVITE_TOKEN = 'f6'.repeat(32);
+const NEVER_WAITS_INVITE_TOKEN = '17'.repeat(32);
 
 const testEnv = new UserServerTestEnvironment();
 
@@ -459,11 +464,11 @@ describe('signup route — auto-login after signup', () => {
 
     await getDbAsSystem().insert(tables.Invite, {
       email: 'blank.invited@test.local',
-      token: 'invite-token-blank',
+      token: sha256Hex(BLANK_NAME_INVITE_TOKEN),
       tokenExpiresAt: moment().add(1, 'day'),
       invitedBy: new Reference(tables.User.name, 'inviter-1'),
     });
-    const missingName = await invokeSignup({ password: 'pw-blank-2', token: 'invite-token-blank' });
+    const missingName = await invokeSignup({ password: 'pw-blank-2', token: BLANK_NAME_INVITE_TOKEN });
     expect(missingName.body?.error).toBeTruthy();
     expect(missingName.sessionEvents).toEqual([]);
 
@@ -562,11 +567,11 @@ describe('signup route — auto-login after signup', () => {
 
     await getDbAsSystem().insert(tables.Invite, {
       email: 'rule.invited@test.local',
-      token: 'invite-token-rule',
+      token: sha256Hex(RULE_INVITE_TOKEN),
       tokenExpiresAt: moment().add(1, 'day'),
       invitedBy: new Reference(tables.User.name, 'inviter-1'),
     });
-    const invited = await invokeSignup({ name: 'Invited', password: 'pw-rule-2', token: 'invite-token-rule' });
+    const invited = await invokeSignup({ name: 'Invited', password: 'pw-rule-2', token: RULE_INVITE_TOKEN });
 
     expect(invited.body).toEqual({});
     expect(invited.loggedInAs).toBe('rule.invited@test.local');
@@ -606,7 +611,7 @@ describe('signup route — auto-login after signup', () => {
 
     await getDbAsSystem().insert(tables.Invite, {
       email: 'shape.invited@test.local',
-      token: 'invite-token-shape',
+      token: sha256Hex(SHAPE_INVITE_TOKEN),
       tokenExpiresAt: moment().add(1, 'day'),
       invitedBy: new Reference(tables.User.name, 'inviter-1'),
     });
@@ -614,7 +619,7 @@ describe('signup route — auto-login after signup', () => {
       name: 'Invited',
       email: 'not an address',
       password: 'pw-shape-2',
-      token: 'invite-token-shape',
+      token: SHAPE_INVITE_TOKEN,
     });
     expect(invited.body).toEqual({});
     expect(invited.loggedInAs).toBe('shape.invited@test.local');
@@ -929,7 +934,7 @@ describe('signup route — auto-login after signup', () => {
     it('an invited sign-up never waits', async () => {
       await getDbAsSystem().insert(tables.Invite, {
         email: 'invited.never.waits@test.local',
-        token: 'invite-token-never-waits',
+        token: sha256Hex(NEVER_WAITS_INVITE_TOKEN),
         tokenExpiresAt: moment().add(1, 'day'),
         invitedBy: new Reference(tables.User.name, 'inviter-1'),
       });
@@ -937,7 +942,7 @@ describe('signup route — auto-login after signup', () => {
       const outcome = await invokeSignup({
         name: 'Invited',
         password: 'pw-invited-9',
-        token: 'invite-token-never-waits',
+        token: NEVER_WAITS_INVITE_TOKEN,
       });
 
       expect(outcome.loggedInAs).toBe('invited.never.waits@test.local');
