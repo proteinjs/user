@@ -6,10 +6,12 @@ import { Helmet } from 'react-helmet';
 import { Navigate } from 'react-router-dom';
 import { AuthLayout } from '../auth/AuthLayout';
 import { AuthButton } from '../auth/AuthButton';
+import { AuthMessageLine } from '../auth/AuthMessageLine';
 import { AuthQuietLink } from '../auth/AuthQuietLink';
 import { AuthApi } from '../auth/AuthApi';
 import { LoginForm } from '../auth/LoginForm';
 import { SignInPageFacts } from '../auth/SignInPageFacts';
+import { SignInPasskeyStep, usePasskeyStep } from '../auth/SignInPasskeyStep';
 import type { LoginLocationState } from './Login';
 
 const RESEND = 'Resend';
@@ -70,7 +72,9 @@ const ConfirmEmailComponent: React.FC = () => {
  * has answered (no screen shows and then goes):
  * - confirmed: the root is loaded anew, and nothing is said;
  * - log in first (nobody signed in, or another account): the log-in form under its own title, and the
- *   same address is loaded anew after the log-in, so the link is asked again in that session;
+ *   same address is loaded anew after the log-in, so the link is asked again in that session. For an
+ *   account that must use a passkey the form hands its step to this page, which draws it in the form's
+ *   place under the same title (`SignInPasskeyStep`), and the address is loaded anew once it passes;
  * - a link that no longer works (used, lapsed, or replaced by a newer one): the page goes on as with no
  *   link, saying so. Where the page says this session waits it first asks once whether it still does:
  *   the fact can be older than a confirmation made a moment ago by the person's own other tap.
@@ -79,6 +83,7 @@ const ConfirmEmailComponent: React.FC = () => {
 const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
   const [outcome, setOutcome] = useState<LinkOutcome>('awaited');
   const asked = useRef(false);
+  const passkey = usePasskeyStep();
 
   useEffect(() => {
     if (asked.current) {
@@ -110,15 +115,28 @@ const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
     return <Box sx={{ flex: 1, alignSelf: 'stretch', backgroundColor: 'background.default' }} />;
   }
   if (outcome === 'logInFirst') {
+    // This same address, link and all, loaded anew under the session the log-in made.
+    const destination = `${window.location.pathname}${window.location.search}`;
     return (
       <>
         <Helmet>
           <title>{WORDS.logInFirstTitle}</title>
         </Helmet>
-        <AuthLayout title={WORDS.logInFirstTitle}>
-          {/* This same address, link and all, loaded anew under the session the log-in made. */}
-          <LoginForm destination={`${window.location.pathname}${window.location.search}`} />
-        </AuthLayout>
+        {passkey.step ? (
+          <AuthLayout title={WORDS.logInFirstTitle} subtitle={passkey.heading?.subtitle}>
+            <SignInPasskeyStep
+              step={passkey.step}
+              destination={destination}
+              onAgain={passkey.again}
+              onLeave={passkey.leave}
+            />
+          </AuthLayout>
+        ) : (
+          <AuthLayout title={WORDS.logInFirstTitle}>
+            <AuthMessageLine message={passkey.returnedWith} />
+            <LoginForm destination={destination} onSecondStep={passkey.open} />
+          </AuthLayout>
+        )}
       </>
     );
   }
