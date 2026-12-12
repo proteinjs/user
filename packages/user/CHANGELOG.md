@@ -3,6 +3,23 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.27.0](https://github.com/proteinjs/user/compare/@proteinjs/user@1.26.0...@proteinjs/user@1.27.0) (2026-12-12)
+
+
+### Bug Fixes
+
+* **user:** an access invite's table declares who mints, who reads and who writes ([543bdd0](https://github.com/proteinjs/user/commit/543bdd05149778a23ac3851b1575017ff4e313e5))
+
+
+### Features
+
+* **user:** a scoped row's scope column says whose row it is ([94132be](https://github.com/proteinjs/user/commit/94132bed54390d589d85f1e8c889b35d414ee1cc))
+* **user:** a shared record moves to a source its mover may write ([aad8b1f](https://github.com/proteinjs/user/commit/aad8b1fcda78b45eb5bd440ffa7614a9b2e10f2e))
+
+
+
+
+
 # [1.26.0](https://github.com/proteinjs/user/compare/@proteinjs/user@1.25.2...@proteinjs/user@1.26.0) (2026-12-03)
 
 

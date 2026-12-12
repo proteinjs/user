@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [1.28.4](https://github.com/proteinjs/user/compare/@proteinjs/user-server@1.28.3...@proteinjs/user-server@1.28.4) (2026-12-12)
+
+**Note:** Version bump only for package @proteinjs/user-server
+
+
+
+
+
 ## [1.28.3](https://github.com/proteinjs/user/compare/@proteinjs/user-server@1.28.2...@proteinjs/user-server@1.28.3) (2026-12-03)
 
 **Note:** Version bump only for package @proteinjs/user-server
