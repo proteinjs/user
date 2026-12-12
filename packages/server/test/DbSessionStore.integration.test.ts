@@ -1,7 +1,44 @@
+import http from 'http';
+import { AddressInfo } from 'net';
+import expressSession from 'express-session';
 import moment from 'moment';
-import { getDbAsSystem } from '@proteinjs/db';
-import { tables } from '@proteinjs/user';
+import passport from 'passport';
+
+/**
+ * The session store (`DbSessionStore`) over the Spanner emulator, behind the session machinery a browser
+ * meets: express-session 1.17.1 with the server library's options (@proteinjs/server configureSession),
+ * real passport, and the library's own sign-up route. Outcomes only: which sessions have a row, and who
+ * the next request of a cookie is.
+ *
+ * A session's row is written once: a session that is ended while one of its requests is at work stays
+ * ended, and so does one that is ended before the request that made it has sent its answer; a first
+ * write that is aborted is made again by the same save; and a session whose row cannot be written as it
+ * is made is ended in that request.
+ *
+ * The email transport is stubbed at the module boundary (the SignupRoute.test.ts pattern); the db is real.
+ */
+
+const sendEmail = jest.fn();
+
+jest.mock('@proteinjs/email-server', () => ({
+  EmailSender: jest.fn().mockImplementation(() => ({ sendEmail })),
+  getDefaultInviteEmailConfigFactory: () => ({
+    getConfig: () => ({ getEmailContent: () => ({ text: 'invite', html: '<p>invite</p>' }) }),
+  }),
+  getDefaultSignupConfirmationEmailConfigFactory: () => ({
+    getConfig: () => ({
+      getNewUserEmailContent: () => ({ text: 'welcome', html: '<p>welcome</p>' }),
+      getExistingUserEmailContent: () => ({ text: 'exists', html: '<p>exists</p>' }),
+    }),
+  }),
+}));
+
+import { Db, getDbAsSystem } from '@proteinjs/db';
+import { SourceRepository } from '@proteinjs/reflection';
+import { Session } from '@proteinjs/server-api';
+import { routes, tables } from '@proteinjs/user';
 import { DbSessionStore } from '../src/authentication/DbSessionStore';
+import { signup } from '../src/routes/signup';
 import { UserServerTestEnvironment } from './UserServerTestEnvironment';
 
 const testEnv = new UserServerTestEnvironment();
@@ -48,7 +85,7 @@ beforeAll(async () => {
   jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
   store = new DbSessionStore();
   jest.useRealTimers();
-});
+}, 120000);
 
 afterAll(async () => {
   await testEnv.afterAll();
@@ -157,3 +194,303 @@ describe(`DbSessionStore's sweep — the sign-in step's lapsed challenges leave 
     expect(left.map((row) => row.tokenHash)).toEqual(['b'.repeat(64)]);
   });
 });
+
+type ObjectCache = { objectCache: Record<string, unknown[]> };
+type Middleware = (req: unknown, res: unknown, next: (error?: unknown) => void) => void;
+/** What a request was answered: the status, the body as sent, and the session cookie the answer set with its id. */
+type Answer = { status?: number; body: string; cookie?: string; sid?: string };
+/** A point a request is held at: the request waits there (`wait`); `arrived` once it does, `release` lets it go on. */
+type Held = { arrived: Promise<void>; release: () => void; wait: () => Promise<void> };
+
+const SESSION_COOKIE = 'app.sid.9877';
+const AT_WORK = '/at-work';
+const WHO_AM_I = '/whoami';
+
+describe('the session store behind the real session machinery', () => {
+  let server: http.Server;
+  let port: number;
+  let sweep: NodeJS.Timeout;
+  /** Where the next request to `AT_WORK` waits before it answers. */
+  let atWork: Held | undefined;
+  /** Where the next sign-up waits, its route done and its session saved, before its answer is sent. */
+  let beforeItsAnswer: Held | undefined;
+
+  // The file's own hooks above start the test environment and end it: both groups of this file share it.
+  beforeAll(async () => {
+    (SourceRepository.get() as unknown as ObjectCache).objectCache[
+      '@proteinjs/user-server/DefaultInviteConfigFactory'
+    ] = [];
+    Session.setData({ sessionId: 'test-session', user: 'guest', data: {} });
+    const db = getDbAsSystem();
+    await db.delete(tables.User, {});
+    await db.delete(tables.Session, {});
+
+    // The store starts its twelve-hourly sweep as it is made; the suite ends it, or jest could not exit.
+    const timers = jest.spyOn(global, 'setInterval');
+    const store = new DbSessionStore();
+    sweep = timers.mock.results[0].value;
+    timers.mockRestore();
+    server = serverWithTheRealSessionStack(store);
+    await new Promise<void>((resolve) => server.listen(0, resolve));
+    port = (server.address() as AddressInfo).port;
+  }, 120000);
+
+  afterAll(async () => {
+    clearInterval(sweep);
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  afterEach(() => {
+    atWork = undefined;
+    beforeItsAnswer = undefined;
+  });
+
+  it('a session that is ended while one of its requests is at work stays ended: the end of that request writes no row for it, by a touch or by a save', async () => {
+    for (const writes of [false, true]) {
+      const address = `ended.at.work.${writes ? 'save' : 'touch'}@test.local`;
+      const signedUp = await signUp(address, 'pw-at-work-1');
+      expect(await sessionIdsOf(address)).toEqual([signedUp.sid]);
+
+      // A request of that session is at work: the session is loaded, the answer not yet sent. No request of
+      // this cookie comes before it: the store touches a session at most once in five minutes, and the touch
+      // at this request's end must be that one.
+      atWork = held();
+      const answered = get(`${AT_WORK}${writes ? '?writes' : ''}`, signedUp.cookie);
+      await atWork.arrived;
+      // The account's sessions are ended, the way everything that ends them does it.
+      await getDbAsSystem().delete(tables.Session, { userEmail: address });
+      atWork.release();
+      // The request held the session of that account while it was ended.
+      expect(JSON.parse((await answered).body)).toEqual({ user: address });
+
+      expect(await sessionIdsOf(address)).toEqual([]);
+      expect(await whoIs(signedUp.cookie)).toBeNull();
+    }
+  });
+
+  it('a session that is ended before the request that made it has sent its answer stays ended: the end of that request writes no row for it', async () => {
+    const address = 'ended.before.its.answer@test.local';
+    // The sign-up has made its session and saved it, and has not sent its answer.
+    beforeItsAnswer = held();
+    const answering = signUp(address, 'pw-before-answer-1');
+    await beforeItsAnswer.arrived;
+    const rowsBeforeTheAnswer = await sessionIdsOf(address);
+    // The account's sessions are ended, the way everything that ends them does it.
+    await getDbAsSystem().delete(tables.Session, { userEmail: address });
+    beforeItsAnswer.release();
+    const signedUp = await answering;
+
+    expect(rowsBeforeTheAnswer).toEqual([signedUp.sid]);
+    expect(await sessionIdsOf(address)).toEqual([]);
+    expect(await whoIs(signedUp.cookie)).toBeNull();
+  });
+
+  it("a first write of a session's row that is aborted is made again by the same save: the row stands before the answer is sent, and the sign-up ends signed in", async () => {
+    const address = 'first.write.aborted@test.local';
+    const write = theFirstSessionWriteFails(
+      Object.assign(new Error('10 ABORTED: the transaction was aborted'), { code: 10 })
+    );
+
+    // The sign-up's route is done and its answer is not sent: what its own save has left is read there.
+    beforeItsAnswer = held();
+    let rowsBeforeTheAnswer: string[];
+    let signedUp: Answer;
+    try {
+      const answering = signUp(address, 'pw-first-write-1');
+      await beforeItsAnswer.arrived;
+      rowsBeforeTheAnswer = await sessionIdsOf(address);
+      beforeItsAnswer.release();
+      signedUp = await answering;
+    } finally {
+      write.restore();
+    }
+
+    expect(write.failed()).toBe(true);
+    expect([signedUp.status, signedUp.body]).toEqual([200, '{}']);
+    expect(rowsBeforeTheAnswer).toEqual([signedUp.sid]);
+    expect(await sessionIdsOf(address)).toEqual([signedUp.sid]);
+    expect(await whoIs(signedUp.cookie)).toBe(address);
+  });
+
+  it('a session whose row cannot be written as it is made is ended in that request: the sign-up fails and leaves no session', async () => {
+    const address = 'first.write.fails@test.local';
+    const write = theFirstSessionWriteFails(new Error('the session table is away'));
+
+    let refused: Answer;
+    try {
+      refused = await signUp(address, 'pw-first-write-2');
+    } finally {
+      write.restore();
+    }
+
+    expect(write.failed()).toBe(true);
+    expect(refused.status).toBe(500);
+    expect(await sessionIdsOf(address)).toEqual([]);
+    expect(await whoIs(refused.cookie)).toBeNull();
+  });
+
+  // ── The server, and its client ─────────────────────────────────────────────
+
+  /** The session stack of @proteinjs/server (configureSession) over `store`, in front of the sign-up route. */
+  function serverWithTheRealSessionStack(store: DbSessionStore): http.Server {
+    const sessionMiddleware = expressSession({
+      name: SESSION_COOKIE,
+      secret: 'session-store-test-secret',
+      store,
+      resave: false,
+      saveUninitialized: false,
+      cookie: { maxAge: 1000 * 60 * 60 * 24 * 60, sameSite: 'lax' },
+      rolling: true,
+    });
+    const authenticator = new passport.Passport();
+    authenticator.serializeUser((user: unknown, done: (err: unknown, id?: unknown) => void) => done(null, user));
+    authenticator.deserializeUser((id: unknown, done: (err: unknown, user?: unknown) => void) => done(null, id));
+    const middleware = [
+      sessionMiddleware,
+      authenticator.initialize(),
+      authenticator.session(),
+    ] as unknown as Middleware[];
+    return http.createServer((req, res) => {
+      const next = (index: number) => (error?: unknown) => {
+        if (error) {
+          res.statusCode = 500;
+          res.end(String(error));
+          return;
+        }
+        if (index >= middleware.length) {
+          void answer(req, res);
+          return;
+        }
+        middleware[index](req, res, next(index + 1));
+      };
+      next(0)();
+    });
+  }
+
+  async function answer(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    const request = req as unknown as Record<string, any>;
+    const send = (status: number, body: unknown) => {
+      res.statusCode = status;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(body ?? {}));
+    };
+    if (url.pathname === WHO_AM_I) {
+      send(200, { user: request.session?.passport?.user ?? null });
+      return;
+    }
+    if (url.pathname === AT_WORK) {
+      if (url.searchParams.has('writes')) {
+        request.session.note = 'written by a request at work';
+      }
+      await atWork?.wait();
+      send(200, { user: request.session?.passport?.user ?? null });
+      return;
+    }
+
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) {
+      chunks.push(chunk as Buffer);
+    }
+    request.body = JSON.parse(Buffer.concat(chunks).toString() || '{}');
+    request.app = { get: () => false };
+    let status = 200;
+    const response = {
+      status(code: number) {
+        status = code;
+        return response;
+      },
+      send(body?: unknown) {
+        void Promise.resolve(beforeItsAnswer?.wait()).then(() => send(status, body));
+      },
+    };
+    try {
+      await signup.onRequest(req as never, response as never);
+    } catch (error) {
+      response.status(500).send({});
+    }
+  }
+
+  /** Makes the first write of a session's row fail with `error`: `failed` says whether it has, `restore` ends it. */
+  function theFirstSessionWriteFails(error: Error): { failed: () => boolean; restore: () => void } {
+    const insert = Db.prototype.insert;
+    let failed = false;
+    const inserts = jest.spyOn(Db.prototype, 'insert').mockImplementation(async function (this: Db, ...args: any[]) {
+      if (!failed && args[0].name === tables.Session.name) {
+        failed = true;
+        throw error;
+      }
+      return await (insert as (...args: any[]) => Promise<any>).apply(this, args);
+    });
+    return { failed: () => failed, restore: () => inserts.mockRestore() };
+  }
+
+  /** A sign-up of a new account, which makes its session in the same request. */
+  function signUp(address: string, password: string): Promise<Answer> {
+    return ask(routes.signup.path, { body: { name: 'A person', email: address, password } });
+  }
+
+  function get(path: string, cookie?: string): Promise<Answer> {
+    return ask(path, { cookie });
+  }
+
+  /** Who the next request of `cookie` is: the address its session carries, or null. */
+  async function whoIs(cookie: string | undefined): Promise<string | null> {
+    return JSON.parse((await get(WHO_AM_I, cookie)).body).user;
+  }
+
+  function ask(path: string, options: { body?: unknown; cookie?: string }): Promise<Answer> {
+    return new Promise((resolve, reject) => {
+      const payload = options.body === undefined ? undefined : JSON.stringify(options.body);
+      const clientRequest = http.request(
+        {
+          port,
+          path,
+          method: payload ? 'POST' : 'GET',
+          agent: false,
+          headers: {
+            ...(payload ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) } : {}),
+            ...(options.cookie ? { cookie: options.cookie } : {}),
+          },
+        },
+        (res) => {
+          let body = '';
+          res.on('data', (chunk) => (body += chunk));
+          res.on('end', () => {
+            const set = (res.headers['set-cookie'] ?? []).find((line) => line.startsWith(`${SESSION_COOKIE}=`));
+            const cookie = set?.split(';')[0];
+            // The cookie's value is `s:<session id>.<signature>`, URL-encoded.
+            const sid = cookie
+              ? decodeURIComponent(cookie.slice(SESSION_COOKIE.length + 1))
+                  .slice(2)
+                  .split('.')[0]
+              : undefined;
+            resolve({ status: res.statusCode, body, cookie, sid });
+          });
+        }
+      );
+      clientRequest.on('error', reject);
+      clientRequest.end(payload);
+    });
+  }
+});
+
+/** The ids of the sessions that have a row under `address`. */
+const sessionIdsOf = async (address: string): Promise<string[]> =>
+  (await getDbAsSystem().query(tables.Session, { userEmail: address })).map((row) => row.sessionId);
+
+/** A point a request can be held at. */
+function held(): Held {
+  let arrive!: () => void;
+  let release!: () => void;
+  const arrived = new Promise<void>((resolve) => (arrive = resolve));
+  const released = new Promise<void>((resolve) => (release = resolve));
+  return {
+    arrived,
+    release,
+    wait: async () => {
+      arrive();
+      await released;
+    },
+  };
+}
