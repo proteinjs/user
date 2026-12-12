@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
 import moment, { Moment } from 'moment';
-import { getDbAsSystem } from '@proteinjs/db';
+import { Db, getDbAsSystem } from '@proteinjs/db';
+import { SourceRepository } from '@proteinjs/reflection';
 import { PasswordPolicy, tables, User } from '@proteinjs/user';
 import { executePasswordReset } from '../src/routes/executePasswordReset';
 import { DbSessionStore } from '../src/authentication/DbSessionStore';
@@ -42,6 +43,10 @@ const testEnv = new UserServerTestEnvironment();
  *   account row's form AND the person has used that session since (express-session's touch
  *   rewrites the row from the blob, which still carries the address as typed; the store keeps the
  *   column in the account row's form);
+ * - a redeemed link also removes every passkey of an account that need not use one, with one audit
+ *   row whose actor is the account itself, and none of another account's; an account that must use
+ *   a passkey keeps its passkeys; a link that is refused removes nothing; and a removal that cannot
+ *   be written is thrown, so the reset is not answered as done while the passkeys stand;
  * - the link lives FIFTEEN minutes — the literal, so moving the constant is a deliberate act;
  * - no token, no leading characters of a token and no full digest reach the log, on any path
  *   through the route;
@@ -139,6 +144,30 @@ const verifiedPasswords = async (storedHash: string, candidates: string[]): Prom
   }
   return verified;
 };
+
+/** A passkey row written straight into the table: an account that has one, without a ceremony. */
+const plantPasskey = async (user: User, credentialId: string) =>
+  await getDbAsSystem().insert(tables.UserPasskey, {
+    scope: user.id,
+    credentialId,
+    publicKey: 'cGxhbnRlZC1wdWJsaWMta2V5',
+    counter: 0,
+    transports: ['internal'],
+    aaguid: '00000000-0000-0000-0000-000000000000',
+    deviceType: 'singleDevice',
+    backedUp: false,
+    name: 'Passkey',
+  });
+
+/** The credential ids of the account's passkeys, sorted. */
+const passkeysOf = async (user: User) =>
+  (await getDbAsSystem().query(tables.UserPasskey, { scope: user.id })).map((passkey) => passkey.credentialId).sort();
+
+/** The audit rows of the acts on the account's passkeys: who acted, and the act. */
+const passkeyEvents = async (user: User) =>
+  (await getDbAsSystem().query(tables.UserAccountEvent, { target: user.id }))
+    .filter((event) => event.field === 'passkeys')
+    .map((event) => ({ actor: event.actor, value: event.value }));
 
 type TokenInternals = {
   digest(token: string): string;
@@ -419,6 +448,112 @@ describe('executePasswordReset route', () => {
     expect((await db.query(tables.Session, { userEmail: bystander.email })).map((row) => row.sessionId)).toEqual([
       'mixed-bystander-phone',
     ]);
+  });
+
+  it(`a redeemed link removes every passkey of an account that need not use one, with one audit row whose actor is the account itself, and none of another account's`, async () => {
+    const { user, token } = await armResetToken('reset-passkeys@test.local');
+    const bystander = await testEnv.createUser({ name: 'Bystander', email: 'reset-passkeys-bystander@test.local' });
+    await plantPasskey(user, 'reset-passkeys-phone');
+    await plantPasskey(user, 'reset-passkeys-laptop');
+    await plantPasskey(bystander, 'reset-passkeys-bystander-phone');
+
+    const outcome = await invokeExecute({ token, newPassword: 'a fresh password' });
+
+    expect(outcome.status).toBe(200);
+    expect(await passkeysOf(user)).toEqual([]);
+    expect(await passkeyEvents(user)).toEqual([{ actor: user.id, value: 'reset' }]);
+    expect(await passkeysOf(bystander)).toEqual(['reset-passkeys-bystander-phone']);
+    expect(await passkeyEvents(bystander)).toEqual([]);
+  });
+
+  it('a redeemed link leaves the passkeys of an account that must use one, while the same reset removes those of an account that need not', async () => {
+    const RELYING_PARTY_KEY = '@proteinjs/user-server/PasskeyRelyingParty';
+    const objectCache = (SourceRepository.get() as unknown as { objectCache: Record<string, unknown[]> }).objectCache;
+    // A relying party declared: an account that holds an administrative role must use a passkey.
+    objectCache[RELYING_PARTY_KEY] = [
+      { getRelyingParty: () => ({ id: 'example.test', origin: 'https://app.example.test', name: 'Example' }) },
+    ];
+    try {
+      const admin = await testEnv.createUser({
+        name: 'Reset Admin',
+        email: 'reset-must-use@test.local',
+        roles: ['admin'],
+      });
+      const adminToken = await new PasswordResetToken().mint(admin);
+      const ordinary = await armResetToken('reset-need-not@test.local');
+      await plantPasskey(admin, 'reset-must-use-phone');
+      await plantPasskey(admin, 'reset-must-use-key');
+      await plantPasskey(ordinary.user, 'reset-need-not-phone');
+
+      expect((await invokeExecute({ token: adminToken, newPassword: 'a fresh password' })).status).toBe(200);
+      expect((await invokeExecute({ token: ordinary.token, newPassword: 'another fresh password' })).status).toBe(200);
+
+      expect(await passkeysOf(admin)).toEqual(['reset-must-use-key', 'reset-must-use-phone']);
+      expect(await passkeyEvents(admin)).toEqual([]);
+      expect(await passkeysOf(ordinary.user)).toEqual([]);
+    } finally {
+      objectCache[RELYING_PARTY_KEY] = [];
+    }
+  });
+
+  it('a link that was already redeemed, an expired one and a refused password remove nothing; the live link then removes them', async () => {
+    const live = await armResetToken('reset-passkeys-refusals@test.local');
+    const expired = await armResetToken('reset-passkeys-expired@test.local', moment().subtract(1, 'minute'));
+    await plantPasskey(live.user, 'reset-refusals-phone');
+    await plantPasskey(expired.user, 'reset-expired-phone');
+
+    // A password the rules refuse, and an expired link: nothing is removed.
+    expect((await invokeExecute({ token: live.token, newPassword: 'Password1' })).status).toBe(400);
+    expect((await invokeExecute({ token: expired.token, newPassword: 'a fresh password' })).status).toBe(400);
+    expect(await passkeysOf(live.user)).toEqual(['reset-refusals-phone']);
+    expect(await passkeysOf(expired.user)).toEqual(['reset-expired-phone']);
+
+    // The live link, with a password the rules admit: the passkey goes.
+    expect((await invokeExecute({ token: live.token, newPassword: 'a fresh password' })).status).toBe(200);
+    expect(await passkeysOf(live.user)).toEqual([]);
+
+    // The same link again, after the person has added a passkey: refused, and that passkey stays.
+    await plantPasskey(live.user, 'reset-refusals-added-since');
+    expect((await invokeExecute({ token: live.token, newPassword: 'another fresh password' })).status).toBe(400);
+    expect(await passkeysOf(live.user)).toEqual(['reset-refusals-added-since']);
+    expect(await passkeyEvents(live.user)).toEqual([{ actor: live.user.id, value: 'reset' }]);
+    expect(await passkeyEvents(expired.user)).toEqual([]);
+  });
+
+  it(`a removal that cannot be written is thrown, never answered as done: the passkeys stand, and the new password is already the account's`, async () => {
+    const { user, token } = await armResetToken('reset-passkeys-unwritten@test.local');
+    await plantPasskey(user, 'reset-unwritten-phone');
+    await plantPasskey(user, 'reset-unwritten-laptop');
+    const answered: unknown[] = [];
+    const response = {
+      status() {
+        return this;
+      },
+      send(body?: unknown) {
+        answered.push(body);
+      },
+    };
+    // The removal's audit row cannot be written: its transaction rolls back.
+    const insert = Db.prototype.insert;
+    const auditFails = jest.spyOn(Db.prototype, 'insert').mockImplementation(function (this: any, table, ...rest) {
+      return table.name === tables.UserAccountEvent.name
+        ? Promise.reject(new Error('the audit row could not be written'))
+        : insert.call(this, table, ...rest);
+    });
+    try {
+      await expect(
+        executePasswordReset.onRequest({ body: { token, newPassword: 'a fresh password' } } as never, response as never)
+      ).rejects.toThrow('the audit row could not be written');
+    } finally {
+      auditFails.mockRestore();
+    }
+
+    expect(answered).toEqual([]);
+    expect(await passkeysOf(user)).toEqual(['reset-unwritten-laptop', 'reset-unwritten-phone']);
+    expect(await passkeyEvents(user)).toEqual([]);
+    await expect(new PasswordHasher().verify((await userRow(user.id)).password, 'a fresh password')).resolves.toBe(
+      true
+    );
   });
 
   it('no token, no leading characters of one and no full digest reach the log — every path through the route', async () => {

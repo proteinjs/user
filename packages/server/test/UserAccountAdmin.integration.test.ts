@@ -24,8 +24,10 @@ import {
 import { AccountSessions } from '../src/authentication/AccountSessions';
 import { DefaultAdminCredentials } from '../src/authentication/DefaultAdminCredentials';
 import { EmailVerificationToken } from '../src/authentication/EmailVerificationToken';
+import { PasswordResetToken } from '../src/authentication/PasswordResetToken';
 import { PasskeyEmails } from '../src/emails/PasskeyEmails';
 import { SocketIOSessionWatcher } from '../src/authentication/SocketIOSessionWatcher';
+import { executePasswordReset } from '../src/routes/executePasswordReset';
 import { PasskeyAdmin } from '../src/services/PasskeyAdmin';
 import { Passkeys } from '../src/services/Passkeys';
 import { UserAccountAdmin } from '../src/services/UserAccountAdmin';
@@ -963,6 +965,46 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       } finally {
         wire.mockRestore();
       }
+    });
+
+    it('a password reset by the mailed link removes the passkeys of an account that need not use one and mails it nothing: the passkeys go, one audit row stands whose actor is the account itself, and the only mails are the ones its own adds were told by', async () => {
+      const owner = await person('passkey.link.owner', ['people-desk']);
+      await mailsSettle();
+      MailSink.get().clear();
+      objectCache()[SIGN_IN_METHODS_KEY] = [{ passkeysForEveryone: async () => true }];
+      try {
+        await addAnother(await addFirst());
+      } finally {
+        objectCache()[SIGN_IN_METHODS_KEY] = [];
+      }
+      await mailsSettle();
+      expect(mailed(owner)).toEqual(['passkey added', 'passkey added']);
+
+      const token = await new PasswordResetToken().mint(owner);
+      const answered: { status: number; body?: unknown } = { status: 200 };
+      await executePasswordReset.onRequest(
+        { body: { token, newPassword: 'a fresh password' } } as never,
+        {
+          status(code: number) {
+            answered.status = code;
+            return this;
+          },
+          send(body?: unknown) {
+            answered.body = body;
+          },
+        } as never
+      );
+      await mailsSettle();
+
+      expect(answered.status).toBe(200);
+      expect(await passkeyRows(owner)).toEqual([]);
+      expect(await passkeyEvents(owner.id)).toEqual([
+        { actor: owner.id, field: 'passkeys', value: 'added' },
+        { actor: owner.id, field: 'passkeys', value: 'added' },
+        { actor: owner.id, field: 'passkeys', value: 'reset' },
+      ]);
+      expect(mailed(owner)).toEqual(['passkey added', 'passkey added']);
+      expect(MailSink.get().list()).toHaveLength(2);
     });
 
     it('an act does not wait for its mail: with a sender that never settles, an add, a removal and a reset each answer, and each has happened', async () => {
