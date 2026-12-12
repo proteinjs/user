@@ -47,6 +47,10 @@ export class UpdateUserInfo implements UpdateUserInfoService {
     auth: {
       allUsers: true,
     },
+    /** Both arguments are passwords a person typed: the service library keeps them out of its log entries. */
+    secretArgsMethod: {
+      updatePassword: true,
+    },
   };
 
   async updateName(name: string): Promise<UpdatedUser> {

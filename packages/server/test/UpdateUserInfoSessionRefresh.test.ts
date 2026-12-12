@@ -170,3 +170,9 @@ describe('UpdateUserInfo.updateName — persists AND refreshes the server sessio
     });
   });
 });
+
+describe('UpdateUserInfo.updatePassword', () => {
+  it('names its arguments as kept out of the log', () => {
+    expect(new UpdateUserInfo().serviceMetadata).toMatchObject({ secretArgsMethod: { updatePassword: true } });
+  });
+});
