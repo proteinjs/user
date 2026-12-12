@@ -12,6 +12,10 @@ export * from './src/services/UserPresenceService';
 
 // The two passkey ceremonies a page runs on a person's device, and the wire's types for them.
 export * from './src/passkeys/PasskeyCeremonies';
+// A product's word on whether a passkey can start where its pages run (a shell of its own).
+export * from './src/passkeys/PasskeySupport';
+// What the passkey log-in's route answers, in the wire's own names.
+export * from './src/passkeys/PasskeyLoginAnswer';
 
 export * from './src/tables/AccessGrantTable';
 export * from './src/tables/AccessInviteTable';

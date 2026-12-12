@@ -4,9 +4,10 @@ import { getDbAsSystem } from '@proteinjs/db';
 import { SourceRecordSyncRunner } from '@proteinjs/db/source';
 import { EmailSender, MailSink } from '@proteinjs/email-server';
 import { SourceRepository } from '@proteinjs/reflection';
-import { MachineAccount, RoleCatalogEntry, UserRepo, tables } from '@proteinjs/user';
+import { MachineAccount, RoleCatalogEntry, UserRepo, guestUser, tables } from '@proteinjs/user';
 import { RequestDigests } from '@proteinjs/util-node';
 import { authenticate } from '../src/authentication/authenticate';
+import { WebAuthnVerifier } from '../src/authentication/passkeys/WebAuthnVerifier';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { PasswordResetToken } from '../src/authentication/PasswordResetToken';
 import { UserStatusTableWatcher } from '../src/authentication/UserStatusTableWatcher';
@@ -14,6 +15,7 @@ import { userCache } from '../src/authorization/userCache';
 import { executePasswordReset } from '../src/routes/executePasswordReset';
 import { initiatePasswordReset } from '../src/routes/initiatePasswordReset';
 import { login } from '../src/routes/login';
+import { passkeyLogin } from '../src/routes/passkeyLogin';
 import { validateResetPasswordToken } from '../src/routes/validateResetPasswordToken';
 import { signup } from '../src/routes/signup';
 import { MachineCredentials } from '../src/services/MachineCredentials';
@@ -41,6 +43,7 @@ const testEnv = new UserServerTestEnvironment();
  *   session on a missing account;
  * - the sessions a deactivation kills, and a minted machine credential;
  * - the sign-in's passkey step: a refused second step;
+ * - a log-in by a passkey alone: a refused try, before and after its answer verified;
  * - the dev doors: a missing test account created, the first-admin grant, a session established;
  * - a caught error whose words name an address: a double sign-up's unique-index refusal (the
  *   database's own words), an invite whose send or write fails with the address in its error.
@@ -417,6 +420,84 @@ describe('no e-mail address reaches the server log', () => {
       expect(log.addresses).toEqual([]);
     } finally {
       objectCache()['@proteinjs/user-server/PasskeyRelyingParty'] = [];
+    }
+  });
+
+  it(`a log-in by a passkey alone: each refused try is one "Sign-in refused" line, carrying the account's digest once its answer has verified, never the address`, async () => {
+    const origin = 'https://app.example.test';
+    objectCache()['@proteinjs/user-server/PasskeyRelyingParty'] = [
+      { getRelyingParty: () => ({ id: 'example.test', origin, name: 'Example' }) },
+    ];
+    objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [{ passkeysForEveryone: async () => true }];
+    testEnv.actAs(guestUser as never);
+    // An account that must use a passkey holds one: its answer verifies, and the passkey alone opens nothing.
+    const admin = await getDbAsSystem().insert(tables.User, {
+      name: 'Passkey Login Admin',
+      email: 'logs-passkey-login-admin@test.local',
+      password: sha256Hex('correct-password'),
+      emailVerified: true,
+      roles: ['admin'],
+    });
+    const key = new SoftwareAuthenticator();
+    const verifier = WebAuthnVerifier.forDeclaredRelyingParty();
+    const registration = await verifier.registrationOptions(admin, []);
+    const verdict = await verifier.verifyRegistration(key.register(registration, { origin }), registration.challenge);
+    if (!verdict.verified) {
+      throw new Error(`the suite's own registration did not verify: ${verdict.reason}`);
+    }
+    await getDbAsSystem().insert(tables.UserPasskey, { ...verdict.credential, scope: admin.id, name: 'Passkey' });
+    const userHandle = Buffer.from(admin.id, 'utf8')
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/, '');
+    // One browser at the route: its cookies ride each request and follow what each response sets and clears.
+    const jar: Record<string, string> = {};
+    const post = async (body: unknown): Promise<any> => {
+      let sent: any;
+      const response: any = {
+        status: () => response,
+        send: (answer: unknown) => {
+          sent = answer;
+        },
+        cookie: (name: string, value: string) => {
+          jar[name] = value;
+        },
+        clearCookie: (name: string) => {
+          delete jar[name];
+        },
+      };
+      const { request } = await createPassportRequest({
+        body,
+        headers: {},
+        cookies: { ...jar },
+        socket: { remoteAddress: '198.18.20.2' },
+        app: { get: () => false },
+      });
+      await passkeyLogin.onRequest(request, response);
+      return sent;
+    };
+
+    try {
+      const log = await LogCapture.during(async () => {
+        const first = await post({});
+        expect(await post({ passkey: key.assert(first.options, { origin, userHandle }) })).toEqual({
+          ending: 'password-first',
+        });
+        const second = await post({});
+        expect(
+          await post({ passkey: new SoftwareAuthenticator().assert(second.options, { origin, userHandle }) })
+        ).toEqual({ ending: 'unknown-passkey' });
+      });
+
+      const refusals = log.linesContaining('Sign-in refused');
+      expect(refusals.lines).toHaveLength(2);
+      expect(refusals.lines[0]).toContain(digests.account('logs-passkey-login-admin@test.local'));
+      expect(refusals.lines[1]).not.toContain(digests.account('logs-passkey-login-admin@test.local'));
+      expect(log.addresses).toEqual([]);
+    } finally {
+      objectCache()['@proteinjs/user-server/PasskeyRelyingParty'] = [];
+      objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [];
     }
   });
 

@@ -60,6 +60,9 @@ export class UserServerTestEnvironment {
     // No relying party declared: no passkey second factor, as a deployment that declares none
     // has none — a suite that declares one seeds this key itself.
     objectCache['@proteinjs/user-server/PasskeyRelyingParty'] = [];
+    // No product answer registered: no way of signing in is on for every account, as in a
+    // deployment that registers none — a suite that turns one on seeds this key itself.
+    objectCache['@proteinjs/user-server/EnabledSignInMethods'] = [];
     Session.setData({
       sessionId: 'test-session',
       user: 'guest',

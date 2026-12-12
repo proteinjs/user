@@ -3,10 +3,15 @@ import moment from 'moment';
 import { Db, getDbAsSystem } from '@proteinjs/db';
 import { MailSink } from '@proteinjs/email-server';
 import { SourceRepository } from '@proteinjs/reflection';
-import { User, routes, tables } from '@proteinjs/user';
+import { Route } from '@proteinjs/server-api';
+import { User, UserAuth, UserRepo, guestUser, routes, tables } from '@proteinjs/user';
 import { login } from '../src/routes/login';
+import { passkeyLogin } from '../src/routes/passkeyLogin';
 import { DefaultAdminCredentials } from '../src/authentication/DefaultAdminCredentials';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
+import { SignInSecondStep } from '../src/authentication/passkeys/SignInSecondStep';
+import { UserPasskeys } from '../src/authentication/passkeys/UserPasskeys';
+import { WebAuthnVerifier } from '../src/authentication/passkeys/WebAuthnVerifier';
 import { PasskeyEmails } from '../src/emails/PasskeyEmails';
 import { AccountDeletion } from '../src/services/AccountDeletion';
 import { createPassportRequest } from './passportSessionHarness';
@@ -46,6 +51,13 @@ const testEnv = new UserServerTestEnvironment();
  * no passkey, is refused where one is required — whatever the case its username was declared or
  * typed in — and an account of its own beside it signs in as itself; its address opens on the
  * declared credentials alone, never on the password of an account row that holds the address.
+ *
+ * And a log-in by a passkey alone (the third describe), at `POST /user/passkey-login`, where a
+ * product has turned passkeys on for every account: the tap is answered options that name no
+ * passkey, the device's answer names its account, and what opened no session is answered an
+ * ending by its name. What every way in is asked at its end (a browser already signed in, an
+ * account's standing, an account that must use a passkey, the restore before the session) is
+ * pinned here once, at the first route that ends there.
  */
 
 const WRONG = 'User name or password incorrect';
@@ -58,6 +70,8 @@ type CookieAct = { act: 'set' | 'clear'; name: string; options: Record<string, a
 
 type Attempt = {
   sent: any;
+  /** The status the route answered with; 200 unless it set one. */
+  status: number;
   signedInAs?: string;
   /** The session's data at each save, as its row would hold it (see passportSessionHarness). */
   saved: Record<string, any>[];
@@ -74,21 +88,27 @@ type CookieJar = Record<string, string>;
  * One request at the door from `ip`, as the server sees it with no proxy in front (the dev shape).
  * `jar` is the browser's cookies: the request carries them, and a cookie the response sets or
  * clears is set in or removed from the jar, as a browser would. A door that fails instead of
- * answering is reported (`threw`), with what the request was left holding.
+ * answering is reported (`threw`), with what the request was left holding. `route` is the route
+ * the request is for: the log-in's unless another is named.
  */
 const send = async (
   ip: string,
   body: unknown,
   jar: CookieJar = {},
-  headers: Record<string, string> = {}
+  headers: Record<string, string> = {},
+  route: Route = login
 ): Promise<Attempt> => {
   let sent: any;
+  let status = 200;
   const cookies: CookieAct[] = [];
   const response: any = {
     send: (answer: any) => {
       sent = answer;
     },
-    status: () => response,
+    status: (code: number) => {
+      status = code;
+      return response;
+    },
     cookie: (name: string, value: string, options: Record<string, any> = {}) => {
       jar[name] = value;
       cookies.push({ act: 'set', name, options });
@@ -107,11 +127,11 @@ const send = async (
   });
   let threw: unknown;
   try {
-    await login.onRequest(request, response);
+    await route.onRequest(request, response);
   } catch (error) {
     threw = error;
   }
-  return { sent, signedInAs: request.session.passport?.user, saved, cookies, threw };
+  return { sent, status, signedInAs: request.session.passport?.user, saved, cookies, threw };
 };
 
 /** One request the door answers: a door that fails instead fails the case. */
@@ -119,9 +139,10 @@ const post = async (
   ip: string,
   body: unknown,
   jar: CookieJar = {},
-  headers: Record<string, string> = {}
+  headers: Record<string, string> = {},
+  route: Route = login
 ): Promise<Attempt> => {
-  const answered = await send(ip, body, jar, headers);
+  const answered = await send(ip, body, jar, headers, route);
   if (answered.threw) {
     throw answered.threw;
   }
@@ -1117,5 +1138,368 @@ describe('login route: the passkey step of an account that holds an administrati
         credentials.CREDENTIALS = { username: address, password };
       }
     });
+  });
+});
+
+/** A product's registered answer to which ways of signing in are on for every account. */
+const SIGN_IN_METHODS_KEY = '@proteinjs/user-server/EnabledSignInMethods';
+const turnPasskeysOnForEveryone = () => {
+  objectCache()[SIGN_IN_METHODS_KEY] = [{ passkeysForEveryone: async () => true }];
+};
+const turnPasskeysOffForEveryone = () => {
+  objectCache()[SIGN_IN_METHODS_KEY] = [];
+};
+const AUTHENTICATED_USER_REPO_KEY = '@proteinjs/user-auth/AuthenticatedUserRepo';
+const nobodySignedIn = () => testEnv.actAs(guestUser as unknown as User);
+
+/** The user handle a passkey made for `user` answers with: the account id's bytes, base64url. */
+const handleOf = (user: Pick<User, 'id'>) =>
+  Buffer.from(user.id, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+/** `user` holds `authenticator` as its passkey: a real registration, verified and stored by the rows' owner. */
+const holdPasskey = async (user: User, authenticator = new SoftwareAuthenticator()) => {
+  const verifier = WebAuthnVerifier.forDeclaredRelyingParty();
+  const options = await verifier.registrationOptions(user, []);
+  const verdict = await verifier.verifyRegistration(authenticator.register(options, ORIGIN), options.challenge);
+  if (!verdict.verified) {
+    throw new Error(`the suite's own registration did not verify: ${verdict.reason}`);
+  }
+  await new UserPasskeys().insertFirst(user.id, verdict.credential);
+  return authenticator;
+};
+
+/** The tap: the empty body that begins a passkey log-in, with a jar to keep the step's cookie in. */
+const tap = async (ip: string, jar: CookieJar = {}) => {
+  const begun = await post(ip, {}, jar, {}, passkeyLogin);
+  return { jar, begun, options: begun.sent?.options };
+};
+
+/** The device's answer to a begun log-in, posted with the browser's cookies. */
+const answerTap = async (ip: string, passkey: unknown, jar: CookieJar) =>
+  await post(ip, { passkey }, jar, {}, passkeyLogin);
+
+/** A whole log-in from `ip`: the tap, then `authenticator`'s answer carrying `user`'s handle. */
+const logInWithPasskey = async (
+  ip: string,
+  authenticator: SoftwareAuthenticator,
+  user: Pick<User, 'id'>,
+  ceremony: { userVerified?: boolean } = {}
+) => {
+  const { jar, options } = await tap(ip);
+  return await answerTap(
+    ip,
+    authenticator.assert(options, { ...ORIGIN, userHandle: handleOf(user), ...ceremony }),
+    jar
+  );
+};
+
+/** The challenge rows that name no account, oldest first. */
+const anonymousSteps = async () =>
+  (await getDbAsSystem().query(tables.AuthChallenge, {}))
+    .filter((row) => !row.userId)
+    .sort((a, b) => a.created.valueOf() - b.created.valueOf());
+
+describe('passkey login route: a log-in by a passkey alone, where passkeys are on for every account', () => {
+  let tellings: jest.SpyInstance<Promise<void>, Parameters<PasskeyEmails['tell']>>;
+  const ordinary = async (email: string) => await testEnv.createUser({ name: 'Passkey Person', email });
+  const noSession = (answered: Attempt) => {
+    expect(answered.signedInAs).toBeUndefined();
+    expect(answered.saved).toEqual([]);
+  };
+
+  beforeAll(() => {
+    declareRelyingParty();
+    sendMailToTheSink();
+    turnPasskeysOnForEveryone();
+    objectCache()[AUTHENTICATED_USER_REPO_KEY] = [new UserRepo()];
+    nobodySignedIn();
+    tellings = jest.spyOn(PasskeyEmails.prototype, 'tell');
+  });
+  afterAll(async () => {
+    await Promise.all(tellings.mock.results.map((telling) => telling.value));
+    tellings.mockRestore();
+    nobodySignedIn();
+    delete objectCache()[AUTHENTICATED_USER_REPO_KEY];
+    (UserAuth as unknown as { userRepo?: unknown }).userRepo = undefined;
+    turnPasskeysOffForEveryone();
+    declareNoRelyingParty();
+    restoreMail();
+  });
+
+  it('a person with a passkey logs in with nothing typed: the session is their own account’s, opened in one save that carries no second-factor record, and the passkey’s use is recorded', async () => {
+    const nora = await ordinary('passkey-login-nora@test.local');
+    const omar = await ordinary('passkey-login-omar@test.local');
+    const norasPhone = await holdPasskey(nora);
+    await holdPasskey(omar);
+    const ip = '198.19.1.1';
+
+    // The tap is answered the sheet's options, naming no passkey; the step's token is in a cookie alone.
+    const { jar, begun, options } = await tap(ip);
+    expect(Object.keys(begun.sent)).toEqual(['options']);
+    expect(options.allowCredentials).toEqual([]);
+    expect(options.userVerification).toBe('required');
+    expect(Object.keys(jar)).toHaveLength(1);
+    expect(JSON.stringify(begun.sent)).not.toContain(Object.values(jar)[0]);
+    noSession(begun);
+
+    // The device's answer names its account: the session is that account's and no other's.
+    const opened = await answerTap(ip, norasPhone.assert(options, { ...ORIGIN, userHandle: handleOf(nora) }), jar);
+    expect(opened.sent).toEqual({});
+    expect(opened.signedInAs).toBe(nora.email);
+    expect(opened.saved).toHaveLength(1);
+    expect(opened.saved[0].passport).toEqual({ user: nora.email });
+    expect(opened.saved[0].secondFactor).toBeUndefined();
+    expect(jar).toEqual({});
+    const [used] = await passkeysOf(nora);
+    expect(used.counter).toBe(norasPhone.signatureCount);
+    expect(used.lastUsedAt).toBeTruthy();
+    expect((await passkeysOf(omar))[0].lastUsedAt).toBeFalsy();
+  });
+
+  it('a passkey that no account holds logs nobody in and is answered that ending by its name: a passkey that was removed, a handle that names no account, another account’s passkey, an answer with no handle and one that does not verify all end the same way', async () => {
+    const nora = await ordinary('passkey-login-unknown-nora@test.local');
+    const omar = await ordinary('passkey-login-unknown-omar@test.local');
+    const norasPhone = await holdPasskey(nora);
+    const removed = await holdPasskey(omar);
+    await getDbAsSystem().delete(tables.UserPasskey, { scope: omar.id });
+    const nobody = { id: '00000000-0000-1000-8000-000000000000' };
+
+    const withNoHandle = await tap('198.19.2.5');
+    const answers = [
+      await logInWithPasskey('198.19.2.1', removed, omar),
+      await logInWithPasskey('198.19.2.2', norasPhone, nobody),
+      await logInWithPasskey('198.19.2.3', norasPhone, omar),
+      await logInWithPasskey('198.19.2.4', norasPhone, nora, { userVerified: false }),
+      await answerTap('198.19.2.5', norasPhone.assert(withNoHandle.options, ORIGIN), withNoHandle.jar),
+    ];
+
+    for (const refused of answers) {
+      expect(refused.sent).toEqual({ ending: 'unknown-passkey' });
+      noSession(refused);
+    }
+  });
+
+  it('an account that must use a passkey is not logged in by the passkey alone: it is answered the password-first ending once its answer has verified and not before, no session is opened, and its password and passkey step open it as before', async () => {
+    const admin = await createAccount('passkey-login-admin@test.local', ['admin']);
+    const key = await holdPasskey(admin);
+
+    const unverified = await logInWithPasskey('198.19.3.1', key, admin, { userVerified: false });
+    expect(unverified.sent).toEqual({ ending: 'unknown-passkey' });
+    noSession(unverified);
+
+    const verified = await logInWithPasskey('198.19.3.2', key, admin);
+    expect(verified.sent).toEqual({ ending: 'password-first' });
+    noSession(verified);
+
+    const { jar, kind, options } = await passwordStep('198.19.3.3', admin.email);
+    expect(kind).toBe('passkey');
+    const opened = await post('198.19.3.3', { passkey: key.assert(options, ORIGIN) }, jar);
+    expect(opened.signedInAs).toBe(admin.email);
+    expect(opened.saved[0].secondFactor).toMatchObject({ method: 'passkey' });
+  });
+
+  it('a deactivated account is refused in the log-in’s own words once its answer has verified and not before; an account waiting to be deleted is restored and logged in; one that is being deleted is refused and no session is opened', async () => {
+    const deactivated = await createAccount('passkey-login-deactivated@test.local');
+    const itsKey = await holdPasskey(deactivated);
+    await getDbAsSystem().update(tables.User, { id: deactivated.id, status: 'deactivated' });
+    const byPassword = await attempt('198.19.4.1', deactivated.email, RIGHT_PASSWORD);
+    expect(byPassword.sent).toEqual({ error: expect.any(String) });
+
+    const unverified = await logInWithPasskey('198.19.4.2', itsKey, deactivated, { userVerified: false });
+    expect(unverified.sent).toEqual({ ending: 'unknown-passkey' });
+    const refused = await logInWithPasskey('198.19.4.3', itsKey, deactivated);
+    expect(refused.sent).toEqual({ error: byPassword.sent.error });
+    noSession(refused);
+
+    // Waiting to be deleted: logging in is the cancel, and the session opens on the restored account.
+    const pending = await createAccount('passkey-login-pending@test.local');
+    const pendingKey = await holdPasskey(pending);
+    testEnv.actAs(pending);
+    await new AccountDeletion().requestDeletion(RIGHT_PASSWORD);
+    nobodySignedIn();
+    expect((await accountRow(pending)).status).toBe('deactivated');
+    const restored = await logInWithPasskey('198.19.4.4', pendingKey, pending);
+    expect(restored.sent).toEqual({});
+    expect(restored.signedInAs).toBe(pending.email);
+    expect((await accountRow(pending)).status).toBe('active');
+    expect(await getDbAsSystem().get(tables.AccountDeletion, { userId: pending.id })).toBeFalsy();
+
+    // Being deleted: the passkey verified, and it is the session that cannot open.
+    const purging = await createAccount('passkey-login-purging@test.local');
+    const purgingKey = await holdPasskey(purging);
+    testEnv.actAs(purging);
+    await new AccountDeletion().requestDeletion(RIGHT_PASSWORD);
+    nobodySignedIn();
+    const deletion = await getDbAsSystem().get(tables.AccountDeletion, { userId: purging.id });
+    await getDbAsSystem().update(tables.AccountDeletion, { id: deletion.id, phase: 'purging' });
+    const purgingByPassword = await attempt('198.19.4.5', purging.email, RIGHT_PASSWORD);
+    const gone = await logInWithPasskey('198.19.4.6', purgingKey, purging);
+    expect(gone.sent).toEqual({ error: purgingByPassword.sent.error });
+    noSession(gone);
+    expect((await accountRow(purging)).status).toBe('deactivated');
+  });
+
+  it('a browser that is already signed in stays the person it was: another account’s passkey answering there opens no session over it', async () => {
+    const nora = await ordinary('passkey-login-signed-in-nora@test.local');
+    const omar = await ordinary('passkey-login-signed-in-omar@test.local');
+    const omarsPhone = await holdPasskey(omar);
+
+    testEnv.actAs(nora);
+    try {
+      const answered = await logInWithPasskey('198.19.5.1', omarsPhone, omar);
+      expect(answered.sent).toEqual({});
+      noSession(answered);
+    } finally {
+      nobodySignedIn();
+    }
+  });
+
+  it('one answer from a device logs in once, and only inside the step’s five minutes: the step names no account and is claimed by this route alone, and its token rides a cookie on the route’s own path and no body', async () => {
+    const nora = await ordinary('passkey-login-step@test.local');
+    const phone = await holdPasskey(nora);
+    const answerFor = (options: { challenge: string }) =>
+      phone.assert(options, { ...ORIGIN, userHandle: handleOf(nora) });
+    const standing = { httpOnly: true, secure: true, sameSite: 'strict', path: routes.passkeyLogin.path };
+    const development = process.env.DEVELOPMENT;
+    delete process.env.DEVELOPMENT;
+    try {
+      // The tap writes one row that names no account and lives five minutes, and sets one cookie.
+      const before = (await anonymousSteps()).map((row) => row.id);
+      const { jar, begun, options } = await tap('198.19.6.1');
+      const [step, ...others] = (await anonymousSteps()).filter((row) => !before.includes(row.id));
+      expect(others).toEqual([]);
+      expect(step.userId ?? null).toBeNull();
+      expect(step.consumedAt ?? null).toBeNull();
+      const life = step.expiresAt.diff(moment(), 'seconds');
+      expect(life).toBeGreaterThan(240);
+      expect(life).toBeLessThanOrEqual(300);
+      expect(begun.cookies).toHaveLength(1);
+      expect(begun.cookies[0]).toMatchObject({ act: 'set', name: Object.keys(jar)[0], options: standing });
+      expect(begun.cookies[0].options.maxAge).toBeGreaterThan(240_000);
+      expect(begun.cookies[0].options.maxAge).toBeLessThanOrEqual(300_000);
+      const token = Object.values(jar)[0];
+
+      // The log-in's own passkey step does not answer this step's token: it opens nothing there.
+      const elsewhere = await post('198.19.6.2', { passkey: answerFor(options) }, { [SignInSecondStep.COOKIE]: token });
+      expect(elsewhere.sent.restart).toBe(true);
+      noSession(elsewhere);
+      // ...and a token is good once, whoever spent it: the step is over at its own route too.
+      const spent = await answerTap('198.19.6.1', answerFor(options), jar);
+      expect(spent.sent).toEqual({ ending: 'did-not-finish' });
+      noSession(spent);
+      expect(spent.cookies.map((cookie) => cookie.act)).toEqual(['clear']);
+      expect(spent.cookies[0]).toMatchObject({ name: begun.cookies[0].name, options: standing });
+
+      // One answer opens the session once: the same answer again, with the cookie it came with, opens nothing.
+      const again = await tap('198.19.6.3');
+      const cookie = { ...again.jar };
+      const assertion = answerFor(again.options);
+      const opened = await answerTap('198.19.6.3', assertion, again.jar);
+      expect(opened.sent).toEqual({});
+      expect(opened.signedInAs).toBe(nora.email);
+      expect(again.jar).toEqual({});
+      const replayed = await answerTap('198.19.6.4', assertion, cookie);
+      expect(replayed.sent).toEqual({ ending: 'did-not-finish' });
+      noSession(replayed);
+
+      // After its five minutes the right passkey opens nothing.
+      const known = (await anonymousSteps()).map((row) => row.id);
+      const late = await tap('198.19.6.5');
+      const [lapsing] = (await anonymousSteps()).filter((row) => !known.includes(row.id));
+      await getDbAsSystem().update(tables.AuthChallenge, { id: lapsing.id, expiresAt: moment().subtract(1, 'second') });
+      const lapsed = await answerTap('198.19.6.5', answerFor(late.options), late.jar);
+      expect(lapsed.sent).toEqual({ ending: 'did-not-finish' });
+      noSession(lapsed);
+
+      // A step that names an account is not this route's to claim: the passkey step of a log-in, presented here.
+      const admin = await createAccount('passkey-login-step-admin@test.local', ['admin']);
+      const adminKey = await holdPasskey(admin);
+      const second = await passwordStep('198.19.6.6', admin.email);
+      const misplaced = await answerTap(
+        '198.19.6.6',
+        adminKey.assert(second.options, { ...ORIGIN, userHandle: handleOf(admin) }),
+        { [begun.cookies[0].name]: second.jar[SignInSecondStep.COOKIE] }
+      );
+      expect(misplaced.sent).toEqual({ ending: 'did-not-finish' });
+      noSession(misplaced);
+
+      // In development the cookie rides plain http, as the session's own does.
+      process.env.DEVELOPMENT = 'true';
+      const local = await tap('198.19.6.7');
+      expect(local.begun.cookies[0]).toMatchObject({ act: 'set', options: { ...standing, secure: false } });
+    } finally {
+      if (development === undefined) {
+        delete process.env.DEVELOPMENT;
+      } else {
+        process.env.DEVELOPMENT = development;
+      }
+    }
+  });
+
+  it('with passkeys for everyone off the address answers as a path that does not exist: 404 to the tap and to an answer, nothing sent, no cookie touched and no step written or claimed', async () => {
+    const nora = await ordinary('passkey-login-off@test.local');
+    const phone = await holdPasskey(nora);
+    const { jar, options } = await tap('198.19.7.1');
+    const before = await anonymousSteps();
+
+    turnPasskeysOffForEveryone();
+    try {
+      const tapped = await tap('198.19.7.2');
+      expect(tapped.begun.status).toBe(404);
+      expect(tapped.begun.sent).toBeUndefined();
+      expect(tapped.begun.cookies).toEqual([]);
+
+      const answered = await answerTap(
+        '198.19.7.1',
+        phone.assert(options, { ...ORIGIN, userHandle: handleOf(nora) }),
+        jar
+      );
+      expect(answered.status).toBe(404);
+      expect(answered.sent).toBeUndefined();
+      expect(answered.cookies).toEqual([]);
+      noSession(answered);
+      const asTheyStand = (rows: Awaited<ReturnType<typeof anonymousSteps>>) =>
+        rows.map((row) => ({ id: row.id, claimed: Boolean(row.consumedAt) }));
+      expect(asTheyStand(await anonymousSteps())).toEqual(asTheyStand(before));
+    } finally {
+      turnPasskeysOnForEveryone();
+    }
+  });
+
+  it('too many tries from one client are told to wait in the log-in’s own words, at the tap and at the answer: a refused answer counts as a try, and a session that opens forgives its own', async () => {
+    const nora = await ordinary('passkey-login-throttle@test.local');
+    const phone = await holdPasskey(nora);
+    const stranger = new SoftwareAuthenticator();
+    const blank = () => '';
+
+    // Forty-eight tries that are not successes leave a client two. A log-in is a tap, which counts,
+    // and an answer, which is forgiven when its session opens: one try is left after it, and only one.
+    const client = () => '198.19.8.1';
+    expect(await errors(48, client, blank, '')).toEqual(Array(48).fill(BLANK));
+    const opened = await logInWithPasskey(client(), phone, nora);
+    expect(opened.sent).toEqual({});
+    expect(await errors(2, client, blank, '')).toEqual([BLANK, THROTTLED]);
+
+    // A refused answer counts: twenty-five taps, each with an answer that is refused, spend the
+    // window; the next tap is told to wait, sets no cookie and writes no step.
+    const other = '198.19.8.2';
+    for (let i = 0; i < 25; i++) {
+      expect((await logInWithPasskey(other, stranger, nora)).sent).toEqual({ ending: 'unknown-passkey' });
+    }
+    const steps = (await anonymousSteps()).length;
+    const refusedTap = await tap(other);
+    expect(refusedTap.begun.sent).toEqual({ error: THROTTLED });
+    expect(refusedTap.begun.cookies).toEqual([]);
+    expect((await anonymousSteps()).length).toBe(steps);
+
+    // The answer is behind the same window: a good answer from a client whose window is spent opens nothing.
+    const third = () => '198.19.8.3';
+    const { jar, options } = await tap(third());
+    expect(await errors(49, third, blank, '')).toEqual(Array(49).fill(BLANK));
+    const throttled = await answerTap(third(), phone.assert(options, { ...ORIGIN, userHandle: handleOf(nora) }), jar);
+    expect(throttled.sent).toEqual({ error: THROTTLED });
+    noSession(throttled);
+    expect(throttled.cookies.map((cookie) => cookie.act)).toEqual(['clear']);
+    expect(jar).toEqual({});
   });
 });
