@@ -37,6 +37,7 @@ import type { Page } from '@proteinjs/ui';
 import { routes, SIGN_IN_PAGE_FACTS_SCRIPT_KEY, uiRoutes, UserAuth } from '@proteinjs/user';
 import type { EmailConfirmationStateResponse, InitializeSignupResponse } from '@proteinjs/user';
 import { AuthenticatedPageContainer } from '../src/AuthenticatedPageContainer';
+import { ReturnTo } from '../src/auth/ReturnTo';
 import { CONFIRM_EMAIL_WORDS, confirmEmailPage } from '../src/pages/ConfirmEmail';
 import { loginPage } from '../src/pages/Login';
 import { signupPage } from '../src/pages/Signup';
@@ -533,6 +534,23 @@ describe('signing in with a passkey step: the page changes in place, and lands i
     expect(sheet.register).toHaveBeenCalledWith(ADD.options);
     expect(sent).toEqual([{ email: EMAIL, password: PASSWORD }, { addPasskey: REGISTRATION }]);
     expect(locationSpy.replace).toHaveBeenCalledWith('/');
+  });
+
+  it('a log-in finished by a passkey step lands where one by a password does: on the same-origin path the login URL asked to return to', async () => {
+    const RETURN_TO = '/somewhere/42?tab=notes';
+    const sent = mockDoor({ secondStep: STEP }, {});
+    sheet.authenticate.mockResolvedValue({ status: 'done', response: ASSERTION });
+    await renderPage(loginPage.component, `/login#${ReturnTo.PARAM}=${encodeURIComponent(RETURN_TO)}`);
+    fillSilently(field('Email'), EMAIL);
+    fillSilently(field('Password'), PASSWORD);
+    await submit();
+    await settle();
+    expect(locationSpy.replace).not.toHaveBeenCalled();
+
+    await tapTheStep();
+
+    expect(sent).toHaveLength(2);
+    expect(locationSpy.replace.mock.calls).toEqual([[RETURN_TO]]);
   });
 
   describe('on the email confirmation’s page, whose link asks for a log-in first', () => {
