@@ -4,10 +4,9 @@ import { routes, tables } from '@proteinjs/user';
 import { Logger } from '@proteinjs/logger';
 import { WRONG_CREDENTIALS, authenticate, checkPassword } from '../authentication/authenticate';
 import { DefaultAdminCredentials } from '../authentication/DefaultAdminCredentials';
-import { establishSession } from '../authentication/establishSession';
-import { SecondFactorGate, SecondFactorRecord } from '../authentication/SecondFactorGate';
+import { SecondFactorGate } from '../authentication/SecondFactorGate';
+import { SignInCompletion } from '../authentication/SignInCompletion';
 import { SignInSecondStep, SignInSecondStepKind } from '../authentication/passkeys/SignInSecondStep';
-import { AccountDeletion } from '../services/AccountDeletion';
 import { ClientAddress } from '../throttle/ClientAddress';
 import { RequestDigests } from '../throttle/RequestDigests';
 import { SignInThrottle, signInThrottle } from '../throttle/SignInThrottle';
@@ -134,7 +133,7 @@ class SignInDoor {
       return;
     }
 
-    const refusal = await this.openSession(email);
+    const refusal = await new SignInCompletion().open(this.request, email);
     this.response.send(refusal ? { error: refusal } : {});
   }
 
@@ -163,41 +162,7 @@ class SignInDoor {
     // The step passed: its try is forgiven, as a password's is. If the session then cannot open,
     // the step is over all the same (its challenge is spent, its cookie cleared): restart.
     await signInThrottle.recordSuccess(this.digests.account(outcome.account.email), this.ip);
-    const refusal = await this.openSession(outcome.account.email, outcome.secondFactor);
+    const refusal = await new SignInCompletion().open(this.request, outcome.account.email, outcome.secondFactor);
     this.response.send(refusal ? { error: refusal, restart: true } : {});
-  }
-
-  /**
-   * The end of every sign-in that succeeds, whichever body finished it: the pending-deletion
-   * restore, then the session — carrying the second factor's record when a passkey step proved one.
-   * Resolves to the words the sign-in is refused with when the session cannot open (the restore
-   * failed; the account is being purged) — the caller answers them in its own body's shape — and
-   * to undefined once the session is open.
-   */
-  private async openSession(email: string, secondFactor?: SecondFactorRecord): Promise<string | undefined> {
-    // Cancel-by-login: a pending-deletion account's successful sign-in IS the cancel signal. The
-    // restore runs synchronously here, BEFORE request.login, so the first authenticated paint sees
-    // the fully restored account (no transient). For an account that must use a passkey this is
-    // after the passkey step, never on the password alone: whoever holds only the password does
-    // not get to cancel the deletion.
-    let outcome: Awaited<ReturnType<AccountDeletion['cancelPendingDeletion']>>;
-    try {
-      outcome = await new AccountDeletion().cancelPendingDeletion(email);
-    } catch (error) {
-      // Security boundary: the login response never carries internal error detail — an
-      // attacker probing emails must learn nothing from failure shapes (founder ruling
-      // 2026-08-18 after a watcher error surfaced verbatim in the login form). The real
-      // error stays loud in the server log.
-      console.error('cancelPendingDeletion failed during login', error);
-      return 'Unable to log in right now. Please try again.';
-    }
-    if (outcome === 'purging') {
-      const error = 'This account is being deleted and can no longer be restored.';
-      console.error(error);
-      return error;
-    }
-
-    await establishSession(this.request, email, { secondFactor });
-    return undefined;
   }
 }
