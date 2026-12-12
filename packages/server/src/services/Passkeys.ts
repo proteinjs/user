@@ -11,6 +11,7 @@ import {
   PasskeysService,
   UserPasskey,
 } from '@proteinjs/user';
+import { SignInMethods } from '../authentication/EnabledSignInMethods';
 import { SecondFactorGate } from '../authentication/SecondFactorGate';
 import { SignedInAccount } from '../authentication/SignedInAccount';
 import { PasskeyResetGuard } from '../authorization/PasskeyResetGuard';
@@ -26,7 +27,11 @@ import { WebAuthnVerifier } from '../authentication/passkeys/WebAuthnVerifier';
  * scope (`UserPasskeys`), so nothing here reaches another account's passkeys.
  *
  * Adding is for an account that must use a passkey (`SecondFactorGate.mustUse` — the question's
- * one owner, which also answers `list().required`); passkeys for everyone else are not built. An
+ * one owner, which also answers `list().required`) and, where the product has turned passkeys on
+ * for every account (`SignInMethods`: its registered answer, asked here on the server), for any
+ * person's account; a declared machine account never adds one. `list()` says which the caller is
+ * (`mayAdd`) and which passkeys may be removed, from the rules applied here, so a page keeps no
+ * copy of either. An
  * account's first passkey inside a session takes the first enrollment's own transaction (it adds
  * nothing if the account has gained one since the step began). Adding to an account that has one,
  * and removing one, ask again first (`PasskeyConfirmations`). Removing ends the account's other
@@ -35,7 +40,7 @@ import { WebAuthnVerifier } from '../authentication/passkeys/WebAuthnVerifier';
  *
  * A refusal is thrown in words for the caller; none of them says whether a passkey id exists on
  * another account. A step that will be refused is refused BEFORE its challenge is written: an
- * account with no passkey to confirm with, an account that need not use a passkey asking to add
+ * account with no passkey to confirm with, an account that may not add a passkey asking to add
  * one, and a confirmation of a reset the reset itself would refuse (`PasskeyResetGuard`: a caller
  * who may not reset, the caller's own account, a machine account) leave no row. Its lines name the
  * account by its digest, as every passkey line does.
@@ -67,14 +72,19 @@ export class Passkeys implements PasskeysService {
   async list(): Promise<PasskeyList> {
     const { account } = await new SignedInAccount().read();
     const passkeys = await this.passkeys.forAccount(account.id);
-    return { required: this.gate.mustUse(account), passkeys: passkeys.map((passkey) => this.view(passkey)) };
+    const removable = this.removable(account, passkeys.length);
+    return {
+      required: this.gate.mustUse(account),
+      mayAdd: await this.mayAdd(account),
+      passkeys: passkeys.map((passkey) => this.view(passkey, removable)),
+    };
   }
 
   async beginConfirmation(purpose: PasskeyConfirmationPurpose): Promise<PasskeyConfirmationStep> {
     const { account, sessionId } = await new SignedInAccount().read();
     // A confirmation of an add opens an add: one that `beginAdd` would refuse is refused here.
     if (purpose?.act === 'add') {
-      this.refuseUnlessOwed(account);
+      await this.refuseUnlessMayAdd(account);
     }
     // A confirmation of a reset opens a reset: one that the reset would refuse is refused here,
     // by the reset's own owner.
@@ -92,7 +102,7 @@ export class Passkeys implements PasskeysService {
 
   async beginAdd(confirmation?: PasskeyConfirmation): Promise<PasskeyAddStep> {
     const { account, sessionId } = await new SignedInAccount().read();
-    this.refuseUnlessOwed(account);
+    await this.refuseUnlessMayAdd(account);
 
     // An account that has a passkey proves one before it adds another; one that has none adds its
     // first as the first enrollment does, and the step remembers which it was.
@@ -114,7 +124,7 @@ export class Passkeys implements PasskeysService {
 
   async finishAdd(token: string, registration: unknown): Promise<PasskeyView> {
     const { account, sessionId } = await new SignedInAccount().read();
-    this.refuseUnlessOwed(account);
+    await this.refuseUnlessMayAdd(account);
     const claimed = await this.challenges.claimInSession(token, 'webauthn_register', {
       userId: account.id,
       sessionId,
@@ -149,7 +159,7 @@ export class Passkeys implements PasskeysService {
       message: 'Passkey added',
       obj: { account: this.digests.account(account.email), passkey: passkey.id },
     });
-    return this.view(passkey);
+    return this.view(passkey, this.removable(account, await this.passkeys.count(account.id)));
   }
 
   async rename(id: string, name: string): Promise<void> {
@@ -192,21 +202,43 @@ export class Passkeys implements PasskeysService {
     });
   }
 
-  /** Adding a passkey is for an account that must use one; any other is refused in words. */
-  private refuseUnlessOwed(account: Parameters<SecondFactorGate['mustUse']>[0]): void {
-    if (!this.gate.mustUse(account)) {
+  /** Adding a passkey is for an account that may add one (`mayAdd`); any other is refused in words. */
+  private async refuseUnlessMayAdd(account: Parameters<SecondFactorGate['mustUse']>[0]): Promise<void> {
+    if (!(await this.mayAdd(account))) {
       throw new Error('Passkeys are for accounts that sign in with one.');
     }
   }
 
+  /**
+   * Whether the account may add a passkey: one that must use a passkey may; any other person's
+   * account may where the product has turned passkeys on for every account (its registered
+   * answer, asked on the server); a declared machine account never may.
+   */
+  private async mayAdd(account: Parameters<SecondFactorGate['mustUse']>[0]): Promise<boolean> {
+    if (this.gate.mustUse(account)) {
+      return true;
+    }
+
+    return account.isLoadedFromSource !== true && (await new SignInMethods().passkeysForEveryone());
+  }
+
+  /**
+   * Whether the account may remove one of the `held` passkeys it has: an account that must use a
+   * passkey keeps its last one (the rule `remove` applies inside its own transaction).
+   */
+  private removable(account: Parameters<SecondFactorGate['mustUse']>[0], held: number): boolean {
+    return !(this.gate.mustUse(account) && held === 1);
+  }
+
   /** A passkey as its owner's list shows it: no key, no credential id. */
-  private view(passkey: UserPasskey): PasskeyView {
+  private view(passkey: UserPasskey, removable: boolean): PasskeyView {
     return {
       id: passkey.id,
       name: passkey.name,
       created: passkey.created,
       lastUsedAt: passkey.lastUsedAt ?? null,
       backedUp: passkey.backedUp,
+      removable,
     };
   }
 
