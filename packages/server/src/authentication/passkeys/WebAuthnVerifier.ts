@@ -54,6 +54,10 @@ export type AuthenticationVerdict = { verified: true; use: CredentialUse } | { v
 export class WebAuthnVerifier {
   /** A credential id is at most 1023 bytes: 1364 characters of base64url, the passkey row's width. */
   private static readonly CREDENTIAL_ID_MAX_LENGTH = 1364;
+  /** A user handle is at most 64 bytes: 86 characters of base64url. */
+  private static readonly USER_HANDLE_MAX_LENGTH = 86;
+  /** An account id as its column holds it: at most 36 characters, of an id's own alphabet. */
+  private static readonly ACCOUNT_ID = /^[0-9A-Za-z-]{1,36}$/;
 
   /** The library's refusals by what they are about; anything else is the last entry's words. */
   private static readonly REFUSALS: [RegExp, string][] = [
@@ -189,6 +193,26 @@ export class WebAuthnVerifier {
       isoBase64URL.isBase64URL(id)
       ? id
       : undefined;
+  }
+
+  /**
+   * The account id a response carries: the user handle a passkey made here answers with is the
+   * account id's bytes. Read in an id's shape before any lookup by it — a request value that is
+   * not an account id never becomes a filter — or undefined when the response carries none.
+   */
+  static accountIdOf(response: unknown): string | undefined {
+    const handle = (response as { response?: { userHandle?: unknown } } | null | undefined)?.response?.userHandle;
+    if (
+      typeof handle !== 'string' ||
+      handle.length === 0 ||
+      handle.length > WebAuthnVerifier.USER_HANDLE_MAX_LENGTH ||
+      !isoBase64URL.isBase64URL(handle)
+    ) {
+      return undefined;
+    }
+
+    const id = isoBase64URL.toUTF8String(handle);
+    return WebAuthnVerifier.ACCOUNT_ID.test(id) ? id : undefined;
   }
 
   /** The passkeys as the credential descriptors an options call takes. */
