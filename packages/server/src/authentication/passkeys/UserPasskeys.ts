@@ -48,7 +48,8 @@ export type PasskeyEnrollment = { passkey: UserPasskey } | { refused: 'not-first
  * the passkey whose removal was meant to end it. Once it has committed — and only then — the
  * account is told of it by mail (`PasskeyEmails`), and the act does not wait for the telling: an
  * act that rolled back mails nothing, a mail that cannot be sent undoes nothing, and a mail
- * transport that hangs holds no act's answer.
+ * transport that hangs holds no act's answer. One act is not told: a reset the account's own act
+ * brought with it (`removeAll` with `tell: false`), whose audit row is its whole record.
  */
 export class UserPasskeys {
   /** The transports of a roaming security key: a passkey that reports only these is named for what it is. */
@@ -170,12 +171,21 @@ export class UserPasskeys {
   }
 
   /**
-   * Reset the account's passkeys — `actor` is the admin who does — in one transaction: every
-   * passkey of the account is deleted, every session of the account ends, and the audit row names
-   * the actor and the account. Resolves to the number of passkeys removed; an account that has
-   * none is left as it is (no session ended, no audit row: the trail records what happened).
+   * Reset the account's passkeys in one transaction: every passkey of the account is deleted,
+   * every session of the account ends, and the audit row names the actor and the account. `actor`
+   * is the admin who resets them, or the account itself where its own act brings the reset with it
+   * (its password reset by the link mailed to it). Resolves to the number of passkeys removed; an
+   * account that has none is left as it is (no session ended, no audit row: the trail records what
+   * happened).
+   *
+   * `tell: false` starts no mail: the mail of a reset says an admin made it, which is not so for a
+   * reset the account's own act brought. The audit row is written either way.
    */
-  async removeAll(account: PasskeyAccount, actor: string): Promise<number> {
+  async removeAll(
+    account: PasskeyAccount,
+    actor: string,
+    options: { tell: boolean } = { tell: true }
+  ): Promise<number> {
     const db = getDbAsSystem();
     return await db.runTransaction(async () => {
       const removed = await db.delete(tables.UserPasskey, this.ofAccount(account.id));
@@ -184,7 +194,7 @@ export class UserPasskeys {
       }
 
       await new AccountSessions().endAll(account.email);
-      await this.record('reset', actor, account.id);
+      await this.record('reset', actor, account.id, options.tell);
       return removed;
     });
   }
@@ -233,11 +243,15 @@ export class UserPasskeys {
    * transaction, and the mail that tells the account of it, started once that transaction has
    * committed and not awaited — the act's answer does not wait for a mail transport, and the
    * telling never rejects (`PasskeyEmails.tell`). `actor` is the account itself for a person's
-   * own act.
+   * own act. With `tell` false the audit row is the whole record: no mail is started.
    */
-  private async record(act: PasskeyChange, actor: string, target: string): Promise<void> {
+  private async record(act: PasskeyChange, actor: string, target: string, tell = true): Promise<void> {
     const db = getDbAsSystem();
     await db.insert(tables.UserAccountEvent, { actor, target, field: 'passkeys', value: act });
+    if (!tell) {
+      return;
+    }
+
     await db.runAfterCommit(async () => {
       void new PasskeyEmails().tell(target, act);
     });

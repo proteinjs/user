@@ -79,5 +79,13 @@
     "packages/user/test/sessionTableAuth.test.ts",
     "packages/user/test/tablesAuth.test.ts"
   ],
-  "removes": []
+  "removes": [],
+  "section": {
+    "heading": "## Sign-in — a password reset from the emailed link also removes the account’s passkeys",
+    "text": "- **A password reset from the emailed link removes passkeys too.** A person whose account need not use a passkey finds their passkeys gone after the reset, and adds one again on their account page.",
+    "smoke": [
+      "- NOT RUN: Where passkeys are on for every account, add a passkey as a person with no admin role, then reset that account’s password from the emailed link: the passkey is gone from the account page.",
+      "- NOT RUN: Reset an admin account’s password from the emailed link: its passkeys stay, and its next sign-in asks for one."
+    ]
+  }
 }
