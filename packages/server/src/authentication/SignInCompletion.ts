@@ -13,12 +13,16 @@ import { SecondFactorGate, SecondFactorRecord } from './SecondFactorGate';
 /**
  * Why an account that proved itself was not signed in:
  * - `{ ending }` — an ending by its name, which the page that began the sign-in puts into words:
- *   `password-first`, the account must use a passkey as its second step, so its password comes
- *   first; `machine-account`, a declared machine account, which no person signs in;
+ *   `password-first`, the account must use a passkey and the way in proved it without one, so it
+ *   logs in its own way first; `machine-account`, a declared machine account, which no person
+ *   signs in;
  * - `{ error }` — the words a log-in is refused with, as the password form is told them (the
  *   account is deactivated, is being deleted, or cannot be restored right now).
  */
 export type SignInRefusal = { ending: 'password-first' | 'machine-account' } | { error: string };
+
+/** Why an account a passkey proved was not signed in: every refusal but `password-first`, which a passkey never meets. */
+export type PasskeySignInRefusal = { ending: 'machine-account' } | { error: string };
 
 /**
  * How the session of a sign-in that succeeded is made, as its body hands it to the one end of
@@ -28,9 +32,12 @@ export type SignInRefusal = { ending: 'password-first' | 'machine-account' } | {
  *   password as the account's row holds it. With a stored one the session is a password's own
  *   (`PasswordSession`). With none it is the session's maker as it is: the built-in default admin
  *   has no account row, so no password a row could stop holding.
- * - `secondFactor` — the passkey step's: the session's maker with the record the step proved.
+ * - `secondFactor` — a passkey's: the step after a password, or the whole log-in of an account
+ *   that must use a passkey (`SignInCompletion.signIn`): the session's maker with the record of
+ *   the passkey that proved it.
  * - `ownProof` — a way in that proved the account by itself, with no password of this request and
  *   no second step (`SignInCompletion.signIn`): the session's maker as it is, with no record.
+ *   `signIn` never names it for an account that must use a passkey.
  */
 export type SessionMaking =
   | { by: 'password'; typed: string; stored: string | undefined }
@@ -49,8 +56,10 @@ export const UNABLE_TO_LOG_IN = 'Unable to log in right now. Please try again.';
  * order, each of its one owner: whether this browser is already signed in (then its session
  * stands, and no session is opened over it); whether the account is a declared machine account
  * (never signed in by a person); whether the account may sign in as it stands
- * (`AccountStanding`); and whether it must use a passkey as a second step (`SecondFactorGate`),
- * in which case no session opens here, because its password comes first. Then the session opens
+ * (`AccountStanding`); and whether it must use a passkey (`SecondFactorGate`). An account that
+ * must use one is signed in here only where the way in was that passkey itself, and its session
+ * then carries the passkey's record, as the step after a password writes it. Proven any other
+ * way, no session opens here: the account logs in its own way first. Then the session opens
  * (`open`) and the try is forgiven, as a correct password's is (`SignInThrottle`).
  *
  * `open` is the end of a sign-in whose own steps are all done: the pending-deletion restore, then
@@ -63,11 +72,14 @@ export const UNABLE_TO_LOG_IN = 'Unable to log in right now. Please try again.';
  */
 export class SignInCompletion {
   /**
-   * Sign `account` in on `request`, for a way in that has just proven it. Resolves to why it was
-   * not signed in, or to undefined once a session stands: the one this opened, or the one the
-   * browser already had.
+   * Sign `account` in on `request`, for a way in that has just proven it. `passkey` is handed by a
+   * way in whose proof was one of the account's passkeys, with the person verified: the record of
+   * it. Resolves to why it was not signed in, or to undefined once a session stands: the one this
+   * opened, or the one the browser already had.
    */
-  async signIn(request: any, account: User): Promise<SignInRefusal | undefined> {
+  async signIn(request: any, account: User, passkey: SecondFactorRecord): Promise<PasskeySignInRefusal | undefined>;
+  async signIn(request: any, account: User): Promise<SignInRefusal | undefined>;
+  async signIn(request: any, account: User, passkey?: SecondFactorRecord): Promise<SignInRefusal | undefined> {
     if (UserAuth.isLoggedIn()) {
       return undefined;
     }
@@ -79,11 +91,19 @@ export class SignInCompletion {
     if (standing) {
       return { error: standing };
     }
-    if (new SecondFactorGate().mustUse(account)) {
+
+    const mustUsePasskey = new SecondFactorGate().mustUse(account);
+    if (mustUsePasskey && !passkey) {
       return { ending: 'password-first' };
     }
 
-    const refusal = await this.open(request, account.email, { by: 'ownProof' });
+    // An account that must use a passkey was proven by one: its session says so, in the record the
+    // step after a password writes. Any other account's session is its own proof's, with no record.
+    const refusal = await this.open(
+      request,
+      account.email,
+      mustUsePasskey && passkey ? { by: 'secondFactor', record: passkey } : { by: 'ownProof' }
+    );
     if (refusal) {
       return { error: refusal };
     }
@@ -99,7 +119,7 @@ export class SignInCompletion {
   /**
    * The end of every sign-in that succeeds, whichever body finished it: the pending-deletion
    * restore, then the session, made the way its body hands in (`SessionMaking`) — a password's
-   * own, or the session's maker carrying the second factor's record when a passkey step proved one.
+   * own, or the session's maker carrying the second factor's record when a passkey proved one.
    * A way in that proved the account by itself, with no password of this request and no second
    * step (`signIn`), names a making of its own: its session is the session's maker's as it is.
    * Resolves to the words the sign-in is refused with when the session cannot open (the restore

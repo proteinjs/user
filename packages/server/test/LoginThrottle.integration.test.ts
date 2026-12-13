@@ -7,6 +7,7 @@ import { Route } from '@proteinjs/server-api';
 import { User, UserAuth, UserRepo, guestUser, routes, tables } from '@proteinjs/user';
 import { login } from '../src/routes/login';
 import { passkeyLogin } from '../src/routes/passkeyLogin';
+import { SignInCompletion } from '../src/authentication/SignInCompletion';
 import { BlankCredentials } from '../src/authentication/BlankCredentials';
 import { DefaultAdminCredentials } from '../src/authentication/DefaultAdminCredentials';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
@@ -1354,17 +1355,30 @@ describe('passkey login route: a log-in by a passkey alone, where passkeys are o
     }
   });
 
-  it('an account that must use a passkey is not logged in by the passkey alone: it is answered the password-first ending once its answer has verified and not before, no session is opened, and its password and passkey step open it as before', async () => {
+  it('an account that must use a passkey is logged in by its passkey alone, once its answer has verified and not before: the session is its own, opened in one save that carries the record of that passkey; proven to the one end without its passkey it is not signed in; and its password and passkey step open it as before', async () => {
     const admin = await createAccount('passkey-login-admin@test.local', ['admin']);
     const key = await holdPasskey(admin);
+    const [held] = await passkeysOf(admin);
 
     const unverified = await logInWithPasskey('198.19.3.1', key, admin, { userVerified: false });
     expect(unverified.sent).toEqual({ ending: 'unknown-passkey' });
     noSession(unverified);
 
     const verified = await logInWithPasskey('198.19.3.2', key, admin);
-    expect(verified.sent).toEqual({ ending: 'password-first' });
-    noSession(verified);
+    expect(verified.sent).toEqual({});
+    expect(verified.signedInAs).toBe(admin.email);
+    expect(verified.saved).toHaveLength(1);
+    expect(verified.saved[0].passport).toEqual({ user: admin.email });
+    expect(verified.saved[0].secondFactor).toMatchObject({ method: 'passkey', passkeyId: held.id });
+
+    // The same account at the one end of every sign-in, from a way in that proved it without its
+    // passkey: no session opens, and the way in is told the account logs in its own way first.
+    const elsewhere = await createPassportRequest({ socket: { remoteAddress: '198.19.3.4' } });
+    expect(await new SignInCompletion().signIn(elsewhere.request, await accountRow(admin))).toEqual({
+      ending: 'password-first',
+    });
+    expect(elsewhere.request.session.passport).toBeUndefined();
+    expect(elsewhere.saved).toEqual([]);
 
     const { jar, kind, options } = await passwordStep('198.19.3.3', admin.email);
     expect(kind).toBe('passkey');
