@@ -7,6 +7,7 @@ import { Navigate, useLocation } from 'react-router-dom';
 import { AuthLayout } from '../auth/AuthLayout';
 import { AuthMessageLine } from '../auth/AuthMessageLine';
 import { LoginForm } from '../auth/LoginForm';
+import { PasskeyPrompt } from '../auth/PasskeyPrompt';
 import { SignInPageFacts } from '../auth/SignInPageFacts';
 import { SignInPasskeyStep, usePasskeyStep } from '../auth/SignInPasskeyStep';
 import { AuthPageProducts } from '../auth/AuthPageProduct';
@@ -52,6 +53,12 @@ function newAccountLine(): { words: string; href: string } | undefined {
  * When the step is over (five minutes, a third refusal, a failure) the page returns to the
  * password form with the door's line in its message seat. "Use a different account" goes back to
  * the password form at any time, with no line.
+ *
+ * Where the product has the passkey prompt on, a person who has just logged in and holds no passkey
+ * may be asked to add one before the landing loads: the prompt takes the form's place the same way,
+ * under its own marks, title and sentence (`PasskeyPrompt`, drawn through `SignInPasskeyStep`), and it
+ * always ends on the landing, loaded anew. The session is open while the prompt stands, so a reload
+ * of this page then goes to the landing too.
  */
 const LoginComponent: React.FC = () => {
   const passkey = usePasskeyStep();
@@ -66,9 +73,9 @@ const LoginComponent: React.FC = () => {
   // purpose: each starts a flow of its own that does not end in a sign-in on this page.
   const landing = ReturnTo.landing(location.hash);
 
-  // A signed-in person never sees this page: Home replaces it before anything of the form renders.
+  // A signed-in person never sees this page: the landing replaces it before anything of the form renders.
   if (UserAuth.isLoggedIn()) {
-    return <Navigate to='/' replace />;
+    return <Navigate to={landing} replace />;
   }
 
   if (passkey.step && passkey.heading) {
@@ -77,7 +84,12 @@ const LoginComponent: React.FC = () => {
         <Helmet>
           <title>Log in</title>
         </Helmet>
-        <AuthLayout title={passkey.heading.title} subtitle={passkey.heading.subtitle}>
+        <AuthLayout
+          title={passkey.heading.title}
+          subtitle={passkey.heading.subtitle}
+          marks={passkey.heading.marks}
+          titleRoom={passkey.heading.titleRoom}
+        >
           {/* The step lands where the password alone would have: on the same landing. */}
           <SignInPasskeyStep
             step={passkey.step}
@@ -97,8 +109,13 @@ const LoginComponent: React.FC = () => {
       </Helmet>
       <AuthLayout title='Log in'>
         <AuthMessageLine message={message} />
-        {/* The landing, loaded anew under the session the log-in made (LoginForm). */}
-        <LoginForm destination={landing} onSecondStep={passkey.open} />
+        {/* The landing, loaded anew under the session the log-in made (LoginForm). This page shows the
+            passkey prompt: where a person is to be asked, the form hands over the add it began. */}
+        <LoginForm
+          destination={landing}
+          onSecondStep={passkey.open}
+          onPasskeyPrompt={(begun) => passkey.prompt(begun, new PasskeyPrompt('Log in'))}
+        />
         <Box sx={{ display: 'flex', justifyContent: 'center', mt: 3 }}>
           <AuthQuietLink href={`/${uiRoutes.auth.forgotPassword}`}>Forgot password?</AuthQuietLink>
         </Box>

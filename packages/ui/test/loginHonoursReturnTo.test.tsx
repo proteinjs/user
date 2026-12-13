@@ -18,7 +18,7 @@
 import React from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
 import { SIGN_IN_PAGE_FACTS_SCRIPT_KEY, UserAuth } from '@proteinjs/user';
 import { loginPage } from '../src/pages/Login';
 
@@ -160,5 +160,31 @@ describe('a sign-in honours the login URL’s returnTo', () => {
     await renderLogin('/login');
     await signIn();
     expect(landing()).toBe('/');
+  });
+
+  it('a signed-in person who loads the login page is sent, in its place and with no form drawn, to the address the page was given', async () => {
+    jest.spyOn(UserAuth, 'isLoggedIn').mockReturnValue(true);
+    let arrived: { at: string; how: string } | undefined;
+    const Elsewhere = () => {
+      const location = useLocation();
+      arrived = { at: `${location.pathname}${location.search}`, how: useNavigationType() };
+      return null;
+    };
+    const Login = loginPage.component;
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={[`/login#returnTo=${encodeURIComponent(RETURN_TO)}`]}>
+          <Routes>
+            <Route path='/login' element={<Login urlParams={{}} />} />
+            <Route path='*' element={<Elsewhere />} />
+          </Routes>
+        </MemoryRouter>
+      );
+    });
+
+    expect(arrived).toEqual({ at: RETURN_TO, how: 'REPLACE' });
+    expect(container.querySelector('form')).toBeNull();
+    // A move inside the page: the session is the one the page was loaded under, so nothing is loaded anew.
+    expect(locationSpy.replace).not.toHaveBeenCalled();
   });
 });

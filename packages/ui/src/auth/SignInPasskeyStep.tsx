@@ -1,22 +1,38 @@
-import React, { useRef, useState } from 'react';
-import { Box, Link } from '@mui/material';
-import { PasskeyAddAttempt, PasskeyCeremonies, PasskeyCeremonyOutcome, PasskeyCreationOptions } from '@proteinjs/user';
-import { AuthButton } from './AuthButton';
-import { AuthFormError } from './AuthFormError';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  getPasskeysService,
+  PasskeyAddAttempt,
+  PasskeyAddStep,
+  PasskeyCeremonies,
+  PasskeyCeremonyOutcome,
+  PasskeyCreationOptions,
+  PasskeyRegistration,
+  PasskeyView,
+} from '@proteinjs/user';
 import { AuthApi, SignInSecondStep, SignInSecondStepAnswer } from './AuthApi';
-import { authQuietLinkSx } from './AuthQuietLink';
+import { PasskeyPrompt, PasskeyPromptHeading, PasskeyPromptState } from './PasskeyPrompt';
+import { PasskeyStepBody } from './PasskeyStepBody';
 
 /**
- * The passkey step a page is on, after a correct password for an account that must use one: the
- * step the door answered, the address just typed, and whether this browser can run a passkey at
- * all (asked once, when the step opens — where it cannot, no button stands).
+ * The passkey step a page is on, one of three kinds.
+ *
+ * Two of them stand after a correct password for an account that must use a passkey, with no
+ * session yet, and are told apart by the step the door answered (a passkey the account holds is
+ * asked for, or its first is added): the step, the address just typed, and whether this browser
+ * can run a passkey at all (asked once, when the step opens — where it cannot, no button stands).
+ *
+ * The third is the prompt, for a person who has just logged in and may add a passkey: the add step
+ * the form began under the new session, the page's prompt, and the state the prompt stands in.
  */
-export type PasskeyStep = { secondStep: SignInSecondStep; address: string; available: boolean };
+export type PasskeyStep =
+  | { secondStep: SignInSecondStep; address: string; available: boolean }
+  | { begun: PasskeyAddStep; prompt: PasskeyPrompt; state: PasskeyPromptState };
 
 /**
- * The step's own words. A refusal's line is the door's and is shown as it arrives; these are the
- * lines for what never reaches the door — a sheet the person closed, a browser that cannot run
- * one — and the step's titles and acts.
+ * The words of the two steps of an account that must use a passkey. A refusal's line is the door's
+ * and is shown as it arrives; these are the lines for what never reaches the door — a sheet the
+ * person closed, a browser that cannot run one — and the steps' titles and acts. The prompt's words
+ * are its own (`PasskeyPrompt`).
  */
 const WORDS = {
   confirmTitle: 'Confirm it’s you',
@@ -28,6 +44,9 @@ const WORDS = {
   unavailable: 'Passkeys aren’t available here. Log in from another browser or device.',
 };
 
+/** How long the prompt stands: its add step is good for five minutes, and the prompt ends half a minute before it. */
+const PROMPT_STANDS_MS = 4.5 * 60 * 1000;
+
 /**
  * WHAT A PAGE THAT RENDERS THE LOG-IN FORM HOLDS OF THE PASSKEY STEP (`LoginForm` is the one form
  * every page that logs a person in renders). For an account that must use a passkey the door
@@ -36,26 +55,33 @@ const WORDS = {
  * choosing (`heading` is the step's own), until the step passes — the form's destination is
  * loaded anew — or is left (`leave`), which brings the form back with the line the step ended on
  * (`returnedWith`; none when the person chose to leave).
+ *
+ * On a page that shows the passkey prompt the form may instead hand over an add it began for a
+ * person who has just logged in (`prompt`). The page draws the same part in the form's place, under
+ * the prompt's own heading, which follows the state the prompt stands in; the prompt always ends in
+ * the form's destination, loaded anew.
  */
 export function usePasskeyStep() {
   const [step, setStep] = useState<PasskeyStep | undefined>();
   /** The line a passkey step that ended sent the person back with; it takes the message place. */
   const [returnedWith, setReturnedWith] = useState<string | undefined>();
-  const adding = step?.secondStep.kind === 'addPasskey';
   return {
     step,
     returnedWith,
-    /** The step's own title, and under it the address just typed while a passkey the account holds is asked for. */
-    heading: step
-      ? { title: adding ? WORDS.addTitle : WORDS.confirmTitle, subtitle: adding ? undefined : step.address }
-      : undefined,
+    /** The step's own heading: what a page's layout seats above the step. */
+    heading: step ? headingOf(step) : undefined,
     /** The door answered the password with a step: the page is on it from here. */
     open: async (secondStep: SignInSecondStep, address: string): Promise<void> => {
       const available = await new PasskeyCeremonies().supported();
       setReturnedWith(undefined);
       setStep({ secondStep, address, available });
     },
-    /** The door refused an answer and gave a new step: it takes the place of the one the page held. */
+    /** The form began an add for a person who has just logged in: the page is on its prompt from here. */
+    prompt: (begun: PasskeyAddStep, prompt: PasskeyPrompt): void => {
+      setReturnedWith(undefined);
+      setStep({ begun, prompt, state: 'rest' });
+    },
+    /** The step the page holds moved on: a new step the door gave with a refusal, or the prompt's next state. */
     again: (next: PasskeyStep): void => setStep(next),
     /** Back to the password form, with the line the step ended on. */
     leave: (line?: string): void => {
@@ -68,14 +94,16 @@ export function usePasskeyStep() {
 /**
  * THE PASSKEY STEP, as a page draws it in the log-in form's place: the step's one line and ONE
  * button, whose tap raises the device's own passkey sheet — the sheet only ever comes from that
- * tap — and the way back. An account with no passkey yet is asked to add its first the same way: a
+ * tap — and one quiet line under it. All three kinds are drawn through the one body
+ * (`PasskeyStepBody`). An account with no passkey yet is asked to add its first the same way: a
  * button, with no line that explains passkeys standing on the page.
  *
- * A sheet the person closes makes no request, and the same button presents the same step again. A
- * refusal arrives from the door with a new step and its line (`onAgain`). When the step is over
- * (five minutes, a third refusal, a failure) the page returns to the password form with the door's
- * line (`onLeave`). A request that never reached the door (no network) is a line above the same
- * button, and the next tap tries again. When the step passes, `destination` is loaded anew.
+ * THE TWO STEPS OF AN ACCOUNT THAT MUST USE A PASSKEY. A sheet the person closes makes no request,
+ * and the same button presents the same step again. A refusal arrives from the door with a new
+ * step and its line (`onAgain`). When the step is over (five minutes, a third refusal, a failure)
+ * the page returns to the password form with the door's line (`onLeave`). A request that never
+ * reached the door (no network) is a line above the same button, and the next tap tries again.
+ * When the step passes, `destination` is loaded anew.
  *
  * The step that adds a passkey tries again with what the device already answered: the passkey is
  * made once, the same registration is sent again as it is, and no second sheet is raised
@@ -90,15 +118,30 @@ export function usePasskeyStep() {
  * (a session opened for the account they left never reaches it); it does not stop the door's own
  * work on a request it has received, and an answer the browser had already received when the
  * person pressed is not taken back by it.
+ *
+ * THE PROMPT. The session is open and the add is begun, so "Create a passkey" raises the device's
+ * sheet at once, and the passkey service keeps what the device answers. The title then says the
+ * passkey was made and `destination` is loaded anew. "Not now" sends nothing and loads it anew. A
+ * sheet the person closes says nothing: the prompt stands, and the next tap raises the sheet
+ * again. A request that got no answer is a line above the same button, which sends the same
+ * answer again. Where the device cannot make a passkey after all, or the service kept nothing,
+ * the prompt's own line stands with "Continue", which loads `destination` anew; the service's own
+ * words are never shown. The title takes the focus when the prompt arrives, so Enter presses no
+ * button until one is chosen. Four and a half minutes after it arrived the prompt ends by itself:
+ * a sheet that is still up is ended, and `destination` is loaded anew. Once `destination` is
+ * being loaded, a late tap, a late sheet and a late reply change nothing, and nothing is sent.
  */
 export const SignInPasskeyStep: React.FC<{
   step: PasskeyStep;
   /** The address loaded anew once the step has opened the session (the log-in form's own destination). */
   destination: string;
+  /** The step moved on (`usePasskeyStep().again`). */
   onAgain: (next: PasskeyStep) => void;
   onLeave: (line?: string) => void;
 }> = ({ step, destination, onAgain, onLeave }) => {
-  const [error, setError] = useState<string | undefined>(step.available ? undefined : WORDS.unavailable);
+  const [error, setError] = useState<string | undefined>(
+    'begun' in step || step.available ? undefined : WORDS.unavailable
+  );
   const [busy, setBusy] = useState(false);
   /**
    * The tap whose outcome the page is waiting for, while one is out — held as the handle that
@@ -107,18 +150,21 @@ export const SignInPasskeyStep: React.FC<{
    */
   const awaited = useRef<AbortController | undefined>();
   /**
-   * What the device answered to the step that adds a passkey, for as long as the page is on that
+   * What the device answered to a step that adds a passkey, for as long as the page is on that
    * step: held from the moment the device gives it, and handed to every later tap as it is. A step
-   * the door gives in its place has an answer of its own.
+   * the door gives in its place has an answer of its own. The prompt's add stands under a session,
+   * so it is told what the account's list held when it was begun: none, or nobody would be asked.
    */
   const added = useRef<{ options: PasskeyCreationOptions; attempt: PasskeyAddAttempt } | undefined>();
-  const addAttempt = (options: PasskeyCreationOptions): PasskeyAddAttempt => {
+  const addAttempt = (options: PasskeyCreationOptions, listAtTheBegin?: PasskeyView[]): PasskeyAddAttempt => {
     if (added.current?.options !== options) {
-      added.current = { options, attempt: new PasskeyAddAttempt(new PasskeyCeremonies(), options) };
+      added.current = { options, attempt: new PasskeyAddAttempt(new PasskeyCeremonies(), options, listAtTheBegin) };
     }
 
     return added.current.attempt;
   };
+  /** Whether the prompt has ended and `destination` is being loaded: from then on nothing of it changes anything. */
+  const promptOver = useRef(false);
 
   /** Into the app. */
   const enter = () => {
@@ -130,6 +176,10 @@ export const SignInPasskeyStep: React.FC<{
 
   /** The step's one button: raise the device's sheet, and hand the door what it answers. */
   const onPasskey = async () => {
+    if ('begun' in step) {
+      return;
+    }
+
     const tap = new AbortController();
     awaited.current = tap;
     const stillAwaited = () => awaited.current === tap;
@@ -180,35 +230,122 @@ export const SignInPasskeyStep: React.FC<{
     onLeave(line);
   };
 
+  /** The prompt stands in `state` from here: the page's heading and the prompt's body follow it. */
+  const promptStands = (state: PasskeyPromptState) => {
+    if ('begun' in step) {
+      onAgain({ ...step, state });
+    }
+  };
+
+  /**
+   * The prompt is over and the app opens: a sheet of its own that is still up is ended, and
+   * `destination` is loaded anew, as the form loads it. `state`, when given, is what stands while
+   * it loads.
+   */
+  const endPrompt = (state?: PasskeyPromptState) => {
+    if (promptOver.current) {
+      return;
+    }
+
+    promptOver.current = true;
+    void added.current?.attempt.endSheet();
+    if (state) {
+      promptStands(state);
+    }
+    enter();
+  };
+
+  /** The prompt's button: the device makes the passkey for the begun add step, and the passkey service keeps it. */
+  const onCreate = async () => {
+    if (!('begun' in step) || promptOver.current) {
+      return;
+    }
+
+    const attempt = addAttempt(step.begun.options, []);
+    // After a request that got no answer the device's answer is held: no sheet is raised, and the reply is awaited at once.
+    promptStands(step.state === 'noReply' ? 'replyAwaited' : 'sheetUp');
+    let sheet: PasskeyCeremonyOutcome<PasskeyRegistration>;
+    try {
+      sheet = await attempt.answer();
+    } catch {
+      sheet = { status: 'cancelled' };
+    }
+    if (promptOver.current) {
+      return;
+    }
+    if (sheet.status !== 'done') {
+      promptStands(sheet.status === 'unavailable' ? 'cannot' : 'sheetClosed');
+      return;
+    }
+
+    promptStands('replyAwaited');
+    const ended = await keepAtThePrompt(step.begun, attempt, sheet.response);
+    if (promptOver.current) {
+      return;
+    }
+    if (ended === 'made') {
+      endPrompt('made');
+    } else {
+      promptStands(ended);
+    }
+  };
+
+  const prompting = 'begun' in step;
+  // The prompt's arrival: its title takes the focus, so a screen reader says it and Enter presses no
+  // button until one is chosen; and its time begins.
+  useEffect(() => {
+    if (!prompting) {
+      return undefined;
+    }
+
+    const title = document.querySelector<HTMLElement>('h1');
+    if (title) {
+      title.tabIndex = -1;
+      title.style.outline = 'none';
+      title.focus();
+    }
+    const time = setTimeout(() => endPrompt('timeUp'), PROMPT_STANDS_MS);
+    return () => clearTimeout(time);
+    // Once, when the prompt arrives: what ends it reads nothing that a later render changes.
+  }, [prompting]);
+
+  if ('begun' in step) {
+    return step.prompt.body(step.state, {
+      onCreate,
+      onNotNow: () => endPrompt(),
+      onContinue: () => endPrompt(),
+    });
+  }
+
   const adding = step.secondStep.kind === 'addPasskey';
   return (
-    <>
-      <Box data-signin-step={adding ? 'add' : 'confirm'}>
-        <AuthFormError message={error} />
-        {step.available && (
-          <Box data-signin-act={adding ? 'add-passkey' : 'use-passkey'}>
-            <AuthButton type='button' busy={busy} onClick={onPasskey}>
-              {adding ? WORDS.addPasskey : WORDS.usePasskey}
-            </AuthButton>
-          </Box>
-        )}
-      </Box>
-      <Box sx={{ display: 'flex', justifyContent: 'center', mt: 3 }}>
-        <Link
-          component='button'
-          type='button'
-          data-signin-link='other-account'
-          onClick={() => leaveStep()}
-          underline='hover'
-          // A link drawn as a button: the button's own font and line height give way to the page's.
-          sx={{ ...authQuietLinkSx, fontFamily: 'inherit', lineHeight: 1.5 }}
-        >
-          {WORDS.otherAccount}
-        </Link>
-      </Box>
-    </>
+    <PasskeyStepBody
+      step={adding ? 'add' : 'confirm'}
+      message={error}
+      act={
+        step.available
+          ? {
+              name: adding ? 'add-passkey' : 'use-passkey',
+              words: adding ? WORDS.addPasskey : WORDS.usePasskey,
+              busy,
+              onClick: onPasskey,
+            }
+          : undefined
+      }
+      quiet={{ name: 'other-account', words: WORDS.otherAccount, onClick: () => leaveStep() }}
+    />
   );
 };
+
+/** The step's own heading: the prompt's for the state it stands in, or the step's title, with the address just typed under it while a passkey the account holds is asked for. */
+function headingOf(step: PasskeyStep): PasskeyPromptHeading {
+  if ('begun' in step) {
+    return step.prompt.heading(step.state);
+  }
+
+  const adding = step.secondStep.kind === 'addPasskey';
+  return { title: adding ? WORDS.addTitle : WORDS.confirmTitle, subtitle: adding ? undefined : step.address };
+}
 
 /** What one tap of the step's button came to: the door's answer, or how the ceremony ended when nothing was sent. */
 type StepOutcome = SignInSecondStepAnswer | Exclude<PasskeyCeremonyOutcome<unknown>['status'], 'done'>;
@@ -247,4 +384,31 @@ async function answerStep(
   }
 
   return wanted() ? await handToTheDoor() : 'cancelled';
+}
+
+/**
+ * Hand the passkey service what the device answered to the prompt's add step, and resolve to how
+ * it ended: `made` once the service kept the passkey; `noReply` where the request never got an
+ * answer, so the same button sends the same answer again; `notKept` where the service answered and
+ * kept nothing. A step the service says is over once its answer has gone out more than once is
+ * read from the account's list (`PasskeyAddAttempt.endedAsMade`). What the service said in words
+ * is never read.
+ */
+async function keepAtThePrompt(
+  begun: PasskeyAddStep,
+  attempt: PasskeyAddAttempt,
+  registration: PasskeyRegistration
+): Promise<'made' | 'noReply' | 'notKept'> {
+  const passkeys = getPasskeysService();
+  try {
+    await passkeys.finishAdd(begun.token, registration);
+    return 'made';
+  } catch (failure: unknown) {
+    if (await attempt.endedAsMade(async () => (await passkeys.list()).passkeys)) {
+      return 'made';
+    }
+
+    // A request that never got an answer is the browser's own failure of the fetch, by the name it gives it.
+    return (failure as { name?: unknown } | null | undefined)?.name === 'TypeError' ? 'noReply' : 'notKept';
+  }
 }

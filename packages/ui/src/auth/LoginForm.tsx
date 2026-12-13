@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
+import { getPasskeysService, PasskeyAddStep, PasskeyCeremonies } from '@proteinjs/user';
 import { AuthTextField } from './AuthTextField';
 import { AuthButton } from './AuthButton';
 import { AuthFormError } from './AuthFormError';
 import { AuthApi, SignInSecondStep } from './AuthApi';
 import { AuthFormFields } from './AuthFormFields';
 import { AuthFieldErrors, AuthValidation } from './AuthValidation';
+import { SignInPageFacts } from './SignInPageFacts';
 
 type LoginField = 'email' | 'password';
 
@@ -24,13 +26,21 @@ type LoginField = 'email' | 'password';
  * step with the address just typed is handed to the page, which draws it in the form's place
  * (`usePasskeyStep`, `SignInPasskeyStep`). Every page that renders the form says what it does with a
  * step: the property is not optional.
+ *
+ * `onPasskeyPrompt` is what the form does where a person who has just logged in is to be asked to add a
+ * passkey: the session is open, the add is begun (`passkeyPromptStep`), and the begun step is handed to
+ * the page, which draws its prompt in the form's place; the destination is loaded once the prompt is
+ * over. A page that shows no prompt says so with `null`, and its log-in makes no call beyond the door's.
+ * Every page that renders the form says which it is: the property is not optional.
  */
 export function LoginForm({
   destination,
   onSecondStep,
+  onPasskeyPrompt,
 }: {
   destination: string;
   onSecondStep: (secondStep: SignInSecondStep, address: string) => Promise<void>;
+  onPasskeyPrompt: ((begun: PasskeyAddStep) => void) | null;
 }) {
   const [fieldErrors, setFieldErrors] = useState<AuthFieldErrors<LoginField>>({});
   const [error, setError] = useState<string | undefined>();
@@ -59,6 +69,14 @@ export function LoginForm({
       if (secondStep) {
         // The page takes the form's place with the step: the form stays as it is until then.
         await onSecondStep(secondStep, email.trim());
+        return;
+      }
+
+      // The session is open. On a page that shows the passkey prompt the person may be asked to add a
+      // passkey before the destination loads; whatever comes of asking, the log-in stands as answered.
+      const begun = onPasskeyPrompt ? await passkeyPromptStep(password) : undefined;
+      if (begun && onPasskeyPrompt) {
+        onPasskeyPrompt(begun);
         return;
       }
 
@@ -95,4 +113,39 @@ export function LoginForm({
       <AuthButton busy={busy}>Log in</AuthButton>
     </form>
   );
+}
+
+/**
+ * THE PASSKEY PROMPT'S BEGIN, right after the door answered that the session is open. Resolves to the
+ * begun add step where the person is to be asked to add a passkey, and to nothing where they are not.
+ *
+ * In order, each only where the one before holds: the page says the product has the prompt on
+ * (`SignInPageFacts`); this device itself can make a passkey; the keyboard is let go, while the form's
+ * button still shows its busy mark, so the prompt does not arrive under a finger as the keyboard
+ * leaves; the passkey service's list says the prompt is due for this account; and the add is begun,
+ * confirmed by the password the person has just typed and said to be begun for the prompt. With the
+ * page's fact off no call is made beyond the door's.
+ *
+ * `password` is the submit's own value. It is handed to the one begin and kept nowhere: no state, no
+ * store, and nothing a later render reads holds it.
+ *
+ * Nothing here changes what the log-in answered. A question that raises, a call that fails or is
+ * refused: each reads as no prompt, and the form goes on to its destination.
+ */
+async function passkeyPromptStep(password: string): Promise<PasskeyAddStep | undefined> {
+  try {
+    if (!SignInPageFacts.passkeyPromptAfterLogin() || !(await new PasskeyCeremonies().createsOnThisDevice())) {
+      return undefined;
+    }
+
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    const passkeys = getPasskeysService();
+    if (!(await passkeys.list()).promptAfterLogin) {
+      return undefined;
+    }
+
+    return await passkeys.beginAdd({ password }, 'promptAfterLogin');
+  } catch {
+    return undefined;
+  }
 }
