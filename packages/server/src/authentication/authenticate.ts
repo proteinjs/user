@@ -58,8 +58,8 @@ export async function judgeCredentials(email: string, password: string): Promise
   const db = getDbAsSystem();
   const hasher = new PasswordHasher();
 
-  // Verify-then-rehash: the just-proven password re-hashes a legacy sha256 row into the
-  // current format in place — the only moment the plaintext is available to migrate with.
+  // Verify-then-rehash: the just-proven password re-hashes a legacy sha256 row, or one converted
+  // in place, into the current format — the only moment the plaintext is available to migrate with.
   // Machine rows (isLoadedFromSource) never rehash: sha256 IS their format (see PasswordHasher).
   const mode = user.isLoadedFromSource === true ? 'machine' : 'human';
   let stored = user.password;
@@ -103,7 +103,7 @@ export async function checkPassword(email: string, password: string): Promise<{ 
     return { matches: await hasher.verifyAgainstNothing(password) };
   }
   const matches = await hasher.verify(user.password, password);
-  if (hasher.needsRehash(user.password, user.isLoadedFromSource === true ? 'machine' : 'human')) {
+  if (hasher.verifiesUnstretched(user.password, user.isLoadedFromSource === true ? 'machine' : 'human')) {
     await hasher.verifyAgainstNothing(password);
   }
   return { user, matches };

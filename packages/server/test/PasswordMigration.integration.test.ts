@@ -60,6 +60,26 @@ describe('Password KDF migration', () => {
     expect((await userRow('legacy@test.local')).password).toBe(upgraded);
   });
 
+  it('legacy row converted in place (its sha256 put through argon2id, marked): the same password logs in and the row is upgraded to plain argon2id; a wrong password and the legacy digest itself do not, and leave the row as it is', async () => {
+    const legacyHash = sha256Hex('hunter2 was fine in 2004');
+    // The converted format as the hasher documents it: the mark, then the argon2id encoding of the legacy value.
+    const converted = `$sha256${await argon2.hash(legacyHash, { type: argon2.argon2id })}`;
+    await insertUser({ email: 'converted@test.local', password: converted });
+
+    expect(await authenticate('converted@test.local', 'wrong password')).toBe('User name or password incorrect');
+    expect(await authenticate('converted@test.local', legacyHash)).toBe('User name or password incorrect');
+    expect((await userRow('converted@test.local')).password).toBe(converted);
+
+    expect(await authenticate('converted@test.local', 'hunter2 was fine in 2004')).toBe(true);
+
+    // Outcome: the login rewrote the row in the current format, as it does a legacy row.
+    const upgraded = (await userRow('converted@test.local')).password;
+    expect(upgraded.startsWith(ARGON2ID_PREFIX)).toBe(true);
+    await expect(argon2.verify(upgraded, 'hunter2 was fine in 2004')).resolves.toBe(true);
+    expect(await authenticate('converted@test.local', 'hunter2 was fine in 2004')).toBe(true);
+    expect((await userRow('converted@test.local')).password).toBe(upgraded);
+  });
+
   it('new-format row: login verifies against the stored encoded hash', async () => {
     const encoded = await new PasswordHasher().hash('correct horse battery staple');
     await insertUser({ email: 'modern@test.local', password: encoded });

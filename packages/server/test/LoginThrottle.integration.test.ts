@@ -401,16 +401,24 @@ describe('login route throttle', () => {
     });
   });
 
-  it('a refusal for an account still in the legacy sha256 format takes as long as one in the current format', async () => {
+  it('a refusal for an account still in the legacy sha256 format, and for one whose legacy row was converted in place, takes as long as one in the current format', async () => {
     await createAccount('throttle-timing-current@test.local');
+    const legacyDigest = createHash('sha256').update(RIGHT_PASSWORD).digest('hex');
     const legacy = await testEnv.createUser({ name: 'Throttle User', email: 'throttle-timing-legacy@test.local' });
+    await getDbAsSystem().update(tables.User, { id: legacy.id, password: legacyDigest });
+    // A legacy row converted in place: the mark, then the legacy value at the current cost (as a current row is hashed).
+    const converted = await testEnv.createUser({
+      name: 'Throttle User',
+      email: 'throttle-timing-converted@test.local',
+    });
     await getDbAsSystem().update(tables.User, {
-      id: legacy.id,
-      password: createHash('sha256').update(RIGHT_PASSWORD).digest('hex'),
+      id: converted.id,
+      password: `$sha256${await new PasswordHasher().hash(legacyDigest)}`,
     });
 
     const current: number[] = [];
     const legacyRow: number[] = [];
+    const convertedRow: number[] = [];
     for (let i = 0; i < 7; i++) {
       current.push(
         await elapsedMs(() => attempt(`100.64.4.${i + 1}`, 'throttle-timing-current@test.local', 'wrong guess'))
@@ -418,12 +426,19 @@ describe('login route throttle', () => {
       legacyRow.push(
         await elapsedMs(() => attempt(`100.64.5.${i + 1}`, 'throttle-timing-legacy@test.local', 'wrong guess'))
       );
+      convertedRow.push(
+        await elapsedMs(() => attempt(`100.64.6.${i + 1}`, 'throttle-timing-converted@test.local', 'wrong guess'))
+      );
     }
 
     // A legacy row verifies in microseconds; without the stand-in its refusal lands far under 0.6.
     const ratio = median(legacyRow) / median(current);
     expect(ratio).toBeGreaterThan(0.6);
     expect(ratio).toBeLessThan(1.6);
+    // A converted row's own verification is the current one: with the stand-in paid on top its refusal lands over 1.6.
+    const convertedRatio = median(convertedRow) / median(current);
+    expect(convertedRatio).toBeGreaterThan(0.6);
+    expect(convertedRatio).toBeLessThan(1.4);
   });
 
   it('a field that is not text is a blank one: the door answers and never throws', async () => {

@@ -15,12 +15,16 @@ export type PasswordHashMode = 'human' | 'machine';
  * executePasswordReset, UpdateUserInfo.updatePassword, AccountDeletion re-auth, and
  * MachineCredentials minting.
  *
- * Exactly two self-describing at-rest formats:
+ * Exactly three self-describing at-rest formats:
  * - argon2id encoded (`$argon2id$v=19$m=...,t=...,p=...$<salt>$<hash>`) — human passwords.
  *   The per-user random salt and the cost parameters live inside the encoded string.
  * - sha256 hex (64 chars, never starts with `$`) — the legacy human format (pre-KDF rows,
  *   upgraded in place on next login via verify-then-rehash) AND the permanent machine format
  *   (see `PasswordHashMode`).
+ * - a legacy human value converted in place (`$sha256` followed by the argon2id encoding of the
+ *   row's sha256 hex) — what a legacy row becomes when it is brought to the current cost with no
+ *   password at hand. It is read here: the presented password's sha256 hex is verified against
+ *   the encoding. Like a legacy row it is upgraded to plain argon2id on the person's next login.
  */
 export class PasswordHasher {
   /**
@@ -37,6 +41,9 @@ export class PasswordHasher {
   };
 
   private static readonly ARGON2ID_PREFIX = '$argon2id$';
+
+  /** The mark of a legacy value converted in place: it stands before the argon2id encoding of the row's sha256 hex. */
+  private static readonly CONVERTED_MARK = '$sha256';
 
   /** The stand-in `verifyAgainstNothing` verifies against: a random secret's hash at the current cost, minted once per process. */
   private static standIn: Promise<string> | undefined;
@@ -64,6 +71,9 @@ export class PasswordHasher {
     if (storedHash.startsWith(PasswordHasher.ARGON2ID_PREFIX)) {
       return await argon2.verify(storedHash, password);
     }
+    if (this.isConverted(storedHash)) {
+      return await argon2.verify(storedHash.slice(PasswordHasher.CONVERTED_MARK.length), this.sha256Hex(password));
+    }
 
     return this.constantTimeEqual(storedHash, this.sha256Hex(password));
   }
@@ -88,8 +98,9 @@ export class PasswordHasher {
   }
 
   /**
-   * True when a verified credential should be re-written in the current format: legacy sha256
-   * under `human` mode. Machine rows never rehash — sha256 IS their current format.
+   * True when a verified credential should be re-written in the current format: legacy sha256, or
+   * a legacy value converted in place, under `human` mode. Machine rows never rehash — sha256 IS
+   * their current format.
    */
   needsRehash(storedHash: string, mode: PasswordHashMode = 'human'): boolean {
     if (mode === 'machine') {
@@ -97,6 +108,21 @@ export class PasswordHasher {
     }
 
     return !storedHash.startsWith(PasswordHasher.ARGON2ID_PREFIX);
+  }
+
+  /**
+   * True when verifying a human row spends no key stretching: the bare legacy sha256, verified in
+   * microseconds. The login pays the stand-in beside such a row (`verifyAgainstNothing`), so its
+   * refusal takes as long as any other. A converted legacy value is verified at the current cost
+   * already, and a machine row's time is not evened out.
+   */
+  verifiesUnstretched(storedHash: string, mode: PasswordHashMode = 'human'): boolean {
+    return this.needsRehash(storedHash, mode) && !this.isConverted(storedHash);
+  }
+
+  /** Whether a stored value is a legacy value converted in place: the mark, then an argon2id encoding. */
+  private isConverted(storedHash: string): boolean {
+    return storedHash.startsWith(`${PasswordHasher.CONVERTED_MARK}${PasswordHasher.ARGON2ID_PREFIX}`);
   }
 
   /** Byte-identical to the legacy crypto-js `sha256(value).toString()` (UTF-8 in, lowercase hex out). */
