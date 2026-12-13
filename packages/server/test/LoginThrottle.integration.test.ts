@@ -13,6 +13,7 @@ import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { SignInSecondStep } from '../src/authentication/passkeys/SignInSecondStep';
 import { UserPasskeys } from '../src/authentication/passkeys/UserPasskeys';
 import { WebAuthnVerifier } from '../src/authentication/passkeys/WebAuthnVerifier';
+import { LinkedIdentities } from '../src/authentication/providers/LinkedIdentities';
 import { PasskeyEmails } from '../src/emails/PasskeyEmails';
 import { AccountDeletion } from '../src/services/AccountDeletion';
 import { createPassportRequest } from './passportSessionHarness';
@@ -60,6 +61,10 @@ const testEnv = new UserServerTestEnvironment();
  * ending by its name. What every way in is asked at its end (a browser already signed in, an
  * account's standing, an account that must use a passkey, the restore before the session) is
  * pinned here once, at the first route that ends there.
+ *
+ * And the rows of a sign-in at a company (the fourth describe), through their one owner and with
+ * no route yet: an id at a company reaches one account, and a tie for an id that already reaches
+ * one writes nothing.
  */
 
 const WRONG = 'User name or password incorrect';
@@ -1576,5 +1581,46 @@ describe('passkey login route: a log-in by a passkey alone, where passkeys are o
     noSession(throttled);
     expect(throttled.cookies.map((cookie) => cookie.act)).toEqual(['clear']);
     expect(jar).toEqual({});
+  });
+});
+
+/** The ties as their table holds them, in a fixed order: what a tie that wrote nothing leaves as it was. */
+const tiesAsTheyStand = async () =>
+  (await getDbAsSystem().query(tables.LinkedIdentity, {}))
+    .map((row) => ({ id: row.id, account: row.scope, provider: row.provider, subject: row.subject }))
+    .sort((a, b) => a.id.localeCompare(b.id));
+
+describe('a sign-in at a company: the rows it is tied by', () => {
+  it('one id at a company reaches one account: tying an id that already reaches an account to a second account leaves the first tie, writes nothing, and the id still reaches the first account', async () => {
+    const nora = await testEnv.createUser({ name: 'Company Person', email: 'company-tie-nora@test.local' });
+    const omar = await testEnv.createUser({ name: 'Company Person', email: 'company-tie-omar@test.local' });
+    const ties = new LinkedIdentities();
+    const identity = { provider: 'google', subject: 'company-tie-person-1' };
+
+    expect(await ties.accountOf(identity)).toBeUndefined();
+    expect(await ties.tie(nora.id, identity)).toBe(true);
+    expect(await ties.accountOf(identity)).toBe(nora.id);
+
+    const before = await tiesAsTheyStand();
+    expect(await ties.tie(omar.id, identity)).toBe(false);
+    expect(await tiesAsTheyStand()).toEqual(before);
+    expect(await ties.accountOf(identity)).toBe(nora.id);
+
+    // The key is the company and the id together: the same id at another company is another
+    // person's, and an account may hold a second id at one company.
+    const elsewhere = { provider: 'microsoft', subject: identity.subject };
+    const another = { provider: 'google', subject: 'company-tie-person-2' };
+    expect(await ties.accountOf(elsewhere)).toBeUndefined();
+    expect(await ties.tie(omar.id, elsewhere)).toBe(true);
+    expect(await ties.tie(nora.id, another)).toBe(true);
+    expect(await ties.accountOf(elsewhere)).toBe(omar.id);
+    expect(await ties.accountOf(another)).toBe(nora.id);
+    expect(await ties.accountOf(identity)).toBe(nora.id);
+
+    // An id that is no text is no id: nothing is read by it and nothing is written for it.
+    const held = await tiesAsTheyStand();
+    await expect(ties.accountOf({ provider: 'google', subject: '' })).rejects.toThrow();
+    await expect(ties.tie(omar.id, { provider: 'google', subject: '' })).rejects.toThrow();
+    expect(await tiesAsTheyStand()).toEqual(held);
   });
 });
