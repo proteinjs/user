@@ -1,0 +1,25 @@
+{
+  "branch": "feat/one-road-for-a-passkey-step-on-the-device",
+  "packages": [
+    "ui",
+    "user"
+  ],
+  "suites": [
+    "packages/ui/test/authFormsReadTheirFields.test.tsx",
+    "packages/ui/test/authPages.test.tsx",
+    "packages/ui/test/authRedirectReplacesTheAuthPage.test.tsx",
+    "packages/ui/test/loginHonoursReturnTo.test.tsx",
+    "packages/ui/test/loginMessageSeat.test.tsx",
+    "packages/user/test/PasskeyCeremonies.test.ts"
+  ],
+  "removes": [],
+  "section": {
+    "heading": "## Sign-in — adding a first passkey at log in asks the device once, also when the request does not get through",
+    "text": "- **Add passkey tries again with the passkey the device already made.** When the request that adds a first passkey at log in gets no answer, pressing Add passkey again sends the same passkey, and the device does not ask a second time.",
+    "smoke": [
+      "- NOT RUN: Log in to an account that must use a passkey and holds none, and press Add passkey: the device asks once, and you land in the app.",
+      "- NOT RUN: Do the same with the network off at the moment the device answers, turn it on again and press Add passkey once more: the device does not ask again, and you land in the app."
+    ]
+  },
+  "notes": "One begun step that adds a passkey takes one way on the device: PasskeyAddAttempt, in the user package. What the device answered is the step's: held from the moment it is given, handed to every later tap as it is, and no sheet is raised a second time for the step. A sheet the person closed leaves nothing held. The step can end a sheet it raised (PasskeyCeremonies gains endSheet, and stays the one importer of the browser library). Where the device cannot make a passkey after all, one warning is written to the page's own log, with nothing of the account in it. A step the server says is over ends as a passkey made only under a session, where its answer was sent before and the account's list holds a passkey that was not in it when the step was begun; with no session the page says to start the log-in again. The log-in page's step that adds a first passkey takes this way; the step that uses a passkey the account holds stands as it was. Suites: the six the change reaches from the branch it stands over. Needs first: join/a-passkey-for-everyone-over-the-sign-up-base, which it stands over (029d5bd3). An account page that adds a passkey calls the same class from its own library. Held: nothing published."
+}
