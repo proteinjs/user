@@ -12,7 +12,9 @@ import { act } from 'react-dom/test-utils';
 import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
 import { SourceRepository } from '@proteinjs/reflection';
 import { SIGN_IN_PAGE_FACTS_SCRIPT_KEY, SIGNUP_CLOSED_SENTENCE, uiRoutes } from '@proteinjs/user';
+import { AuthLayout } from '../src/auth/AuthLayout';
 import type { AuthPageProduct } from '../src/auth/AuthPageProduct';
+import { PasskeyPrompt } from '../src/auth/PasskeyPrompt';
 import { CONFIRM_EMAIL_WORDS, confirmEmailPage } from '../src/pages/ConfirmEmail';
 import { loginPage } from '../src/pages/Login';
 import { forgotPasswordPage } from '../src/pages/ForgotPassword';
@@ -274,5 +276,65 @@ describe('auth pages', () => {
       await act(async () => root.unmount());
       delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
     }
+  });
+
+  it("the passkey prompt draws the marks a product registered and names the device it registered, and where the product says the device's own unlock does not answer the title names no unlock; with none registered it draws no mark and names the device in the library's own two words", () => {
+    // Marks of the test's own making: the library holds no product's drawing.
+    const mark = (name: string) => () => <svg data-product-mark={name} />;
+    const face = mark('face');
+    const finger = mark('finger');
+    /** The prompt at rest, as a page draws it: its heading in the layout's seats, its body under it. */
+    const drawn = () => {
+      const prompt = new PasskeyPrompt('Log in');
+      const idle = { onCreate: () => undefined, onNotNow: () => undefined, onContinue: () => undefined };
+      const html = render(<AuthLayout {...prompt.heading('rest')}>{prompt.body('rest', idle)}</AuthLayout>);
+      const marks: string[] = [];
+      const drawnMark = /data-product-mark="([^"]*)"/g;
+      for (let match = drawnMark.exec(html); match; match = drawnMark.exec(html)) {
+        marks.push(match[1]);
+      }
+      return {
+        html,
+        marks,
+        title: html.match(/<h1[^>]*>([^<]*)<\/h1>/)?.[1] ?? '',
+        underTitle: html.slice(html.indexOf('</h1>'), html.indexOf('<button')).replace(/<[^>]+>/g, ''),
+      };
+    };
+
+    registered = {
+      ...PRODUCT,
+      passkeyMark: mark('passkey'),
+      deviceUnlock: () => ({ marks: [face, finger], device: 'this tablet', unlockAnswers: true }),
+    };
+    let page = drawn();
+    // The device's marks stand in the product's order above the title, and the passkey mark in the button.
+    expect(page.marks).toEqual(['face', 'finger', 'passkey']);
+    expect(page.html.indexOf('data-product-mark="finger"')).toBeLessThan(page.html.indexOf('<h1'));
+    expect(page.html.indexOf('data-product-mark="passkey"')).toBeGreaterThan(page.html.indexOf('<button'));
+    // The title and the line under it name the device in the product's two words.
+    expect(page.title).toContain('this tablet');
+    expect(page.underTitle).toContain('this tablet');
+    const promising = page.title;
+
+    // The product says the device's own unlock does not answer: its marks stand, and the title names no unlock.
+    registered = {
+      ...registered,
+      deviceUnlock: () => ({ marks: [finger], device: 'this tablet', unlockAnswers: false }),
+    };
+    page = drawn();
+    expect(page.marks).toEqual(['finger', 'passkey']);
+    expect(page.title).not.toBe(promising);
+    expect(page.title).not.toMatch(/unlock/i);
+    expect(page.underTitle).toContain('this tablet');
+    const plain = page.title;
+
+    // None registered: no mark and no row kept for one, the same title, and the library's own two words.
+    registered = undefined;
+    page = drawn();
+    expect(page.marks).toEqual([]);
+    expect(page.html).not.toContain('data-auth-marks');
+    expect(page.html).not.toContain('data-signin-act-mark');
+    expect(page.title).toBe(plain);
+    expect(page.underTitle).toContain('this device');
   });
 });

@@ -14,9 +14,10 @@ import { Loadable, SourceRepository } from '@proteinjs/reflection';
  * browser the same way a product's `RecordFormCustomization` is found by db-ui.
  *
  * Its shape: one object, members added as the pages need them, each read by the one page that shows it.
- * Today the closed state's words, the sign-up page's agreement sentence and the sign-up's timing token.
- * Planned, not built here: the descriptions of the provider buttons. With no registration the pages show
- * only the library's own words, and a sign-up carries no timing token.
+ * Today the closed state's words, the sign-up page's agreement sentence, the sign-up's timing token, the
+ * mark for the word passkey and how the device a person is on unlocks. Planned, not built here: the
+ * descriptions of the provider buttons. With no registration the pages show only the library's own
+ * words and no mark, and a sign-up carries no timing token.
  */
 export interface AuthPageProduct extends Loadable {
   /** The line under "Forgot password?" while sign-up is closed: its words and the address it opens. */
@@ -35,6 +36,33 @@ export interface AuthPageProduct extends Loadable {
    * registered the sign-up carries no token.
    */
   signupFormToken?: () => SignupFormToken;
+  /**
+   * The product's mark for the word passkey: the mark alone, drawn before the words of a button that
+   * makes or uses one. It draws at the height of the type it stands in and in that type's ink; the
+   * button sets both. With none registered a button carries its words alone.
+   */
+  passkeyMark?: ComponentType;
+  /**
+   * How the device a person is on unlocks, as the product reads it. A page asks once, while it renders.
+   * With none registered a page draws no mark, says "this device" and promises no unlock.
+   */
+  deviceUnlock?: () => DeviceUnlock;
+}
+
+/**
+ * How one device unlocks, in a product's own marks and words. It is a reading of what the browser says
+ * of itself: it chooses the marks, two words and whether a title may promise the unlock, and nothing else.
+ */
+export interface DeviceUnlock {
+  /**
+   * Pictures of the ways the device unlocks, in the order they stand. Each draws at the height of the
+   * type it stands in and in that type's ink; the row that seats them sets both.
+   */
+  marks: ComponentType[];
+  /** The two words that name the device in a sentence: "this phone". */
+  device: string;
+  /** Whether a title may say that the device's own unlock answers. Where the product cannot be sure, no. */
+  unlockAnswers: boolean;
 }
 
 /**
