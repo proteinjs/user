@@ -85,10 +85,15 @@ export class WebAuthnVerifier {
    * The options for registering a passkey to `account`; the account's own passkeys are excluded,
    * so one authenticator is not enrolled twice. The passkey is asked for as one the device lists
    * by itself (a resident key), so it can answer a ceremony that names no passkey.
+   *
+   * With `onThisDevice` the options name the device itself as the authenticator, so the passkey
+   * is made on the device the page is open on; without it any kind of authenticator may answer.
+   * Either way the person is verified.
    */
   async registrationOptions(
     account: Pick<User, 'id' | 'email' | 'name'>,
-    passkeys: UserPasskey[]
+    passkeys: UserPasskey[],
+    onThisDevice = false
   ): Promise<PasskeyRegistrationOptions> {
     return await generateRegistrationOptions({
       rpName: this.relyingParty.name,
@@ -99,6 +104,7 @@ export class WebAuthnVerifier {
       attestationType: 'none',
       excludeCredentials: this.descriptors(passkeys),
       authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+      preferredAuthenticatorType: onThisDevice ? 'localDevice' : undefined,
     });
   }
 
