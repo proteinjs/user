@@ -10,6 +10,9 @@ export * from './src/services/UpdateUserInfoService';
 export * from './src/services/UserAccountAdminService';
 export * from './src/services/UserPresenceService';
 
+// What a sign-in with a company answers, in the wire's own names.
+export * from './src/providers/ProviderSignInAnswer';
+
 // The two passkey ceremonies a page runs on a person's device, and the wire's types for them.
 export * from './src/passkeys/PasskeyCeremonies';
 // A product's word on whether a passkey can start where its pages run (a shell of its own).
