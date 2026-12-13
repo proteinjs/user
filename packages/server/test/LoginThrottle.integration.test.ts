@@ -819,6 +819,60 @@ describe('login route: the passkey step of an account that holds an administrati
     expect(await passkeysOf(fresh)).toEqual([]);
   });
 
+  // AN APP OF THE PRODUCT'S OWN ANSWERS FROM A PLACE OF ITS OWN. A passkey made or used inside an
+  // app is answered with the place the device's system writes for that app, which is no page's
+  // address. A deployment that has such an app declares that place beside its page origin, and the
+  // door then takes a response made there; a place it did not declare is another origin, as it
+  // always was. The request itself still comes from the product's own page.
+  it(`where the deployment declares the place its own app answers from, a passkey made inside that app is kept and opens the session there; a response from a place it did not declare is refused; and a declaration that hands a page's address as an app's place opens no step`, async () => {
+    const appPlace = 'app-place:c3VpdGUtYXBw';
+    const declareAppPlaces = (places: string[]) => {
+      objectCache()[RELYING_PARTY_KEY] = [{ getRelyingParty: () => ({ ...RELYING_PARTY, appOrigins: places }) }];
+    };
+    declareAppPlaces([appPlace]);
+    try {
+      const admin = await createAccount('passkey-app-place@test.local', ['admin']);
+      const inTheApp = new SoftwareAuthenticator();
+      const adding = await passwordStep('198.18.40.1', admin.email);
+      expect(adding.kind).toBe('addPasskey');
+      const added = await post(
+        '198.18.40.1',
+        { addPasskey: inTheApp.register(adding.options, { origin: appPlace }) },
+        adding.jar
+      );
+      expect(added.sent).toEqual({});
+      expect(added.signedInAs).toBe(admin.email);
+      expect(await passkeysOf(admin)).toHaveLength(1);
+
+      const using = await passwordStep('198.18.40.2', admin.email);
+      const opened = await post(
+        '198.18.40.2',
+        { passkey: inTheApp.assert(using.options, { origin: appPlace }) },
+        using.jar
+      );
+      expect(opened.sent).toEqual({});
+      expect(opened.signedInAs).toBe(admin.email);
+
+      const elsewhere = await passwordStep('198.18.40.3', admin.email);
+      const refused = await post(
+        '198.18.40.3',
+        { passkey: inTheApp.assert(elsewhere.options, { origin: 'app-place:YW5vdGhlci1hcHA' }) },
+        elsewhere.jar
+      );
+      expect(refused.sent.error).toBeTruthy();
+      expect(refused.signedInAs).toBeUndefined();
+
+      // A page handed in as an app's place would be a second page: the declaration is refused whole.
+      declareAppPlaces(['https://other.example.test']);
+      const asAPage = await send('198.18.40.4', { email: admin.email, password: RIGHT_PASSWORD });
+      expect(asAPage.threw).toBeInstanceOf(Error);
+      expect(asAPage.sent).toBeUndefined();
+      expect(asAPage.signedInAs).toBeUndefined();
+    } finally {
+      declareRelyingParty();
+    }
+  });
+
   it('a refused assertion is answered with a new challenge that ends when the first would have; the third refusal answers restart; so does any try after five minutes', async () => {
     const admin = await createAccount('passkey-retries@test.local', ['admin']);
     const authenticator = await enroll('198.18.8.1', admin.email);
