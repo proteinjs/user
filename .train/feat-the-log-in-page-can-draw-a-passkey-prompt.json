@@ -1,0 +1,18 @@
+{
+  "branch": "feat/the-log-in-page-can-draw-a-passkey-prompt",
+  "packages": [
+    "ui"
+  ],
+  "suites": [
+    "packages/ui/test/authFormsReadTheirFields.test.tsx",
+    "packages/ui/test/authPages.test.tsx",
+    "packages/ui/test/authRedirectReplacesTheAuthPage.test.tsx",
+    "packages/ui/test/forgotPasswordAnswer.test.tsx",
+    "packages/ui/test/loginHonoursReturnTo.test.tsx",
+    "packages/ui/test/loginMessageSeat.test.tsx",
+    "packages/ui/test/passwordResetAutofill.test.tsx",
+    "packages/ui/test/signupAutofill.test.tsx"
+  ],
+  "removes": [],
+  "notes": "The drawing of a passkey prompt for the log-in page, with nothing behind it. It carries no section: no page draws the prompt yet, so a person meets nothing new. What it adds to user-ui: the sign-in pages' layout takes one optional row of marks above the title (with none handed nothing is drawn and no room is kept, so every page stands where it stood); the product's hand-in (AuthPageProduct) takes two optional members, the mark for the word passkey and how the device a person is on unlocks (its marks in their order, the two words that name the device, and whether a title may say that the device's own unlock answers); PasskeyStepBody draws the body of a passkey step from the words, the mark and the acts it is handed; PasskeyPrompt holds the prompt's words and draws its heading and its body for each of its states. With no product registered the prompt draws no mark, says this device and promises no unlock. Needs first: join/sign-up-by-email-over-the-passkeys-base, which it stands over (961bd6d7). The app's part is the app's branch feat/the-passkey-ask-as-drawn. Held: nothing published."
+}
