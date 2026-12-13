@@ -11,6 +11,12 @@ export interface AuthLayoutProps {
    * With none handed nothing is drawn and no room is kept.
    */
   marks?: ComponentType[];
+  /**
+   * Optional words whose room the title keeps. Where a title takes the place of a longer one while the
+   * page stands, it is drawn in the room the longer one took, so nothing under it moves. The words
+   * themselves are neither drawn nor read.
+   */
+  titleRoom?: string;
   children?: ReactNode;
 }
 
@@ -23,7 +29,7 @@ export interface AuthLayoutProps {
  * the app's theme provider supplies the look.
  */
 export function AuthLayout(props: AuthLayoutProps) {
-  const { title, subtitle, marks, children } = props;
+  const { title, subtitle, marks, titleRoom, children } = props;
   return (
     <Box
       sx={{
@@ -80,9 +86,22 @@ export function AuthLayout(props: AuthLayoutProps) {
             color: 'text.primary',
             mt: '-6px',
             mb: (theme) => `calc(${theme.spacing(subtitle ? 1 : 4)} - 6px)`,
+            // A title that keeps another's room: the two share one cell, so the cell is as tall as the taller.
+            ...(titleRoom ? { display: 'grid' } : undefined),
           }}
         >
-          {title}
+          {titleRoom ? (
+            <>
+              <Box component='span' aria-hidden sx={{ gridArea: '1 / 1', visibility: 'hidden' }}>
+                {titleRoom}
+              </Box>
+              <Box component='span' sx={{ gridArea: '1 / 1' }}>
+                {title}
+              </Box>
+            </>
+          ) : (
+            title
+          )}
         </Typography>
         {subtitle && (
           // A long word (an address) wraps whole inside the column, never past its edge.
