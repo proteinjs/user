@@ -1,4 +1,57 @@
 import { Loadable, SourceRepository } from '@proteinjs/reflection';
+import { SIGN_IN_PROVIDER_KEYS, SignInProviderKey } from '@proteinjs/user';
+
+/** This site's client at a company: the id the company knows the site by, and the secret the site proves itself with there. */
+export type SignInProviderClient = {
+  clientId: string;
+  clientSecret: string;
+};
+
+/**
+ * The three addresses a sign-in at a company is made at: where the browser is sent, where the code
+ * is exchanged, and where the keys are read.
+ */
+export type SignInProviderAddresses = {
+  authorization: string;
+  token: string;
+  keys: string;
+};
+
+/** What a product hands for one company that is on. */
+export type EnabledSignInProvider = {
+  client: SignInProviderClient;
+  /**
+   * Only for a development provider, one that plays the company on the machine the server runs on:
+   * its three addresses, used in place of the company's own. They are taken only where each of the
+   * three is http or https on a loopback host (localhost, 127.0.0.1, [::1]). A set that holds any
+   * other address is not taken, and the company is then not on here. Nothing else of a company is
+   * handed: its issuer and its rules are the library's own.
+   */
+  addresses?: SignInProviderAddresses;
+};
+
+/** A product's answer to which companies a person can sign in with in this deployment. */
+export type EnabledSignInProviders = {
+  /**
+   * This site's own address, as a browser writes its origin (`https://example.com`: scheme, host,
+   * port). A company sends a person back to one return address: this address with the callback's
+   * path. It is the deployment's own, declared and never read from a request, and it is taken only
+   * as https, or as http on a loopback host. With any other, no company is on.
+   */
+  siteAddress: string;
+  /** The companies that are on, each by its key. A company that is left out is off. */
+  providers: Partial<Record<SignInProviderKey, EnabledSignInProvider>>;
+};
+
+/** What a sign-in at one company is made with here: its key, and what the product handed for it. */
+export type SignInProviderHere = {
+  key: SignInProviderKey;
+  client: SignInProviderClient;
+  /** Present only where the product handed a development provider's addresses and they were taken. */
+  addresses?: SignInProviderAddresses;
+  /** This site's own origin, from the address the product declared (scheme, host, port; no trailing slash). */
+  siteOrigin: string;
+};
 
 /**
  * A product's answer to which ways of signing in it has turned on for every account. The library
@@ -21,13 +74,27 @@ export interface EnabledSignInMethods extends Loadable {
    * A registration that does not answer has it off.
    */
   passkeyPromptAfterLogin?(): Promise<boolean>;
+  /**
+   * The companies a person can sign in with here (`SIGN_IN_PROVIDER_KEYS` of @proteinjs/user), each
+   * with this site's client at it, and this site's own address. A registration that does not
+   * answer, or answers nothing, has none on.
+   */
+  providers?(): Promise<EnabledSignInProviders | undefined>;
 }
 
 /**
  * The ways of signing in that are on in this deployment: the registered answer, read in ONE place.
  * With no registration nothing is on.
+ *
+ * Which companies are on is read through two narrow readers over the one answer: the keys alone
+ * (`providerKeys`), which is all a page is told, and what a sign-in at one company is made with
+ * (`provider`), which is asked where such a sign-in is made and nowhere else. So what writes a
+ * page never holds a client's secret.
  */
 export class SignInMethods {
+  /** The hosts that are this machine itself, as an address names them. */
+  private static readonly LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+
   /** Whether passkeys are on for every account. */
   async passkeysForEveryone(): Promise<boolean> {
     const registered = SignInMethods.registered();
@@ -40,8 +107,90 @@ export class SignInMethods {
     return registered?.passkeyPromptAfterLogin ? (await registered.passkeyPromptAfterLogin()) === true : false;
   }
 
+  /** The keys of the companies that are on, in the library's order. */
+  async providerKeys(): Promise<SignInProviderKey[]> {
+    return (await this.providersOn()).map((provider) => provider.key);
+  }
+
+  /**
+   * What a sign-in at the company `key` names is made with here, or undefined where that company is
+   * not on. `key` may be any value: whatever is not the key of a company that is on answers undefined.
+   */
+  async provider(key: unknown): Promise<SignInProviderHere | undefined> {
+    return (await this.providersOn()).find((provider) => provider.key === key);
+  }
+
+  /**
+   * The companies that are on, as the library takes the product's answer, in ONE place:
+   * - only a company the library knows, in the library's order;
+   * - no company where this site's own address is not taken (`siteOrigin`);
+   * - not a company whose handed addresses are not all taken (`allOnLoopback`).
+   */
+  private async providersOn(): Promise<SignInProviderHere[]> {
+    const registered = SignInMethods.registered();
+    const answered = registered?.providers ? await registered.providers() : undefined;
+    const siteOrigin = answered ? SignInMethods.siteOrigin(answered.siteAddress) : undefined;
+    if (!answered || siteOrigin === undefined) {
+      return [];
+    }
+
+    const on: SignInProviderHere[] = [];
+    for (const key of SIGN_IN_PROVIDER_KEYS) {
+      const handed = answered.providers[key];
+      if (!handed || (handed.addresses && !SignInMethods.allOnLoopback(handed.addresses))) {
+        continue;
+      }
+
+      on.push({
+        key,
+        client: handed.client,
+        ...(handed.addresses ? { addresses: handed.addresses } : {}),
+        siteOrigin,
+      });
+    }
+    return on;
+  }
+
   /** The product's registration, or undefined when it made none. */
   private static registered(): EnabledSignInMethods | undefined {
     return SourceRepository.get().object<EnabledSignInMethods>('@proteinjs/user-server/EnabledSignInMethods');
+  }
+
+  /** The origin of this site's own address where it is https, or http on a loopback host; undefined for any other. */
+  private static siteOrigin(address: unknown): string | undefined {
+    const url = SignInMethods.parsed(address);
+    if (
+      url &&
+      (url.protocol === 'https:' || (url.protocol === 'http:' && SignInMethods.LOOPBACK_HOSTS.includes(url.hostname)))
+    ) {
+      return url.origin;
+    }
+
+    return undefined;
+  }
+
+  /** Whether each of the three addresses is http or https on a loopback host. */
+  private static allOnLoopback(addresses: SignInProviderAddresses): boolean {
+    return [addresses.authorization, addresses.token, addresses.keys].every((address) => {
+      const url = SignInMethods.parsed(address);
+      return (
+        !!url &&
+        (url.protocol === 'http:' || url.protocol === 'https:') &&
+        SignInMethods.LOOPBACK_HOSTS.includes(url.hostname)
+      );
+    });
+  }
+
+  /** `address` read as an address, or undefined when it is not one. */
+  private static parsed(address: unknown): URL | undefined {
+    if (typeof address !== 'string') {
+      return undefined;
+    }
+
+    try {
+      return new URL(address);
+    } catch {
+      return undefined;
+    }
   }
 }

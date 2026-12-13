@@ -54,7 +54,12 @@ jest.mock('@proteinjs/email-server', () => ({
 let mockRegisteredInviteRule: { getConfig: () => { isInviteOnly: boolean } } | undefined;
 // And a product's answer to which ways of signing in are on (`EnabledSignInMethods`), which is found
 // under its own name alone; none by default.
-let mockRegisteredSignInMethods: { passkeyPromptAfterLogin?: () => Promise<boolean> } | undefined;
+let mockRegisteredSignInMethods:
+  | {
+      passkeyPromptAfterLogin?: () => Promise<boolean>;
+      providers?: () => Promise<EnabledSignInProviders | undefined>;
+    }
+  | undefined;
 jest.mock('@proteinjs/reflection', () => ({
   ...jest.requireActual('@proteinjs/reflection'),
   SourceRepository: {
@@ -68,6 +73,7 @@ jest.mock('@proteinjs/reflection', () => ({
 
 import { UserRepo } from '@proteinjs/user';
 import { SIGN_IN_PAGE_FACTS_SCRIPT_KEY } from '@proteinjs/user';
+import { EnabledSignInProviders, SignInMethods } from '../src/authentication/EnabledSignInMethods';
 import { INVITE_TOKEN_TTL_DAYS, Signup } from '../src/services/Signup';
 import { SignInPageFactsScript } from '../src/scripts/SignInPageFactsScript';
 import { sha256Hex } from './sha256Hex';
@@ -261,5 +267,84 @@ describe('the fact written into the page for the sign-in pages', () => {
 
     mockRegisteredSignInMethods = undefined;
     expect(await factWritten()).toEqual({ signupOpen: true });
+  });
+
+  it('names the companies the product says are on by their keys alone, in the library’s order: nothing of it where none is on, and never a client’s id or secret', async () => {
+    const client = (company: string) => ({
+      clientId: `${company}-id-of-this-site`,
+      clientSecret: `${company}-secret-of-this-site`,
+    });
+    const answers = (providers: EnabledSignInProviders['providers'], siteAddress = 'https://site.test') => {
+      mockRegisteredSignInMethods = { providers: async () => ({ siteAddress, providers }) };
+    };
+    const google = { client: client('google') };
+    const microsoft = { client: client('microsoft') };
+
+    // The keys alone, in the library's order whatever order the product names them in.
+    answers({ microsoft, google });
+    expect(await factWritten()).toEqual({ signupOpen: true, signInProviders: ['google', 'microsoft'] });
+    expect(await new SignInPageFactsScript().script()).not.toMatch(/of-this-site|clientId|clientSecret/);
+    answers({ microsoft });
+    expect(await factWritten()).toEqual({ signupOpen: true, signInProviders: ['microsoft'] });
+    // A company the library does not know is not on because a product names it.
+    answers({ microsoft, another: google } as EnabledSignInProviders['providers']);
+    expect(await factWritten()).toEqual({ signupOpen: true, signInProviders: ['microsoft'] });
+
+    // None on: the product names none, answers nothing, does not answer for it, or registered nothing.
+    answers({});
+    expect(await factWritten()).toEqual({ signupOpen: true });
+    mockRegisteredSignInMethods = { providers: async () => undefined };
+    expect(await factWritten()).toEqual({ signupOpen: true });
+    mockRegisteredSignInMethods = {};
+    expect(await factWritten()).toEqual({ signupOpen: true });
+    mockRegisteredSignInMethods = undefined;
+    expect(await factWritten()).toEqual({ signupOpen: true });
+
+    // A development provider's addresses are taken only where each of the three is http or https on
+    // this machine; with any other among them, that company is not on.
+    const local = {
+      authorization: 'http://localhost:4000/authorize',
+      token: 'http://127.0.0.1:4000/token',
+      keys: 'https://[::1]:4000/keys',
+    };
+    answers({ google: { ...google, addresses: local }, microsoft }, 'http://localhost:3000');
+    expect(await factWritten()).toEqual({ signupOpen: true, signInProviders: ['google', 'microsoft'] });
+    for (const elsewhere of [
+      'https://provider.test/keys',
+      'http://localhost.provider.test/keys',
+      'http://127.0.0.2:4000/keys',
+      'ftp://localhost/keys',
+      'not an address',
+    ]) {
+      for (const which of ['authorization', 'token', 'keys'] as const) {
+        const addresses = { ...local, [which]: elsewhere };
+        answers({ google: { ...google, addresses }, microsoft }, 'http://localhost:3000');
+        expect(await factWritten()).toEqual({ signupOpen: true, signInProviders: ['microsoft'] });
+      }
+    }
+
+    // This site's own address is taken as https, or as http on this machine; with any other, no
+    // company is on.
+    for (const site of ['https://site.test', 'http://localhost:3000', 'http://127.0.0.1:3000', 'http://[::1]:3000']) {
+      answers({ google, microsoft }, site);
+      expect(await factWritten()).toEqual({ signupOpen: true, signInProviders: ['google', 'microsoft'] });
+    }
+    for (const site of ['http://site.test', 'http://localhost.site.test', 'ftp://localhost', 'site.test', '']) {
+      answers({ google, microsoft }, site);
+      expect(await factWritten()).toEqual({ signupOpen: true });
+    }
+
+    // What a sign-in at a company is made with here is read from the same answer: this site's client
+    // there, the addresses that were taken, and this site's own origin. A company that is not on has none.
+    answers({ google: { ...google, addresses: local } }, 'http://localhost:3000/');
+    expect(await new SignInMethods().provider('google')).toEqual({
+      key: 'google',
+      client: client('google'),
+      addresses: local,
+      siteOrigin: 'http://localhost:3000',
+    });
+    expect(await new SignInMethods().provider('microsoft')).toBeUndefined();
+    answers({ google: { ...google, addresses: { ...local, token: 'https://provider.test/token' } } });
+    expect(await new SignInMethods().provider('google')).toBeUndefined();
   });
 });
