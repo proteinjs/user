@@ -1,0 +1,100 @@
+import { SignedAnswerClaims, SigningKeyEntry, SignInProvider, SignInProviderEndpoints } from './SignInProvider';
+
+/**
+ * Microsoft, described, for personal accounts and for work or school accounts together (its
+ * `common` addresses). Every fact here is from Microsoft's own pages as they stood on 2026-12-13:
+ * - its three addresses, the pattern of its issuer and that it signs with RS256, from its discovery
+ *   document (https://login.microsoftonline.com/common/v2.0/.well-known/openid-configuration);
+ * - that it posts its answer to a try as a form when asked to, and the word of a person who
+ *   declined (https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow);
+ * - how an answer of any tenant is held to its issuer, and a key to the issuer its keys document
+ *   names for it (https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens);
+ * - that `sub` is a lasting id for a person at one application, read within its tenant, and that
+ *   `tid` is the tenant's id (https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference);
+ * - `xms_edov`, its own word on an email
+ *   (https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference).
+ */
+export class MicrosoftSignInProvider extends SignInProvider {
+  private static readonly ENDPOINTS: SignInProviderEndpoints = {
+    authorization: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize',
+    token: 'https://login.microsoftonline.com/common/oauth2/v2.0/token',
+    keys: 'https://login.microsoftonline.com/common/discovery/v2.0/keys',
+  };
+  /** Where a tenant's id stands in an issuer that is written for every tenant. */
+  private static readonly TENANT_PLACE = '{tenantid}';
+  /** Microsoft's issuer, one value for each tenant: the tenant's id stands in its place. */
+  private static readonly ISSUER = `https://login.microsoftonline.com/${MicrosoftSignInProvider.TENANT_PLACE}/v2.0`;
+  /** A tenant's id as Microsoft writes one. */
+  private static readonly TENANT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  /** A subject is at most 255 characters. */
+  private static readonly SUB_MAX_LENGTH = 255;
+
+  readonly key = 'microsoft';
+  readonly answerForm = 'form_post';
+  readonly cancelWord = 'access_denied';
+
+  constructor(endpoints: SignInProviderEndpoints = MicrosoftSignInProvider.ENDPOINTS) {
+    super(endpoints);
+  }
+
+  at(endpoints: SignInProviderEndpoints): SignInProvider {
+    return new MicrosoftSignInProvider(endpoints);
+  }
+
+  /** The one issuer of the answer's own tenant; none when the answer's tenant is not a tenant's id. */
+  issuers(claims: SignedAnswerClaims): string[] | undefined {
+    const tenant = MicrosoftSignInProvider.tenantOf(claims);
+    return tenant ? [MicrosoftSignInProvider.formed(MicrosoftSignInProvider.ISSUER, tenant)] : undefined;
+  }
+
+  isIssuer(named: string): boolean {
+    const [before, after] = MicrosoftSignInProvider.ISSUER.split(MicrosoftSignInProvider.TENANT_PLACE);
+    return (
+      named.startsWith(before) &&
+      named.endsWith(after) &&
+      MicrosoftSignInProvider.TENANT_ID.test(named.slice(before.length, named.length - after.length))
+    );
+  }
+
+  /**
+   * Microsoft's keys document names, for each key, the issuer it signs for. A key named for one
+   * issuer signs for that issuer alone; a key named for every tenant signs for the answer's own
+   * tenant, its id put in the tenant's place. A key the document names no issuer for signs for none.
+   */
+  keySignsFor(entry: SigningKeyEntry | undefined, claims: SignedAnswerClaims): boolean {
+    const named = entry?.issuer;
+    const tenant = MicrosoftSignInProvider.tenantOf(claims);
+    return (
+      typeof named === 'string' && tenant !== undefined && MicrosoftSignInProvider.formed(named, tenant) === claims.iss
+    );
+  }
+
+  /**
+   * Microsoft's `sub` is read within its tenant: one `sub` under two tenants is two people. So a
+   * person's key is the tenant's id with the `sub`.
+   */
+  protected personKey(claims: SignedAnswerClaims): string | undefined {
+    const tenant = MicrosoftSignInProvider.tenantOf(claims);
+    const sub = SignInProvider.text(claims.sub, MicrosoftSignInProvider.SUB_MAX_LENGTH);
+    return tenant && sub ? `${tenant}:${sub}` : undefined;
+  }
+
+  /**
+   * Microsoft proves an email only by its own value, `xms_edov`, and by nothing else: its pages
+   * say the email of an answer is never to be trusted by itself.
+   */
+  protected provesEmail(claims: SignedAnswerClaims): boolean {
+    return SignInProvider.saysTrue(claims.xms_edov);
+  }
+
+  /** The answer's tenant, when it is a tenant's id. */
+  private static tenantOf(claims: SignedAnswerClaims): string | undefined {
+    const { tid } = claims;
+    return typeof tid === 'string' && MicrosoftSignInProvider.TENANT_ID.test(tid) ? tid : undefined;
+  }
+
+  /** An issuer written for every tenant, with `tenant` in the tenant's place; one written for a single issuer, as it is. */
+  private static formed(issuer: string, tenant: string): string {
+    return issuer.split(MicrosoftSignInProvider.TENANT_PLACE).join(tenant);
+  }
+}
