@@ -41,6 +41,8 @@ export interface PasskeyPromptActs {
 export interface PasskeyPromptHeading {
   marks?: ComponentType[];
   title: string;
+  /** The words whose room the title keeps (`AuthLayoutProps.titleRoom`): the offer's title, while the made title stands. */
+  titleRoom?: string;
   subtitle?: ReactNode;
 }
 
@@ -108,7 +110,9 @@ export class PasskeyPrompt {
 
     return {
       marks: this.device.marks,
-      title: row.made ? WORDS.madeTitle : this.offerTitle(),
+      // The made title is shorter than the offer's and takes its place while the page stands: it keeps
+      // the offer's room, so the sentence and the button under it do not move.
+      ...(row.made ? { title: WORDS.madeTitle, titleRoom: this.offerTitle() } : { title: this.offerTitle() }),
       // Handed to the layout as words that break into even lines, so no single word stands alone on a second line.
       subtitle: (
         <Box component='span' sx={{ display: 'block', textWrap: 'balance' }}>
