@@ -1,5 +1,7 @@
 import { createHash } from 'crypto';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
+import { User } from '@proteinjs/user';
+import { AccountLinking } from '../src/authentication/providers/AccountLinking';
 import { GoogleSignInProvider } from '../src/authentication/providers/GoogleSignInProvider';
 import { IdTokenVerifier, SignedAnswerVerdict } from '../src/authentication/providers/IdTokenVerifier';
 import { MicrosoftSignInProvider } from '../src/authentication/providers/MicrosoftSignInProvider';
@@ -551,5 +553,65 @@ describe('signing in with a company: its description and the check of its signed
       ).toEqual(refusedFor(REFUSALS.address));
       expect(overPlainHttp.asked).toEqual([]);
     }
+  });
+});
+
+/**
+ * The joining rules, with no database: the decision is handed what its caller reads (the account
+ * the company's id for the person already reaches, the account that holds the shared email, and
+ * what the company's answer proved), and each row reads what it decides.
+ */
+describe('signing in with a company: which account the sign-in reaches', () => {
+  const account = (fields: Record<string, unknown>): User =>
+    ({ email: 'nora@field.example', emailVerified: true, ...fields }) as unknown as User;
+  const decided = (proven: Record<string, unknown>, accounts: { tied?: User; holder?: User }) =>
+    new AccountLinking().decide(
+      {
+        personKey: 'a-person-at-the-company',
+        email: 'nora@field.example',
+        emailProven: true,
+        ...proven,
+      } as ProvenIdentity,
+      accounts
+    );
+
+  it('each joining rule gives its outcome: a tie wins over any email; no email; an email that is not proven; no account; an account that has not confirmed its email; a confirmed account', () => {
+    const tied = account({ id: 'the-tied-account', email: 'another@field.example', emailVerified: false });
+    const confirmed = account({ id: 'the-confirmed-account' });
+    const notConfirmed = account({ id: 'an-account-not-confirmed', emailVerified: false });
+
+    // A tie wins over any email: the id reaches its account whatever the company shares now, and nothing is tied again.
+    for (const shared of [{}, { emailProven: false }, { email: undefined, emailProven: false }]) {
+      for (const holder of [undefined, confirmed, notConfirmed]) {
+        expect(decided(shared, { tied, holder })).toEqual({ reached: tied, tie: false });
+      }
+    }
+
+    // With no tie the shared email decides, in this order: none shared; not proven; held by no account.
+    expect(decided({ email: undefined, emailProven: false }, {})).toEqual({ ending: 'no-email' });
+    expect(decided({ email: undefined }, { holder: confirmed })).toEqual({ ending: 'no-email' });
+    expect(decided({ email: '' }, { holder: confirmed })).toEqual({ ending: 'no-email' });
+    expect(decided({ emailProven: false }, {})).toEqual({ ending: 'email-not-proven' });
+    expect(decided({ emailProven: false }, { holder: confirmed })).toEqual({ ending: 'email-not-proven' });
+    expect(decided({ emailProven: 'true' }, { holder: confirmed })).toEqual({ ending: 'email-not-proven' });
+    expect(decided({}, {})).toEqual({ ending: 'no-account' });
+
+    // The account that holds a proven email is joined only once it has confirmed that email: its
+    // own emailVerified, and only the value true. Whether it was ever asked to confirm says nothing.
+    for (const emailVerified of [false, null, undefined, 'true', 1]) {
+      expect(decided({}, { holder: account({ id: 'an-account', emailVerified }) })).toEqual({ ending: 'not-joined' });
+    }
+    for (const emailConfirmationAsked of [null, false, true]) {
+      expect(
+        decided({}, { holder: account({ id: 'an-account', emailVerified: false, emailConfirmationAsked }) })
+      ).toEqual({ ending: 'not-joined' });
+    }
+
+    // A confirmed account is reached, and is to be tied.
+    expect(decided({}, { holder: confirmed })).toEqual({ reached: confirmed, tie: true });
+    expect(decided({}, { holder: account({ id: 'asked-and-confirmed', emailConfirmationAsked: true }) })).toEqual({
+      reached: account({ id: 'asked-and-confirmed', emailConfirmationAsked: true }),
+      tie: true,
+    });
   });
 });
