@@ -6,7 +6,8 @@ import { ClientAddress } from '../../throttle/ClientAddress';
 import { RequestDigests } from '../../throttle/RequestDigests';
 import { SignInThrottle, signInThrottle } from '../../throttle/SignInThrottle';
 import { SignInMethods } from '../EnabledSignInMethods';
-import { SignInCompletion } from '../SignInCompletion';
+import { JsonBody } from '../JsonBody';
+import { SignInCompletion, UNABLE_TO_LOG_IN } from '../SignInCompletion';
 import { AuthChallenges } from './AuthChallenges';
 import { UserPasskeys } from './UserPasskeys';
 import { WebAuthnVerifier } from './WebAuthnVerifier';
@@ -29,6 +30,11 @@ import { WebAuthnVerifier } from './WebAuthnVerifier';
  *
  * WHERE PASSKEYS ARE NOT ON FOR EVERY ACCOUNT (`SignInMethods`: the product's registered answer)
  * the path answers 404 to both bodies, as a path that does not exist.
+ *
+ * BOTH BODIES ARE READ AS JSON AND AS NOTHING ELSE (`JsonBody`), as the log-in route reads its own
+ * and as a page posts them. A body that says it is anything else is answered 415 in the log-in's
+ * own sentence before anything of it is read: no try is counted, no step is made or claimed, and
+ * the step's cookie is neither set nor cleared.
  *
  * Both bodies are counted against the client by the log-in's own windows (`SignInThrottle`), and a
  * try over the window is told the log-in's own words. A session that opens forgives its try
@@ -61,6 +67,14 @@ export class PasskeyLogin {
   async answer(): Promise<void> {
     if (!(await new SignInMethods().passkeysForEveryone())) {
       this.response.status(404).send();
+      return;
+    }
+
+    // The log-in route's first question, asked before anything of the body is read, a try is
+    // counted, a step is made or the step's cookie is touched.
+    if (!JsonBody.sentBy(this.request)) {
+      this.refused(JsonBody.REFUSAL);
+      this.response.status(JsonBody.REFUSAL_STATUS).send({ error: UNABLE_TO_LOG_IN });
       return;
     }
 
