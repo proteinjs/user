@@ -1511,6 +1511,67 @@ describe('passkey login route: a log-in by a passkey alone, where passkeys are o
     }
   });
 
+  it('a passkey log-in whose body was not sent as JSON is answered as the log-in route answers one, and nothing of it is read: the tap writes no step and sets no cookie, a good answer opens no session and leaves its step open and its cookie as it was, none of them is counted as a try, and the same answer sent as JSON then logs the person in; with passkeys for everyone off such a body too is answered 404', async () => {
+    const nora = await ordinary('passkey-login-not-json@test.local');
+    const phone = await holdPasskey(nora);
+    const ip = '198.19.9.1';
+    const notJson = ['application/x-www-form-urlencoded', 'text/plain'];
+    const sendNotJson = async (body: unknown, jar: CookieJar, contentType: string) =>
+      await post(ip, body, jar, { 'content-type': contentType }, passkeyLogin);
+    // What the log-in route answers a body that was not sent as JSON, from a client of its own.
+    const atTheLogIn = await post('198.19.9.2', {}, {}, { 'content-type': notJson[0] });
+    const refusedUnread = (answered: Attempt) => {
+      expect(answered.status).toBe(415);
+      expect(answered.sent).toEqual({ error: expect.any(String) });
+      expect(answered.sent).toEqual(atTheLogIn.sent);
+      noSession(answered);
+      // The step's cookie is neither set nor cleared.
+      expect(answered.cookies).toEqual([]);
+    };
+
+    // Forty-eight tries that are not successes leave this client two: one for a tap, one for its answer.
+    expect(
+      await errors(
+        48,
+        () => ip,
+        () => '',
+        ''
+      )
+    ).toEqual(Array(48).fill(BLANK));
+
+    // The tap, not sent as JSON: no step is written.
+    const steps = (await anonymousSteps()).length;
+    for (const contentType of notJson) {
+      refusedUnread(await sendNotJson({}, {}, contentType));
+    }
+    expect((await anonymousSteps()).length).toBe(steps);
+
+    // A good answer, not sent as JSON: its step stays open and its cookie stays in the browser.
+    const { jar, begun, options } = await tap(ip);
+    expect(Object.keys(begun.sent)).toEqual(['options']);
+    const answer = phone.assert(options, { ...ORIGIN, userHandle: handleOf(nora) });
+    const cookie = { ...jar };
+    for (const contentType of notJson) {
+      refusedUnread(await sendNotJson({ passkey: answer }, jar, contentType));
+    }
+    expect(jar).toEqual(cookie);
+
+    // None of the four was a try: the tap above and this answer are the client's last two.
+    const opened = await answerTap(ip, answer, jar);
+    expect(opened.sent).toEqual({});
+    expect(opened.signedInAs).toBe(nora.email);
+
+    // Where passkeys for everyone are off the address is a path that does not exist, to such a body too.
+    turnPasskeysOffForEveryone();
+    try {
+      const off = await sendNotJson({}, {}, notJson[0]);
+      expect(off.status).toBe(404);
+      expect(off.sent).toBeUndefined();
+    } finally {
+      turnPasskeysOnForEveryone();
+    }
+  });
+
   it('with passkeys for everyone off the address answers as a path that does not exist: 404 to the tap and to an answer, nothing sent, no cookie touched and no step written or claimed', async () => {
     const nora = await ordinary('passkey-login-off@test.local');
     const phone = await holdPasskey(nora);
