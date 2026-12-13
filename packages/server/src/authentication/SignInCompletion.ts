@@ -1,10 +1,13 @@
+import { Logger } from '@proteinjs/logger';
 import { User, UserAuth } from '@proteinjs/user';
 import { AccountDeletion } from '../services/AccountDeletion';
 import { ClientAddress } from '../throttle/ClientAddress';
 import { RequestDigests } from '../throttle/RequestDigests';
 import { signInThrottle } from '../throttle/SignInThrottle';
 import { AccountStanding } from './AccountStanding';
+import { WRONG_CREDENTIALS } from './authenticate';
 import { establishSession } from './establishSession';
+import { PasswordSession } from './PasswordSession';
 import { SecondFactorGate, SecondFactorRecord } from './SecondFactorGate';
 
 /**
@@ -16,6 +19,22 @@ import { SecondFactorGate, SecondFactorRecord } from './SecondFactorGate';
  *   account is deactivated, is being deleted, or cannot be restored right now).
  */
 export type SignInRefusal = { ending: 'password-first' | 'machine-account' } | { error: string };
+
+/**
+ * How the session of a sign-in that succeeded is made, as its body hands it to the one end of
+ * every sign-in (`SignInCompletion.open`). One of two, and no third:
+ * - `password` — the password step's: what the request typed, and what the judgment kept of the
+ *   password as the account's row holds it. With a stored one the session is a password's own
+ *   (`PasswordSession`). With none it is the session's maker as it is: the built-in default admin
+ *   has no account row, so no password a row could stop holding.
+ * - `secondFactor` — the passkey step's: the session's maker with the record the step proved.
+ */
+export type SessionMaking =
+  | { by: 'password'; typed: string; stored: string | undefined }
+  | { by: 'secondFactor'; record: SecondFactorRecord };
+
+/** The one sentence a log-in reads when it could not be carried out and the reason is not the person's to know. */
+export const UNABLE_TO_LOG_IN = 'Unable to log in right now. Please try again.';
 
 /**
  * THE ONE END OF EVERY SIGN-IN. Each way in proves an account its own way (a password, a passkey,
@@ -31,8 +50,9 @@ export type SignInRefusal = { ending: 'password-first' | 'machine-account' } | {
  * (`open`) and the try is forgiven, as a correct password's is (`SignInThrottle`).
  *
  * `open` is the end of a sign-in whose own steps are all done: the pending-deletion restore, then
- * the session. The password form's route ends here directly, with the record of the second step
- * when one was proven.
+ * the session, made the way its caller hands in (`SessionMaking`). The password form's route ends
+ * here directly, with its password's making or with the record of the second step when one was
+ * proven.
  *
  * A way in calls `signIn` once its own proof has verified, and answers the person from what
  * `signIn` resolves to.
@@ -74,12 +94,16 @@ export class SignInCompletion {
 
   /**
    * The end of every sign-in that succeeds, whichever body finished it: the pending-deletion
-   * restore, then the session — carrying the second factor's record when a passkey step proved one.
+   * restore, then the session, made the way its body hands in (`SessionMaking`) — a password's
+   * own, or the session's maker carrying the second factor's record when a passkey step proved one.
+   * With no making handed in (`signIn`: a way in that proved the account by itself, with no
+   * password of this request and no second step), the session is the session's maker's as it is.
    * Resolves to the words the sign-in is refused with when the session cannot open (the restore
-   * failed; the account is being purged) — the caller answers them in its own body's shape — and
-   * to undefined once the session is open.
+   * failed; the account is being purged; the account no longer holds the password its session was
+   * made on) — the caller answers them in its own body's shape — and to undefined once the session
+   * is open.
    */
-  async open(request: any, email: string, secondFactor?: SecondFactorRecord): Promise<string | undefined> {
+  async open(request: any, email: string, making?: SessionMaking): Promise<string | undefined> {
     // Cancel-by-login: a pending-deletion account's successful sign-in IS the cancel signal. The
     // restore runs synchronously here, BEFORE request.login, so the first authenticated paint sees
     // the fully restored account (no transient). For an account that must use a passkey this is
@@ -94,7 +118,7 @@ export class SignInCompletion {
       // 2026-08-18 after a watcher error surfaced verbatim in the login form). The real
       // error stays loud in the server log.
       console.error('cancelPendingDeletion failed during login', error);
-      return 'Unable to log in right now. Please try again.';
+      return UNABLE_TO_LOG_IN;
     }
     if (outcome === 'purging') {
       const error = 'This account is being deleted and can no longer be restored.';
@@ -102,7 +126,31 @@ export class SignInCompletion {
       return error;
     }
 
-    await establishSession(request, email, { secondFactor });
+    if (!making) {
+      await establishSession(request, email);
+      return undefined;
+    }
+
+    if (making.by === 'secondFactor') {
+      await establishSession(request, email, { secondFactor: making.record });
+      return undefined;
+    }
+
+    // The default admin has no account row, so no password a row could stop holding: its session is made as it is.
+    if (making.stored === undefined) {
+      await establishSession(request, email);
+    } else if (!(await new PasswordSession(email, { stored: making.stored, typed: making.typed }).establish(request))) {
+      const digests = new RequestDigests();
+      new Logger({ name: 'login' }).info({
+        message: 'Sign-in refused',
+        obj: {
+          account: digests.account(email),
+          ip: digests.coarseIp(new ClientAddress().of(request)),
+          reason: WRONG_CREDENTIALS,
+        },
+      });
+      return WRONG_CREDENTIALS;
+    }
     return undefined;
   }
 }
