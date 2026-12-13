@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import moment, { Moment } from 'moment';
 import { getDbAsSystem, QueryBuilderFactory } from '@proteinjs/db';
-import { AuthChallenge, AuthChallengeKind, tables } from '@proteinjs/user';
+import { AuthChallenge, AuthChallengeKind, SignInProviderKey, tables } from '@proteinjs/user';
 import { MailedTokenValue } from '../MailedTokenValue';
 
 /**
@@ -59,6 +59,48 @@ export type AnonymousChallengePurpose = 'passkey-login';
 /** The row's `payload` for a challenge that names no account. */
 type AnonymousChallengePayload = { challenge: string; purpose: AnonymousChallengePurpose };
 
+/**
+ * The row's `payload` for a try at signing in with a company. The code verifier and the nonce
+ * stand in it from the start until what the company's answer came to is kept, and not after.
+ */
+type ProviderTryPayload = {
+  /** The company chosen. */
+  provider: SignInProviderKey;
+  codeVerifier?: string;
+  nonce?: string;
+  /** Where the browser is sent once the company has answered. */
+  landing: string;
+  /** The SHA-256 of the try's token, hex: the token is in the browser that began the try and is not kept. */
+  token: string;
+  /** What the company's answer came to, once it has been dealt with. */
+  kept?: object;
+};
+
+/** A try at signing in with a company, as it was begun: the values its start hands on, and when the try lapses. */
+export type MintedProviderTry = {
+  /** The try's token, for the browser that began the try. */
+  token: string;
+  /** The value the company carries back with its answer. */
+  carried: string;
+  codeVerifier: string;
+  nonce: string;
+  expiresAt: Moment;
+};
+
+/** A try whose answer was taken: the second value, and what the answer is checked with. */
+export type AnsweredProviderTry = {
+  /** The second one-time value, for the browser that carried the answer. */
+  second: string;
+  provider: SignInProviderKey;
+  codeVerifier: string;
+  nonce: string;
+  landing: string;
+  expiresAt: Moment;
+};
+
+/** A try a claim took: spent by the claim, whatever happens next. `kept` is absent where nothing was kept of an answer. */
+export type ClaimedProviderTry = { provider: SignInProviderKey; landing: string; kept?: object };
+
 /** Who a challenge made inside a session is for: the account, the session it was made in, and the purpose. */
 export type SessionChallengeHolder = { userId: string; sessionId: string; purpose: SessionChallengePurpose };
 
@@ -101,12 +143,31 @@ export type ClaimedSessionChallenge = SessionChallengeMemo & { challenge: string
  * `claimAnonymous` answers it once, for that purpose, and only where the row names no account: it
  * never answers a challenge made for an account, and `claim` and `claimInSession` never answer
  * one of these.
+ *
+ * A TRY AT SIGNING IN WITH A COMPANY (`mintProviderTry`) is a row that names no account, in two
+ * kinds of its own. It lives ten minutes from its start, and nothing later moves that time. Three
+ * one-time values belong to it, each minted here and none of them kept: the row is written under
+ * the digest of the value the company carries back, it remembers the digest of the try's token,
+ * which stays in the browser that began the try, and a second value is minted when the answer is
+ * taken. THE COMPANY'S ANSWER IS TAKEN ONCE (`answerProviderTry`): ONE conditional update moves the
+ * row to the answered kind and its token column to the digest of the second value, so the carried
+ * value finds no row again. It is the first thing done with an answer, before the company is asked
+ * anything. What the answer came to is then written into the row (`keepProviderAnswer`), and the
+ * code verifier and the nonce leave it. The claim (`claimProviderTry`) is THE claim, by the second
+ * value, and it answers only where the try's token is presented with it: a claim without that
+ * token, or with another try's, has spent the row and is answered nothing. None of the pairs above
+ * answers a row of these two kinds, and these methods answer no row of theirs.
  */
 export class AuthChallenges {
   /** The life of a challenge made inside a session, from its minting. */
   private static readonly SESSION_LIFE_MINUTES = 5;
   /** The life of a challenge that names no account, from its minting. */
   private static readonly ANONYMOUS_LIFE_MINUTES = 5;
+  /** The life of a try at signing in with a company, from its start. */
+  private static readonly PROVIDER_TRY_LIFE_MINUTES = 10;
+  /** The kind of a try at signing in with a company until its answer is taken, and the kind it is of after. */
+  private static readonly PROVIDER_TRY_BEGUN: AuthChallengeKind = 'provider_sign_in';
+  private static readonly PROVIDER_TRY_ANSWERED: AuthChallengeKind = 'provider_sign_in_answered';
 
   /** Mint a challenge; resolves to its token — the only time the token exists on the server. */
   async mint(challenge: AuthChallengeMint): Promise<string> {
@@ -233,6 +294,114 @@ export class AuthChallenges {
   }
 
   /**
+   * Begin a try at signing in with the company `provider`: one row that names no account, written
+   * under the digest of the value the company will carry back, in the kind of a try that has no
+   * answer yet. It remembers the company, the code verifier, the nonce, `landing` and the digest
+   * of the try's token. It lives ten minutes from here, and nothing later moves that time.
+   * Resolves to the values the start hands on — each minted here, the only time it exists on the
+   * server — and to the moment the try lapses.
+   */
+  async mintProviderTry(provider: SignInProviderKey, landing: string): Promise<MintedProviderTry> {
+    const token = MailedTokenValue.mint();
+    const carried = MailedTokenValue.mint();
+    const codeVerifier = MailedTokenValue.mint();
+    const nonce = MailedTokenValue.mint();
+    const payload: ProviderTryPayload = {
+      provider,
+      codeVerifier,
+      nonce,
+      landing,
+      token: MailedTokenValue.digest(token),
+    };
+    const expiresAt = moment().add(AuthChallenges.PROVIDER_TRY_LIFE_MINUTES, 'minutes');
+    await getDbAsSystem().insert(tables.AuthChallenge, {
+      kind: AuthChallenges.PROVIDER_TRY_BEGUN,
+      tokenHash: MailedTokenValue.digest(carried),
+      payload,
+      expiresAt,
+    });
+    return { token, carried, codeVerifier, nonce, expiresAt };
+  }
+
+  /**
+   * Take the company's answer for the try `carried` names: ONE conditional update that finds the
+   * row by the carried value's digest, in the kind of a try that has no answer yet, unclaimed and
+   * unlapsed, and in the same update moves it to the answered kind and its token column to the
+   * digest of a second one-time value minted here. So a try takes one answer and no second: the
+   * carried value finds no row after it. Resolves to the second value and to what the answer is
+   * checked with, or undefined when the update took no row — a value that is not a token (refused
+   * before any lookup), an unknown one, a lapsed try, or one that has had its answer.
+   */
+  async answerProviderTry(carried: unknown): Promise<AnsweredProviderTry | undefined> {
+    const presented = MailedTokenValue.parse(carried);
+    if (presented === undefined) {
+      return undefined;
+    }
+
+    const db = getDbAsSystem();
+    const second = MailedTokenValue.mint();
+    const answered = { kind: AuthChallenges.PROVIDER_TRY_ANSWERED, tokenHash: MailedTokenValue.digest(second) };
+    const begun = this.open()
+      .condition({ field: 'tokenHash', operator: '=', value: MailedTokenValue.digest(presented) })
+      .condition({ field: 'kind', operator: '=', value: AuthChallenges.PROVIDER_TRY_BEGUN })
+      .condition({ field: 'expiresAt', operator: '>', value: moment() });
+    if ((await db.update(tables.AuthChallenge, answered, begun)) !== 1) {
+      return undefined;
+    }
+
+    const row = await db.get(tables.AuthChallenge, { tokenHash: answered.tokenHash });
+    const payload = row.payload as ProviderTryPayload & { codeVerifier: string; nonce: string };
+    return {
+      second,
+      provider: payload.provider,
+      codeVerifier: payload.codeVerifier,
+      nonce: payload.nonce,
+      landing: payload.landing,
+      expiresAt: row.expiresAt,
+    };
+  }
+
+  /**
+   * Keep in an answered try's row what the company's answer came to: a write that finds the row by
+   * the second value's digest, in the answered kind and unclaimed, and that takes the code verifier
+   * and the nonce out of the row as it writes `kept`. Resolves to whether a row was written.
+   */
+  async keepProviderAnswer(second: unknown, kept: object): Promise<boolean> {
+    const presented = MailedTokenValue.parse(second);
+    if (presented === undefined) {
+      return false;
+    }
+
+    const db = getDbAsSystem();
+    const [row] = await db.query(tables.AuthChallenge, this.answeredTry(presented));
+    if (!row) {
+      return false;
+    }
+
+    const { provider, landing, token } = row.payload as ProviderTryPayload;
+    const payload: ProviderTryPayload = { provider, landing, token, kept };
+    return (await db.update(tables.AuthChallenge, { payload }, this.answeredTry(presented))) === 1;
+  }
+
+  /**
+   * Claim an answered try: by the second value through THE claim (`take`), in the answered kind,
+   * and then by the try's token, whose digest must be the one the row holds. Resolves to the
+   * company, the landing and what was kept of the answer, or undefined when there is nothing to
+   * claim: everything `take` refuses, and a try whose token is missing or is another try's, which
+   * the claim has then spent. A claim that carries no second value reaches no row.
+   */
+  async claimProviderTry(second: unknown, token: unknown): Promise<ClaimedProviderTry | undefined> {
+    const row = await this.take(second, AuthChallenges.PROVIDER_TRY_ANSWERED);
+    const first = MailedTokenValue.parse(token);
+    const payload = row?.payload as ProviderTryPayload | undefined;
+    if (!payload || first === undefined || payload.token !== MailedTokenValue.digest(first)) {
+      return undefined;
+    }
+
+    return { provider: payload.provider, landing: payload.landing, kept: payload.kept };
+  }
+
+  /**
    * Void every challenge of `kind` still open for the account — the ones a claim has not taken:
    * what an account's first enrollment does to its other register challenges, so one handed out
    * before the account enrolled opens nothing after. Resolves to the number voided.
@@ -326,6 +495,13 @@ export class AuthChallenges {
     return new QueryBuilderFactory()
       .getQueryBuilder<AuthChallenge>(tables.AuthChallenge)
       .condition({ field: 'consumedAt', operator: 'IS NULL' });
+  }
+
+  /** The unclaimed row of an answered try, by its second value: what is kept of an answer is written to it. */
+  private answeredTry(second: string) {
+    return this.open()
+      .condition({ field: 'tokenHash', operator: '=', value: MailedTokenValue.digest(second) })
+      .condition({ field: 'kind', operator: '=', value: AuthChallenges.PROVIDER_TRY_ANSWERED });
   }
 
   /** The name a row knows its session by: the SHA-256 of the session's id (plain, not the keyed log digest). */

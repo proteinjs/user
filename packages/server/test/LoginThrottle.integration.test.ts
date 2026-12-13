@@ -10,6 +10,7 @@ import { passkeyLogin } from '../src/routes/passkeyLogin';
 import { BlankCredentials } from '../src/authentication/BlankCredentials';
 import { DefaultAdminCredentials } from '../src/authentication/DefaultAdminCredentials';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
+import { AuthChallenges } from '../src/authentication/passkeys/AuthChallenges';
 import { SignInSecondStep } from '../src/authentication/passkeys/SignInSecondStep';
 import { UserPasskeys } from '../src/authentication/passkeys/UserPasskeys';
 import { WebAuthnVerifier } from '../src/authentication/passkeys/WebAuthnVerifier';
@@ -64,7 +65,9 @@ const testEnv = new UserServerTestEnvironment();
  *
  * And the rows of a sign-in at a company (the fourth describe), through their one owner and with
  * no route yet: an id at a company reaches one account, and a tie for an id that already reaches
- * one writes nothing.
+ * one writes nothing. And the row of a try at such a sign-in, through the challenge rows' one
+ * owner: it takes one answer, is claimed once and only by both of its values, lasts ten minutes
+ * at most, and neither it nor a passkey's step answers the other's row.
  */
 
 const WRONG = 'User name or password incorrect';
@@ -1590,7 +1593,38 @@ const tiesAsTheyStand = async () =>
     .map((row) => ({ id: row.id, account: row.scope, provider: row.provider, subject: row.subject }))
     .sort((a, b) => a.id.localeCompare(b.id));
 
-describe('a sign-in at a company: the rows it is tied by', () => {
+/** The rows of tries at signing in with a company, with or without their answer, as the table holds them. */
+const tryRows = async () =>
+  (await getDbAsSystem().query(tables.AuthChallenge, {})).filter((row) => row.kind.startsWith('provider_sign_in'));
+
+/** A try as its owner begins it: what the start is handed, and a read of the try's one row as it stands. */
+const beginTry = async (tries: AuthChallenges, landing = '/login') => {
+  const known = (await tryRows()).map((row) => row.id);
+  const minted = await tries.mintProviderTry('google', landing);
+  const [row, ...others] = (await tryRows()).filter((made) => !known.includes(made.id));
+  expect(others).toEqual([]);
+  return { ...minted, row: async () => await getDbAsSystem().get(tables.AuthChallenge, { id: row.id }) };
+};
+
+/** Every timer of the process but its clock: what a case that holds the clock still leaves running. */
+const TIMERS_LEFT_RUNNING: NonNullable<FakeTimersConfig['doNotFake']> = [
+  'hrtime',
+  'nextTick',
+  'performance',
+  'queueMicrotask',
+  'requestAnimationFrame',
+  'cancelAnimationFrame',
+  'requestIdleCallback',
+  'cancelIdleCallback',
+  'setImmediate',
+  'clearImmediate',
+  'setInterval',
+  'clearInterval',
+  'setTimeout',
+  'clearTimeout',
+];
+
+describe('a sign-in at a company: the rows it is tied by, and the row of a try', () => {
   it('one id at a company reaches one account: tying an id that already reaches an account to a second account leaves the first tie, writes nothing, and the id still reaches the first account', async () => {
     const nora = await testEnv.createUser({ name: 'Company Person', email: 'company-tie-nora@test.local' });
     const omar = await testEnv.createUser({ name: 'Company Person', email: 'company-tie-omar@test.local' });
@@ -1622,5 +1656,157 @@ describe('a sign-in at a company: the rows it is tied by', () => {
     await expect(ties.accountOf({ provider: 'google', subject: '' })).rejects.toThrow();
     await expect(ties.tie(omar.id, { provider: 'google', subject: '' })).rejects.toThrow();
     expect(await tiesAsTheyStand()).toEqual(held);
+  });
+
+  it('a try takes one answer and no second: a second answer for the same try is refused and changes nothing the row keeps', async () => {
+    const tries = new AuthChallenges();
+    const begun = await beginTry(tries, '/login?from=a-page');
+
+    // The row as the start wrote it: no account, no answer yet, and of the values handed on it holds
+    // what a later step needs, never the two that a browser and a company carry.
+    const asBegun = await begun.row();
+    expect(asBegun.userId ?? null).toBeNull();
+    expect(asBegun.consumedAt ?? null).toBeNull();
+    expect(asBegun.payload).toMatchObject({
+      provider: 'google',
+      codeVerifier: begun.codeVerifier,
+      nonce: begun.nonce,
+      landing: '/login?from=a-page',
+    });
+    expect(JSON.stringify(asBegun)).not.toContain(begun.carried);
+    expect(JSON.stringify(asBegun)).not.toContain(begun.token);
+
+    // The first answer is taken: it is handed what the answer is checked with, and a second value.
+    const answered = await tries.answerProviderTry(begun.carried);
+    expect(answered).toMatchObject({
+      provider: 'google',
+      codeVerifier: begun.codeVerifier,
+      nonce: begun.nonce,
+      landing: '/login?from=a-page',
+    });
+    const asAnswered = await begun.row();
+    expect(asAnswered.consumedAt ?? null).toBeNull();
+    expect(JSON.stringify(asAnswered)).not.toContain(answered!.second);
+
+    // A second answer for the same try is refused, and the row is as the first left it.
+    expect(await tries.answerProviderTry(begun.carried)).toBeUndefined();
+    expect(await begun.row()).toEqual(asAnswered);
+
+    // What the first answer came to is kept, and the code verifier and the nonce leave the row with it.
+    expect(await tries.keepProviderAnswer(answered!.second, { proved: 'what the first answer proved' })).toBe(true);
+    const asKept = await begun.row();
+    expect(asKept.payload).toMatchObject({ kept: { proved: 'what the first answer proved' } });
+    expect(JSON.stringify(asKept)).not.toContain(begun.codeVerifier);
+    expect(JSON.stringify(asKept)).not.toContain(begun.nonce);
+
+    // Still no second answer, and the claim is handed what the first one kept.
+    expect(await tries.answerProviderTry(begun.carried)).toBeUndefined();
+    expect(await begun.row()).toEqual(asKept);
+    expect(await tries.claimProviderTry(answered!.second, begun.token)).toEqual({
+      provider: 'google',
+      landing: '/login?from=a-page',
+      kept: { proved: 'what the first answer proved' },
+    });
+  });
+
+  it('a try is claimed once, and only where both of its values name it: the second value with no first value, or with another try’s, spends it and is handed nothing; the first value alone reaches no row; a second claim is handed nothing', async () => {
+    const tries = new AuthChallenges();
+    const answeredTry = async () => {
+      const begun = await beginTry(tries);
+      const answered = await tries.answerProviderTry(begun.carried);
+      expect(await tries.keepProviderAnswer(answered!.second, { proved: begun.nonce })).toBe(true);
+      return { ...begun, second: answered!.second };
+    };
+    const claimed = async (aTry: { row: () => Promise<{ consumedAt?: unknown }> }) =>
+      Boolean((await aTry.row()).consumedAt);
+
+    // Both values: claimed, once.
+    const whole = await answeredTry();
+    expect(await tries.claimProviderTry(whole.second, whole.token)).toMatchObject({ kept: { proved: whole.nonce } });
+    expect(await claimed(whole)).toBe(true);
+    expect(await tries.claimProviderTry(whole.second, whole.token)).toBeUndefined();
+
+    // The second value with no first value: nothing is handed, and the try is spent.
+    const alone = await answeredTry();
+    expect(await tries.claimProviderTry(alone.second, undefined)).toBeUndefined();
+    expect(await claimed(alone)).toBe(true);
+    expect(await tries.claimProviderTry(alone.second, alone.token)).toBeUndefined();
+
+    // The second value with another try's first value: nothing is handed, and the try the second
+    // value names is spent. The other try is as it was.
+    const one = await answeredTry();
+    const other = await answeredTry();
+    expect(await tries.claimProviderTry(one.second, other.token)).toBeUndefined();
+    expect(await claimed(one)).toBe(true);
+    expect(await tries.claimProviderTry(one.second, one.token)).toBeUndefined();
+    expect(await claimed(other)).toBe(false);
+
+    // The first value alone reaches no row, wherever it is presented; both values still claim that try.
+    expect(await tries.claimProviderTry(undefined, other.token)).toBeUndefined();
+    expect(await tries.claimProviderTry(other.token, other.token)).toBeUndefined();
+    expect(await claimed(other)).toBe(false);
+    expect(await tries.claimProviderTry(other.second, other.token)).toMatchObject({ kept: { proved: other.nonce } });
+
+    // A try that has no answer yet is not claimed by the value the company would carry back.
+    const unanswered = await beginTry(tries);
+    expect(await tries.claimProviderTry(unanswered.carried, unanswered.token)).toBeUndefined();
+    expect(await claimed(unanswered)).toBe(false);
+  });
+
+  it('a try lasts ten minutes at most and names no account, read at its edge: a second before ten minutes it is still answered, and a second past it is refused; the passkey’s pairs never answer it, and it never answers theirs', async () => {
+    const tries = new AuthChallenges();
+
+    // Only the clock is held still, so the edge is read to the second; every timer runs as it does.
+    const start = Date.now();
+    jest.useFakeTimers({ now: start, doNotFake: TIMERS_LEFT_RUNNING });
+    try {
+      const early = await beginTry(tries);
+      const late = await beginTry(tries);
+      expect((await early.row()).userId ?? null).toBeNull();
+      expect(early.expiresAt.valueOf()).toBe(start + 600_000);
+      expect((await early.row()).expiresAt.valueOf()).toBe(start + 600_000);
+
+      // A second before its ten minutes a try is still answered, and no later step moves its time.
+      jest.setSystemTime(start + 599_000);
+      const answered = await tries.answerProviderTry(early.carried);
+      expect(answered).toBeDefined();
+      expect(await tries.keepProviderAnswer(answered!.second, { proved: 'in time' })).toBe(true);
+      expect(answered!.expiresAt.valueOf()).toBe(start + 600_000);
+      expect((await early.row()).expiresAt.valueOf()).toBe(start + 600_000);
+
+      // A second past them it is refused: no answer is taken, and an answered try is not claimed.
+      jest.setSystemTime(start + 601_000);
+      expect(await tries.answerProviderTry(late.carried)).toBeUndefined();
+      expect(await tries.claimProviderTry(answered!.second, early.token)).toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+
+    // The passkey's pairs never answer a try: its values presented to them are handed nothing and
+    // leave the try as it was, before its answer and after.
+    const aTry = await beginTry(tries);
+    const asBegun = await aTry.row();
+    expect(await tries.claimAnonymous(aTry.carried, 'webauthn_login', 'passkey-login')).toBeUndefined();
+    expect(await tries.claim(aTry.carried, 'webauthn_login', 'signin')).toBeUndefined();
+    expect(await aTry.row()).toEqual(asBegun);
+    const taken = await tries.answerProviderTry(aTry.carried);
+    const asAnswered = await aTry.row();
+    expect(await tries.claimAnonymous(taken!.second, 'webauthn_login', 'passkey-login')).toBeUndefined();
+    expect(await tries.claim(taken!.second, 'webauthn_register', 'first')).toBeUndefined();
+    expect(await aTry.row()).toEqual(asAnswered);
+    expect(await tries.claimProviderTry(taken!.second, aTry.token)).toBeDefined();
+
+    // And a try's methods never answer a passkey step: its token presented to them takes nothing
+    // and leaves the step as it was, for its own pair to claim.
+    const known = (await anonymousSteps()).map((row) => row.id);
+    const step = await tries.mintAnonymous('webauthn_login', 'passkey-login', 'a-passkey-challenge');
+    const stepRow = async () => (await anonymousSteps()).filter((row) => !known.includes(row.id));
+    const asMinted = await stepRow();
+    expect(asMinted).toHaveLength(1);
+    expect(await tries.answerProviderTry(step.token)).toBeUndefined();
+    expect(await tries.keepProviderAnswer(step.token, { proved: 'nothing' })).toBe(false);
+    expect(await tries.claimProviderTry(step.token, step.token)).toBeUndefined();
+    expect(await stepRow()).toEqual(asMinted);
+    expect(await tries.claimAnonymous(step.token, 'webauthn_login', 'passkey-login')).toBe('a-passkey-challenge');
   });
 });
