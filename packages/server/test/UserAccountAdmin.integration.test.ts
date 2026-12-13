@@ -787,6 +787,31 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       expect(passkeys().serviceMetadata).toMatchObject({ secretArgsMethod: { beginAdd: true, remove: true } });
     });
 
+    it('an add begun for the prompt right after a log-in asks this device itself to make the passkey, and an account page’s add names no device; said to be the prompt’s, an add still needs the proof any add needs', async () => {
+      const owner = await withPassword(await person('passkey.prompt.device', ['people-desk']));
+      objectCache()[SIGN_IN_METHODS_KEY] = [{ passkeysForEveryone: async () => true }];
+      try {
+        // Said to be the prompt's, an add is begun with its proof alone: with none, nothing is begun.
+        expect(await answerOf(passkeys().beginAdd(undefined, 'promptAfterLogin'))).toBe(
+          'Confirm with your passkey first.'
+        );
+        expect(await openSteps(owner)).toEqual([]);
+
+        // The prompt's step names the device itself (`platform`, in the standard's word); an
+        // account page's names none. Nothing else of what the step asks of an authenticator differs.
+        const prompted = (await passkeys().beginAdd({ password: PASSWORD }, 'promptAfterLogin')).options;
+        const fromAnAccountPage = (await passkeys().beginAdd({ password: PASSWORD })).options;
+        expect(prompted.authenticatorSelection?.authenticatorAttachment).toBe('platform');
+        expect(fromAnAccountPage.authenticatorSelection).not.toHaveProperty('authenticatorAttachment');
+        expect(prompted.authenticatorSelection).toEqual({
+          ...fromAnAccountPage.authenticatorSelection,
+          authenticatorAttachment: 'platform',
+        });
+      } finally {
+        objectCache()[SIGN_IN_METHODS_KEY] = [];
+      }
+    });
+
     it('the list says what a page may offer: an account that must use a passkey may add, and its only passkey may not be removed while each of two may; a person who need not use one may add only where passkeys are on for every account, that person’s only passkey may be removed, and it still may once they are off', async () => {
       await person('passkey.offer.admin', ['admin']);
       const first = await addFirst();

@@ -116,7 +116,17 @@ export class Passkeys implements PasskeysService {
     return step;
   }
 
-  async beginAdd(confirmation?: PasskeyConfirmation | PasswordConfirmation): Promise<PasskeyAddStep> {
+  /**
+   * `occasion` says what begins the add. `'promptAfterLogin'` is a page's prompt right after a
+   * log-in: its step asks this device itself to make the passkey. With no such value the add is
+   * an account page's, and any kind of authenticator may answer its step. The value only narrows
+   * the step's options. It confirms nothing: an add begun with it needs the same confirmation as
+   * one begun without it.
+   */
+  async beginAdd(
+    confirmation?: PasskeyConfirmation | PasswordConfirmation,
+    occasion?: 'promptAfterLogin'
+  ): Promise<PasskeyAddStep> {
     const { account, sessionId } = await new SignedInAccount().read();
     await this.refuseUnlessMayAdd(account);
 
@@ -129,7 +139,11 @@ export class Passkeys implements PasskeysService {
       throw new Error(Passkeys.CONFIRM_FIRST);
     }
 
-    const options = await WebAuthnVerifier.forDeclaredRelyingParty().registrationOptions(account, passkeys);
+    const options = await WebAuthnVerifier.forDeclaredRelyingParty().registrationOptions(
+      account,
+      passkeys,
+      occasion === 'promptAfterLogin'
+    );
     const token = await this.challenges.mintInSession(
       'webauthn_register',
       { userId: account.id, sessionId, purpose: 'add' },
