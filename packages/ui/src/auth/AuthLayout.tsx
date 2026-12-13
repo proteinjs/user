@@ -1,10 +1,16 @@
-import React, { ReactNode } from 'react';
+import React, { ComponentType, ReactNode } from 'react';
 import { Box, Typography } from '@mui/material';
 
 export interface AuthLayoutProps {
   title: string;
   /** Optional supporting line rendered under the title: words, or words with a part of them set apart. */
   subtitle?: ReactNode;
+  /**
+   * Optional marks above the title, in their order: a short row of pictures of what the title says. A
+   * mark draws at the height of the type it stands in and in that type's ink, and the row sets both.
+   * With none handed nothing is drawn and no room is kept.
+   */
+  marks?: ComponentType[];
   children?: ReactNode;
 }
 
@@ -17,7 +23,7 @@ export interface AuthLayoutProps {
  * the app's theme provider supplies the look.
  */
 export function AuthLayout(props: AuthLayoutProps) {
-  const { title, subtitle, children } = props;
+  const { title, subtitle, marks, children } = props;
   return (
     <Box
       sx={{
@@ -45,6 +51,20 @@ export function AuthLayout(props: AuthLayoutProps) {
           flexDirection: 'column',
         }}
       >
+        {marks && marks.length > 0 && (
+          // The row of marks: on the column's left edge, each 36px tall and as wide as its own drawing,
+          // in the title's ink, 16px apart, the title 24px under it. A picture of what the title says,
+          // so a screen reader passes over it. The marks stand still, with no frame around them.
+          <Box
+            aria-hidden
+            data-auth-marks=''
+            sx={{ display: 'flex', alignItems: 'center', gap: 2, fontSize: '36px', color: 'text.primary', mb: 3 }}
+          >
+            {marks.map((Mark, index) => (
+              <Mark key={index} />
+            ))}
+          </Box>
+        )}
         {/* The title has line spacing of its own (30px for its 24px type), so one long enough to break
             on a narrow phone, or at a larger text size, reads as two even lines. The 6px the taller
             line adds above and below are taken back out of its margins: a one-line title and
