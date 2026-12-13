@@ -143,4 +143,42 @@ describe('PasskeyCeremonies', () => {
       delete registered[PRODUCT];
     }
   });
+
+  it('whether this device itself can make a passkey: where the product gives its word for the shell its pages run in, that word decides, yes or no, and the browser is not asked; with no word from the product the browser’s own test of the device decides; the browser’s newer report of what it can do is never asked', async () => {
+    const olderTest = jest.fn<Promise<boolean>, []>();
+    const newerReport = jest.fn(async () => ({}));
+    device({});
+    Object.assign(platform.PublicKeyCredential as object, {
+      isUserVerifyingPlatformAuthenticatorAvailable: olderTest,
+      getClientCapabilities: newerReport,
+    });
+    const ceremonies = new PasskeyCeremonies();
+    const registered = (SourceRepository.get() as unknown as { objectCache: Record<string, unknown[]> }).objectCache;
+    const PRODUCT = '@proteinjs/user/PasskeySupport';
+    try {
+      // Inside the product's own shell: its yes where the browser would say no, its no where the browser would say yes.
+      olderTest.mockResolvedValue(false);
+      registered[PRODUCT] = [{ canStartHere: () => true, createsOnThisDevice: () => true }];
+      expect(await ceremonies.createsOnThisDevice()).toBe(true);
+      olderTest.mockResolvedValue(true);
+      registered[PRODUCT] = [{ canStartHere: () => true, createsOnThisDevice: () => false }];
+      expect(await ceremonies.createsOnThisDevice()).toBe(false);
+      expect(olderTest).not.toHaveBeenCalled();
+
+      // No word from the product: a product that leaves the question out, one that has no word here, and no product.
+      registered[PRODUCT] = [{ canStartHere: () => true }];
+      expect(await ceremonies.createsOnThisDevice()).toBe(true);
+      olderTest.mockResolvedValue(false);
+      registered[PRODUCT] = [{ canStartHere: () => true, createsOnThisDevice: () => undefined }];
+      expect(await ceremonies.createsOnThisDevice()).toBe(false);
+      delete registered[PRODUCT];
+      expect(await ceremonies.createsOnThisDevice()).toBe(false);
+      olderTest.mockResolvedValue(true);
+      expect(await ceremonies.createsOnThisDevice()).toBe(true);
+
+      expect(newerReport).not.toHaveBeenCalled();
+    } finally {
+      delete registered[PRODUCT];
+    }
+  });
 });

@@ -47,12 +47,31 @@ export class PasskeyCeremonies {
 
   /**
    * Whether this browser can run a passkey ceremony at all. It asks for WebAuthn itself and
-   * nothing narrower: a platform-authenticator check has answered "no" in browsers where a passkey
-   * then worked, so a page must not hide its button on one.
+   * nothing narrower. The narrower test, of the device's own lock (`createsOnThisDevice`), answers
+   * no on a device with no lock of its own, where a passkey can still be made on another device or
+   * on a key: so an account page must not hide its button on that test. A step that asks for this
+   * device alone may rest on it.
    */
   async supported(): Promise<boolean> {
     const { browserSupportsWebAuthn } = await import('@simplewebauthn/browser');
     return browserSupportsWebAuthn();
+  }
+
+  /**
+   * Whether this device itself can make a passkey: for a step that asks for this device alone.
+   * Where the product gave its word for the shell its pages run in (`PasskeySupport`), that word
+   * decides and the browser is not asked. Otherwise the browser's test of the device's own lock
+   * decides (whether it has a platform authenticator that verifies the person), and never the
+   * newer call that reports what a browser can do.
+   */
+  async createsOnThisDevice(): Promise<boolean> {
+    const word = PasskeySupports.registered()?.createsOnThisDevice?.();
+    if (typeof word === 'boolean') {
+      return word;
+    }
+
+    const { platformAuthenticatorIsAvailable } = await import('@simplewebauthn/browser');
+    return await platformAuthenticatorIsAvailable();
   }
 
   /**
