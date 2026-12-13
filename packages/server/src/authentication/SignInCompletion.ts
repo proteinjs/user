@@ -22,16 +22,20 @@ export type SignInRefusal = { ending: 'password-first' | 'machine-account' } | {
 
 /**
  * How the session of a sign-in that succeeded is made, as its body hands it to the one end of
- * every sign-in (`SignInCompletion.open`). One of two, and no third:
+ * every sign-in (`SignInCompletion.open`). Every caller names one, and no session is made by
+ * leaving it out. One of three, and no fourth:
  * - `password` — the password step's: what the request typed, and what the judgment kept of the
  *   password as the account's row holds it. With a stored one the session is a password's own
  *   (`PasswordSession`). With none it is the session's maker as it is: the built-in default admin
  *   has no account row, so no password a row could stop holding.
  * - `secondFactor` — the passkey step's: the session's maker with the record the step proved.
+ * - `ownProof` — a way in that proved the account by itself, with no password of this request and
+ *   no second step (`SignInCompletion.signIn`): the session's maker as it is, with no record.
  */
 export type SessionMaking =
   | { by: 'password'; typed: string; stored: string | undefined }
-  | { by: 'secondFactor'; record: SecondFactorRecord };
+  | { by: 'secondFactor'; record: SecondFactorRecord }
+  | { by: 'ownProof' };
 
 /** The one sentence a log-in reads when it could not be carried out and the reason is not the person's to know. */
 export const UNABLE_TO_LOG_IN = 'Unable to log in right now. Please try again.';
@@ -79,7 +83,7 @@ export class SignInCompletion {
       return { ending: 'password-first' };
     }
 
-    const refusal = await this.open(request, account.email);
+    const refusal = await this.open(request, account.email, { by: 'ownProof' });
     if (refusal) {
       return { error: refusal };
     }
@@ -96,14 +100,14 @@ export class SignInCompletion {
    * The end of every sign-in that succeeds, whichever body finished it: the pending-deletion
    * restore, then the session, made the way its body hands in (`SessionMaking`) — a password's
    * own, or the session's maker carrying the second factor's record when a passkey step proved one.
-   * With no making handed in (`signIn`: a way in that proved the account by itself, with no
-   * password of this request and no second step), the session is the session's maker's as it is.
+   * A way in that proved the account by itself, with no password of this request and no second
+   * step (`signIn`), names a making of its own: its session is the session's maker's as it is.
    * Resolves to the words the sign-in is refused with when the session cannot open (the restore
    * failed; the account is being purged; the account no longer holds the password its session was
    * made on) — the caller answers them in its own body's shape — and to undefined once the session
    * is open.
    */
-  async open(request: any, email: string, making?: SessionMaking): Promise<string | undefined> {
+  async open(request: any, email: string, making: SessionMaking): Promise<string | undefined> {
     // Cancel-by-login: a pending-deletion account's successful sign-in IS the cancel signal. The
     // restore runs synchronously here, BEFORE request.login, so the first authenticated paint sees
     // the fully restored account (no transient). For an account that must use a passkey this is
@@ -126,7 +130,7 @@ export class SignInCompletion {
       return error;
     }
 
-    if (!making) {
+    if (making.by === 'ownProof') {
       await establishSession(request, email);
       return undefined;
     }
