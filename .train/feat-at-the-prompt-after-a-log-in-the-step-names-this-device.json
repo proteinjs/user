@@ -1,0 +1,18 @@
+{
+  "branch": "feat/at-the-prompt-after-a-log-in-the-step-names-this-device",
+  "packages": [
+    "server"
+  ],
+  "suites": [
+    "packages/server/test/AccountDeletion.integration.test.ts",
+    "packages/server/test/DbSessionStore.integration.test.ts",
+    "packages/server/test/ExecutePasswordReset.test.ts",
+    "packages/server/test/InitiatePasswordReset.test.ts",
+    "packages/server/test/LoginThrottle.integration.test.ts",
+    "packages/server/test/NoAddressesInLogs.integration.test.ts",
+    "packages/server/test/SharedThrottleWindows.integration.test.ts",
+    "packages/server/test/UserAccountAdmin.integration.test.ts"
+  ],
+  "removes": [],
+  "notes": "The server's part of a prompt for a passkey right after a log-in, with no page that sends its value yet. It carries no section: nothing begins an add with the value, so a person meets nothing new. What it changes in user-server: the begin of an add (Passkeys.beginAdd) takes one more optional value, 'promptAfterLogin', which says the add is a page's prompt right after a log-in. With it the step's options name the device itself as the authenticator, so the passkey is made on the device the page is open on (WebAuthnVerifier.registrationOptions takes one more optional value and, with it, hands the passkey library its own value for the local device). Without it the add is an account page's and any kind of authenticator may answer its step, as before; the first enrollment at a sign-in names no device, as before. The value only narrows the step's options: an add begun with it needs the same confirmation as one begun without it, and nothing in what the server verifies changes. NOT IN IT: the begin's declaration in @proteinjs/user (PasskeysService.beginAdd) does not name the value yet, so a page that sends it needs that one line first. Needs first: join/the-passkey-asks-pages-over-the-password-as-a-proof, which it stands over (bc09b2cd). Held: nothing published."
+}
