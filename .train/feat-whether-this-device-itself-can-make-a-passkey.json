@@ -1,0 +1,11 @@
+{
+  "branch": "feat/whether-this-device-itself-can-make-a-passkey",
+  "packages": [
+    "user"
+  ],
+  "suites": [
+    "packages/user/test/PasskeyCeremonies.test.ts"
+  ],
+  "removes": [],
+  "notes": "One question a page can ask, with nothing that asks it yet. It carries no section: no page calls the method, so a person meets nothing new. What it adds to @proteinjs/user: PasskeyCeremonies.createsOnThisDevice, whether this device itself can make a passkey, for a step that asks for this device alone (the product's word where the product gives one for the shell its pages run in, and otherwise the browser's own test of the device's lock, never its newer report of what it can do); one optional member of PasskeySupport for that word; and the note on supported, which now says where the narrower test is trusted and where it is not. supported and canStartHere ask what they asked. Needs first: join/a-passkey-for-everyone-over-the-sign-up-base, which it stands over (029d5bd3). Held: nothing published."
+}
