@@ -1,13 +1,10 @@
 import type { PasskeyLoginEnding } from '../passkeys/PasskeyLoginAnswer';
 
 /**
- * The two endings a sign-in with a company shares with the passkey log-in, under the passkey
- * log-in's own names: one ending has one name, and a rename there fails the build here.
+ * The one ending a sign-in with a company shares with the passkey log-in, under the passkey
+ * log-in's own name: that ending has one name, and a rename there fails the build here.
  */
-const SHARED_WITH_THE_PASSKEY_LOGIN = [
-  'password-first',
-  'did-not-finish',
-] as const satisfies readonly PasskeyLoginEnding[];
+const SHARED_WITH_THE_PASSKEY_LOGIN = ['did-not-finish'] as const satisfies readonly PasskeyLoginEnding[];
 
 /**
  * How a sign-in with a company that opened no session ended, by name. The route answers the name
@@ -28,6 +25,7 @@ export const PROVIDER_SIGN_IN_ENDINGS = [
   'email-not-proven',
   'not-joined',
   'cancelled',
+  'password-first',
   ...SHARED_WITH_THE_PASSKEY_LOGIN,
 ] as const;
 export type ProviderSignInEnding = (typeof PROVIDER_SIGN_IN_ENDINGS)[number];

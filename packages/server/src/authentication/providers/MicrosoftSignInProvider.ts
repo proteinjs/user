@@ -9,9 +9,11 @@ import { SignedAnswerClaims, SigningKeyEntry, SignInProvider, SignInProviderEndp
  *   declined (https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow);
  * - how an answer of any tenant is held to its issuer, and a key to the issuer its keys document
  *   names for it (https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens);
- * - that `sub` is a lasting id for a person at one application, read within its tenant, and that
- *   `tid` is the tenant's id (https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference);
- * - `xms_edov`, its own word on an email
+ * - that `sub` is a lasting id for a person at one application, read within its tenant, that
+ *   `tid` is the tenant's id, and which tenant is the one of every personal account
+ *   (https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference);
+ * - `xms_edov`, its own word on an email, and `acct`, which says whether the person is a member
+ *   of the tenant (0) or a guest in it (1)
  *   (https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference).
  */
 export class MicrosoftSignInProvider extends SignInProvider {
@@ -26,6 +28,8 @@ export class MicrosoftSignInProvider extends SignInProvider {
   private static readonly ISSUER = `https://login.microsoftonline.com/${MicrosoftSignInProvider.TENANT_PLACE}/v2.0`;
   /** A tenant's id as Microsoft writes one. */
   private static readonly TENANT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  /** The tenant of every personal account. */
+  private static readonly PERSONAL_ACCOUNTS_TENANT = '9188040d-6c67-4c5b-b112-36a304b66dad';
   /** A subject is at most 255 characters. */
   private static readonly SUB_MAX_LENGTH = 255;
 
@@ -80,17 +84,30 @@ export class MicrosoftSignInProvider extends SignInProvider {
   }
 
   /**
-   * Microsoft proves an email only by its own value, `xms_edov`, and by nothing else: its pages
-   * say the email of an answer is never to be trusted by itself.
+   * Microsoft proves an email only where three things hold together: its own value, `xms_edov`,
+   * says yes; the answer says the person is a member of its tenant, by `acct`; and the answer's
+   * tenant is not the one of personal accounts. An answer that carries no `acct` proves no email.
+   * Microsoft's pages say the email of an answer is never to be trusted by itself.
    */
   protected provesEmail(claims: SignedAnswerClaims): boolean {
-    return SignInProvider.saysTrue(claims.xms_edov);
+    const tenant = MicrosoftSignInProvider.tenantOf(claims);
+    return (
+      SignInProvider.saysTrue(claims.xms_edov) &&
+      MicrosoftSignInProvider.saysMember(claims.acct) &&
+      tenant !== undefined &&
+      tenant !== MicrosoftSignInProvider.PERSONAL_ACCOUNTS_TENANT
+    );
   }
 
   /** The answer's tenant, when it is a tenant's id. */
   private static tenantOf(claims: SignedAnswerClaims): string | undefined {
     const { tid } = claims;
     return typeof tid === 'string' && MicrosoftSignInProvider.TENANT_ID.test(tid) ? tid : undefined;
+  }
+
+  /** Whether Microsoft said the person is a member of the tenant: the value 0, or the exact text `0`. */
+  private static saysMember(acct: unknown): boolean {
+    return acct === 0 || acct === '0';
   }
 
   /** An issuer written for every tenant, with `tenant` in the tenant's place; one written for a single issuer, as it is. */

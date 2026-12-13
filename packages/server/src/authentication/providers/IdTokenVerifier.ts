@@ -52,9 +52,10 @@ type RemoteKeys = ReturnType<TokenLibrary['createRemoteJWKSet']>;
  * back only the signed answer is read: any other token there is never held, written or used.
  * Every address called is https, or stands on a loopback host.
  *
- * It never throws and never hands on what the library raised: a refusal carries a reason from
- * the closed list below, and nothing of the answer, the company's words or the library's reaches
- * a caller or a log line from here.
+ * It raises one thing: a token library that cannot be loaded. That is a fault of the deployment
+ * and not of an answer, so it is not answered as a refusal. Everything else is a verdict, and a
+ * refusal carries a reason from the closed list below: nothing of the answer, of the company's
+ * words or of what the library raised about an answer reaches a caller or a log line from here.
  */
 export class IdTokenVerifier {
   static readonly REFUSALS = {
@@ -146,10 +147,11 @@ export class IdTokenVerifier {
     signedAnswer: string,
     nonce: string
   ): Promise<SignedAnswerVerdict> {
+    // The one thing raised: where the library cannot be loaded, no answer can be judged at all.
+    const jose = await import('jose');
     let claims: SignedAnswerClaims;
     let key: SigningKeyEntry | undefined;
     try {
-      const jose = await import('jose');
       const issuers = provider.issuers(jose.decodeJwt(signedAnswer));
       if (!issuers) {
         return IdTokenVerifier.refused(IdTokenVerifier.REFUSALS.issuer);
