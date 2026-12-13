@@ -175,6 +175,7 @@ describe('signing in with a company: its description and the check of its signed
       nonce: RETURNED.nonce,
       email: 'nora@contoso.test',
       xms_edov: true,
+      acct: 0,
       ...claims,
     };
   };
@@ -280,28 +281,61 @@ describe('signing in with a company: its description and the check of its signed
     });
   });
 
-  it('Microsoft proves an email only where it says so by its own value, and an answer without that value proves none', async () => {
-    const provenEmail = async (claims: Claims) => proven(await fromMicrosoft(claims)).emailProven;
+  it('Microsoft proves an email only where its own value says yes, the answer says the person is a member of its tenant, and that tenant is not the one of personal accounts', async () => {
+    const SUB = 'AAAAAAAAAAAAAAAAAAAAAIkzqFVrSaSaFHy782bbtaQ';
+    // Each row: what the answer says, and whether its email is proven. An answer says the value
+    // (`xms_edov`) and that the person is a member (`acct` 0) unless the row says otherwise.
+    const rows: [string, Claims, boolean, SigningKey?][] = [
+      // A member of a work tenant, with the value: proven. Yes is true or the exact text true; a member is 0 or the exact text 0.
+      ['a member of a work tenant, with the value', { tid: WORK, acct: 0, xms_edov: true }, true],
+      ['the same, each said as text', { tid: WORK, acct: '0', xms_edov: 'true' }, true],
+      ['a member of another work tenant, with the value', { tid: OTHER_WORK }, true],
+      // A guest of the tenant, with the value: not proven.
+      ['a guest, with the value', { acct: 1 }, false],
+      ['a guest said as text, with the value', { acct: '1' }, false],
+      // No word on whether the person is a member, with the value: not proven. Nothing but 0 says member.
+      ['no acct, with the value', { acct: undefined }, false],
+      ['acct false, with the value', { acct: false }, false],
+      ['acct null, with the value', { acct: null }, false],
+      ['acct an empty text, with the value', { acct: '' }, false],
+      ['acct 00, with the value', { acct: '00' }, false],
+      // The tenant of personal accounts, with the value: not proven, whichever key signed.
+      ['the tenant of personal accounts, with the value', { tid: PERSONAL }, false],
+      ['the tenant of personal accounts, signed by its own key', { tid: PERSONAL }, false, forPersonalAccounts],
+      // No value: not proven. Nothing but true says yes, and another company's words say nothing here.
+      ['no value', { xms_edov: undefined }, false],
+      ['the value false', { xms_edov: false }, false],
+      ['the value in other words than true', { xms_edov: 'True' }, false],
+      ['the value 1', { xms_edov: 1 }, false],
+      ['no value, and another company says it verified', { xms_edov: undefined, email_verified: true }, false],
+      [
+        'no value, at an address another company hosts',
+        { xms_edov: undefined, email: 'nora@gmail.com', hd: 'gmail.com' },
+        false,
+      ],
+    ];
+    const read: Record<string, boolean> = {};
+    const ruled: Record<string, boolean> = {};
+    for (const [row, claims, isProven, key] of rows) {
+      read[row] = proven(await fromMicrosoft(claims, key)).emailProven;
+      ruled[row] = isProven;
+    }
 
-    expect(await provenEmail({ xms_edov: true })).toBe(true);
-    expect(await provenEmail({ xms_edov: 'true' })).toBe(true);
+    expect(read).toEqual(ruled);
 
-    expect(await provenEmail({ xms_edov: false })).toBe(false);
-    expect(await provenEmail({ xms_edov: undefined })).toBe(false);
-    expect(await provenEmail({ xms_edov: 'True' })).toBe(false);
-    expect(await provenEmail({ xms_edov: 1 })).toBe(false);
-    // Another company's words for it say nothing here, and neither does where the address is.
-    expect(await provenEmail({ xms_edov: undefined, email_verified: true })).toBe(false);
-    expect(await provenEmail({ xms_edov: undefined, email: 'nora@gmail.com', hd: 'gmail.com' })).toBe(false);
-    // A personal account's answer is read the same way: without the value, not proven.
-    expect(proven(await fromMicrosoft({ tid: PERSONAL, xms_edov: undefined }, forPersonalAccounts))).toEqual({
-      personKey: `${PERSONAL}:AAAAAAAAAAAAAAAAAAAAAIkzqFVrSaSaFHy782bbtaQ`,
+    // What is handed on is the person's key and the email as the company shared it; the value with no email proves none.
+    expect(proven(await fromMicrosoft())).toEqual({
+      personKey: `${WORK}:${SUB}`,
+      email: 'nora@contoso.test',
+      emailProven: true,
+    });
+    expect(proven(await fromMicrosoft({ tid: PERSONAL }, forPersonalAccounts))).toEqual({
+      personKey: `${PERSONAL}:${SUB}`,
       email: 'nora@contoso.test',
       emailProven: false,
     });
-    // The value with no email proves no email.
-    expect(proven(await fromMicrosoft({ email: undefined, xms_edov: true }))).toEqual({
-      personKey: `${WORK}:AAAAAAAAAAAAAAAAAAAAAIkzqFVrSaSaFHy782bbtaQ`,
+    expect(proven(await fromMicrosoft({ email: undefined }))).toEqual({
+      personKey: `${WORK}:${SUB}`,
       emailProven: false,
     });
   });
@@ -370,6 +404,8 @@ describe('signing in with a company: its description and the check of its signed
       { sub: 'a-person', tid: WORK, email: 'nora@field.example', xms_edov: true, iss: microsoftIssuer(WORK) },
       { sub: 'a-person', tid: 'common', email: 'nora@field.example', xms_edov: true },
       { sub: 'a-person' },
+      { sub: 'a-person', tid: WORK, email: 'nora@field.example', xms_edov: true, acct: 0, iss: microsoftIssuer(WORK) },
+      { sub: 'a-person', tid: WORK, email: 'nora@field.example', xms_edov: true, acct: 1, iss: microsoftIssuer(WORK) },
     ];
     const keyOfEveryTenant = { issuer: microsoftIssuer('{tenantid}') };
 
@@ -548,6 +584,27 @@ describe('signing in with a company: its description and the check of its signed
       ).toEqual(refusedFor(REFUSALS.address));
       expect(overPlainHttp.asked).toEqual([]);
     }
+  });
+
+  it('a token library that cannot be loaded is raised, and is never answered as a refusal', async () => {
+    const cannotBeLoaded = new Error('the token library cannot be loaded here');
+    google.hands({ id_token: await googleKey.sign(googleAnswer()) });
+    jest.doMock('jose', () => {
+      throw cannotBeLoaded;
+    });
+    try {
+      const outcome = await new IdTokenVerifier().exchange(atGoogle, CLIENT, RETURNED).then(
+        (answered) => ({ answered }),
+        (raised: unknown) => ({ raised })
+      );
+
+      expect(outcome).toEqual({ raised: cannotBeLoaded });
+    } finally {
+      jest.dontMock('jose');
+    }
+
+    // Once it loads again, the same answer verifies.
+    expect((await fromGoogle()).verified).toBe(true);
   });
 });
 
