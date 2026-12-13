@@ -1,0 +1,29 @@
+{
+  "branch": "feat/an-account-that-must-use-a-passkey-logs-in-with-it-alone",
+  "packages": ["server", "user"],
+  "suites": [
+    "packages/server/test/AccountDeletion.integration.test.ts",
+    "packages/server/test/DbSessionStore.integration.test.ts",
+    "packages/server/test/DevLogin.test.ts",
+    "packages/server/test/DevLoginBootstrapAdmin.test.ts",
+    "packages/server/test/DevLoginBootstrapRoles.test.ts",
+    "packages/server/test/DevLoginStaleCookieFirstHit.test.ts",
+    "packages/server/test/EmailVerification.test.ts",
+    "packages/server/test/EstablishSessionRuntimeContract.test.ts",
+    "packages/server/test/ExecutePasswordReset.test.ts",
+    "packages/server/test/InitiatePasswordReset.test.ts",
+    "packages/server/test/LoginThrottle.integration.test.ts",
+    "packages/server/test/NoAddressesInLogs.integration.test.ts",
+    "packages/server/test/SharedThrottleWindows.integration.test.ts",
+    "packages/server/test/Signup.test.ts",
+    "packages/server/test/SignupGuardSeam.test.ts",
+    "packages/server/test/SignupRace.integration.test.ts",
+    "packages/server/test/SignupRoute.test.ts",
+    "packages/server/test/UserAccountAdmin.integration.test.ts",
+    "packages/server/test/UserCacheDoesNotStampPresence.integration.test.ts",
+    "packages/server/test/UserCacheMissingAccount.test.ts",
+    "packages/server/test/UserStatusGate.integration.test.ts"
+  ],
+  "removes": [],
+  "notes": "ONE COMMIT ON feat/a-way-in-names-its-session-and-asks-for-json-first (43002e7e), which holds page 6's tip and the join of the passkey pages: the passkey log-in hands the one end of every sign-in the record of the passkey that answered, and for an account that must use a passkey the end opens the session with that record, in the form the step after a password writes it. Every other account's session is made as before, with no record. A way in that hands no record is answered password-first for such an account, as before, and opens nothing; the log-in form's password and passkey step keeps every line. The passkey log-in's address no longer answers password-first, so the name leaves its list of endings (the user package's one changed file): a page that begins a passkey log-in has no words to write for it. Three source files of the server package (one of them a note alone), one of the user package, and two standing cases changed in two standing suites (no case and no suite added; the changed case runs 192 ms of jest's own time). NEEDS FIRST: the tip it stands on. A person meets it only where a product has turned passkeys on for every account and its log-in page offers the passkey."
+}
