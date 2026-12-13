@@ -90,6 +90,17 @@ export class SignInThrottle {
   }
 
   /**
+   * Count a try against the account ALONE, and answer whether its window refuses it: for a place
+   * that checks an account's password and knows no client (a password handed as a proof inside a
+   * session). It is the window `admit` counts an account in, counted as the try arrives, before it
+   * is judged. No client is counted there, so none is forgiven: a password that proves the
+   * account clears the account's count (`recordSuccess`, with no client).
+   */
+  async admitAccount(account: string): Promise<boolean> {
+    return await this.accounts.hit(account);
+  }
+
+  /**
    * The account proved itself: its window opens again, on every replica. When it was a sign-in try
    * from `client` (rather than a reset link redeemed), that try is forgiven — a success never
    * counts against the device.
