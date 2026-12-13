@@ -21,9 +21,11 @@ import {
   UserRepo,
   USER_PERMISSIONS,
 } from '@proteinjs/user';
+import { RequestDigests } from '@proteinjs/util-node';
 import { AccountSessions } from '../src/authentication/AccountSessions';
 import { DefaultAdminCredentials } from '../src/authentication/DefaultAdminCredentials';
 import { EmailVerificationToken } from '../src/authentication/EmailVerificationToken';
+import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { PasswordResetToken } from '../src/authentication/PasswordResetToken';
 import { PasskeyEmails } from '../src/emails/PasskeyEmails';
 import { SocketIOSessionWatcher } from '../src/authentication/SocketIOSessionWatcher';
@@ -31,6 +33,7 @@ import { executePasswordReset } from '../src/routes/executePasswordReset';
 import { PasskeyAdmin } from '../src/services/PasskeyAdmin';
 import { Passkeys } from '../src/services/Passkeys';
 import { UserAccountAdmin } from '../src/services/UserAccountAdmin';
+import { signInThrottle } from '../src/throttle/SignInThrottle';
 import { productAsksForConfirmation } from './emailConfirmationHarness';
 import { LogCapture } from './LogCapture';
 import { sha256Hex } from './sha256Hex';
@@ -338,7 +341,7 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       Session.getData().sessionId = sessionId;
     };
 
-    /** Add `authenticator` as the first passkey of the account the suite acts as: no confirmation is owed. */
+    /** Add `authenticator` as the first passkey of an account that must use one, the one the suite acts as: no confirmation is owed. */
     const addFirst = async (authenticator = new SoftwareAuthenticator()) => {
       const step = await passkeys().beginAdd();
       await passkeys().finishAdd(step.token, authenticator.register(step.options, ORIGIN));
@@ -363,6 +366,29 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       testEnv.actAs(user);
       return user;
     };
+
+    /** The password of every account the suite gives one: what a person who need not use a passkey confirms an act with. */
+    const PASSWORD = 'the password this suite gives an account';
+
+    /** Give `user` that password, in a form the password's own check reads. */
+    const withPassword = async (user: User) => {
+      await getDbAsSystem().update(tables.User, { id: user.id, password: sha256Hex(PASSWORD) });
+      return user;
+    };
+
+    /** Add `authenticator` as a passkey of a person who need not use one, the first or another: their password confirms the add. */
+    const addByPassword = async (authenticator = new SoftwareAuthenticator()) => {
+      const step = await passkeys().beginAdd({ password: PASSWORD });
+      await passkeys().finishAdd(step.token, authenticator.register(step.options, ORIGIN));
+      return authenticator;
+    };
+
+    /** What `act` came to: done, or the words it was refused in. */
+    const answerOf = (act: Promise<unknown>): Promise<string> =>
+      act.then(
+        () => 'done',
+        (refusal: Error) => refusal.message
+      );
 
     /** Run `act` with the clock every challenge and passkey row is read and stamped by set to `now`. */
     const at = async <T>(now: moment.Moment, act: () => Promise<T>): Promise<T> => {
@@ -596,18 +622,21 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       expect(await passkeyRows(leaving)).toEqual([]);
     });
 
-    it('a person whose account need not use a passkey adds one where passkeys are on for every account and is refused where they are off; a declared machine account adds none either way, and an add begun while they were on adds nothing once they are off', async () => {
-      const ordinary = await person('passkey.everyone.ordinary', ['people-desk']);
+    it('a person whose account need not use a passkey adds one where passkeys are on for every account, its first too only with a proof, and is refused where they are off; a declared machine account adds none either way, and an add begun while they were on adds nothing once they are off', async () => {
+      const ordinary = await withPassword(await person('passkey.everyone.ordinary', ['people-desk']));
       await expect(passkeys().beginAdd()).rejects.toThrow();
       await expect(passkeys().beginConfirmation({ act: 'add' })).rejects.toThrow();
       expect(await openSteps(ordinary)).toEqual([]);
 
       objectCache()[SIGN_IN_METHODS_KEY] = [{ passkeysForEveryone: async () => true }];
       try {
-        // The first passkey, then another with a confirmation by the one held: as for every account.
-        const first = await addFirst();
+        // The first passkey asks a proof: with none, nothing is begun. The person's password is one.
+        expect(await answerOf(passkeys().beginAdd())).toBe('Confirm with your passkey first.');
+        expect(await openSteps(ordinary)).toEqual([]);
+        const first = await addByPassword();
         expect((await passkeyRows(ordinary)).map((row) => row.credentialId)).toEqual([first.credentialId]);
         expect(await passkeyEvents(ordinary.id)).toEqual([{ actor: ordinary.id, field: 'passkeys', value: 'added' }]);
+        // Then another, with a confirmation by the one held: as for every account.
         await expect(passkeys().beginAdd()).rejects.toThrow();
         await addAnother(first);
         expect(await passkeyRows(ordinary)).toHaveLength(2);
@@ -617,8 +646,8 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
         await expect(passkeys().beginAdd()).rejects.toThrow();
         expect(await passkeyRows(machine)).toEqual([]);
 
-        const late = await person('passkey.everyone.late', []);
-        const begun = await passkeys().beginAdd();
+        const late = await withPassword(await person('passkey.everyone.late', []));
+        const begun = await passkeys().beginAdd({ password: PASSWORD });
         objectCache()[SIGN_IN_METHODS_KEY] = [];
         await expect(
           passkeys().finishAdd(begun.token, new SoftwareAuthenticator().register(begun.options, ORIGIN))
@@ -627,6 +656,135 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       } finally {
         objectCache()[SIGN_IN_METHODS_KEY] = [];
       }
+    });
+
+    it('the account’s password confirms an add and a removal for a person who need not use a passkey: handed with the act in place of a passkey’s confirmation, it adds the first passkey and another beside it, and removes one', async () => {
+      const owner = await withPassword(await person('passkey.password.owner', ['people-desk']));
+      objectCache()[SIGN_IN_METHODS_KEY] = [{ passkeysForEveryone: async () => true }];
+      try {
+        const first = await addByPassword();
+        const second = await addByPassword();
+        expect((await passkeyRows(owner)).map((row) => row.credentialId)).toEqual([
+          first.credentialId,
+          second.credentialId,
+        ]);
+
+        const [, another] = await passkeyRows(owner);
+        await passkeys().remove(another.id, { password: PASSWORD });
+        expect((await passkeyRows(owner)).map((row) => row.credentialId)).toEqual([first.credentialId]);
+        expect(await passkeyEvents(owner.id)).toEqual([
+          { actor: owner.id, field: 'passkeys', value: 'added' },
+          { actor: owner.id, field: 'passkeys', value: 'added' },
+          { actor: owner.id, field: 'passkeys', value: 'removed' },
+        ]);
+      } finally {
+        objectCache()[SIGN_IN_METHODS_KEY] = [];
+      }
+    });
+
+    it('an account that must use a passkey, and one that holds no password, are refused a password before it is read: the answer is the one a missing confirmation gets whatever was typed, the password’s own check is not asked and nothing is counted; and a password confirms no reset of another person’s passkeys', async () => {
+      const checks = jest.spyOn(PasswordHasher.prototype, 'verify');
+      objectCache()[SIGN_IN_METHODS_KEY] = [{ passkeysForEveryone: async () => true }];
+      try {
+        // An account that must use a passkey and has none yet adds its first as it always did: it owes
+        // no proof, so a password that comes with the add is not read.
+        const admin = await withPassword(await person('passkey.unread.admin', ['admin']));
+        const begun = await passkeys().beginAdd({ password: 'not the password' });
+        await passkeys().finishAdd(begun.token, new SoftwareAuthenticator().register(begun.options, ORIGIN));
+        const [held] = await passkeyRows(admin);
+
+        // Holding one, it confirms with a passkey alone: twelve tries, more than the limit counts for
+        // an account, its own password among them, an add and a removal alike.
+        const answers = new Set<string>();
+        const sixTyped = [PASSWORD, 'not the password', PASSWORD, 'not the password', PASSWORD, 'not the password'];
+        for (const typed of sixTyped) {
+          answers.add(await answerOf(passkeys().beginAdd({ password: typed })));
+          answers.add(await answerOf(passkeys().remove(held.id, { password: typed })));
+        }
+        expect(Array.from(answers)).toEqual(['Confirm with your passkey first.']);
+        expect(await passkeyRows(admin)).toHaveLength(1);
+        expect(await openSteps(admin)).toEqual([]);
+
+        // An account that need not use a passkey and holds no password.
+        const bare = await person('passkey.unread.bare', ['people-desk']);
+        await getDbAsSystem().update(tables.User, { id: bare.id, password: null as never });
+        expect(await answerOf(passkeys().beginAdd({ password: 'anything at all' }))).toBe(
+          'Confirm with your passkey first.'
+        );
+        expect(await answerOf(passkeys().beginAdd({ password: '' }))).toBe('Confirm with your passkey first.');
+        expect(await openSteps(bare)).toEqual([]);
+
+        // A reset of another person's passkeys is confirmed by a passkey alone, also where no account
+        // must use one (no relying party is declared) and the admin's own password is what was typed.
+        const target = await person('passkey.unread.target', ['roles-desk']);
+        await addFirst();
+        await withPassword(await person('passkey.unread.resetter', ['admin']));
+        objectCache()[RELYING_PARTY_KEY] = [];
+        try {
+          expect(await answerOf(new PasskeyAdmin().reset(target.id, { password: PASSWORD } as never))).toBe(
+            'Confirm with your passkey first.'
+          );
+        } finally {
+          objectCache()[RELYING_PARTY_KEY] = [{ getRelyingParty: () => RELYING_PARTY }];
+        }
+        expect(await passkeyRows(target)).toHaveLength(1);
+
+        expect(checks).not.toHaveBeenCalled();
+
+        // Nothing was counted: once the first account need not use a passkey, its password is taken at once.
+        testEnv.actAs(admin);
+        await getDbAsSystem().update(tables.User, { id: admin.id, roles: ['people-desk'] });
+        await passkeys().remove(held.id, { password: PASSWORD });
+        expect(await passkeyRows(admin)).toEqual([]);
+      } finally {
+        checks.mockRestore();
+        objectCache()[SIGN_IN_METHODS_KEY] = [];
+      }
+    });
+
+    it('a password’s tries are counted by the log-in’s limit, for the account alone: a password that is not the account’s is refused in the library’s words for a wrong password and stays counted; one that is the account’s clears the count; at the limit the refusal is the limit’s own and the password is not checked', async () => {
+      const owner = await withPassword(await person('passkey.password.limit', ['people-desk']));
+      const account = new RequestDigests().account(owner.email);
+      const checks = jest.spyOn(PasswordHasher.prototype, 'verify');
+      objectCache()[SIGN_IN_METHODS_KEY] = [{ passkeysForEveryone: async () => true }];
+      try {
+        await addByPassword();
+        const [held] = await passkeyRows(owner);
+        const wrongTry = () => answerOf(passkeys().remove(held.id, { password: 'not the password' }));
+
+        // Nine wrong tries, each told so. The tenth is the account's own password: it is taken, and
+        // the count is cleared.
+        for (let attempt = 1; attempt <= 9; attempt++) {
+          expect(await wrongTry()).toBe('Password incorrect');
+        }
+        await addByPassword();
+
+        // Cleared: ten more wrong tries are each told so. Had the count stood, the first of them
+        // would have met the limit.
+        for (let attempt = 1; attempt <= 10; attempt++) {
+          expect(await wrongTry()).toBe('Password incorrect');
+        }
+
+        // The eleventh meets the limit, though it is the account's own password: the limit's own
+        // sentence, the password not checked, nothing removed.
+        const checked = checks.mock.calls.length;
+        expect(await answerOf(passkeys().remove(held.id, { password: PASSWORD }))).toBe(
+          'Too many attempts. Try again in a few minutes.'
+        );
+        expect(checks.mock.calls.length).toBe(checked);
+        expect(await passkeyRows(owner)).toHaveLength(2);
+
+        // It is the window the log-in counts this account in: a log-in's try for it meets the limit too.
+        expect(await signInThrottle.admit('a client of this case alone', account)).toBe('account');
+      } finally {
+        checks.mockRestore();
+        await signInThrottle.recordSuccess(account);
+        objectCache()[SIGN_IN_METHODS_KEY] = [];
+      }
+    });
+
+    it('the begin of an add and the removal name their arguments as kept out of the log', () => {
+      expect(passkeys().serviceMetadata).toMatchObject({ secretArgsMethod: { beginAdd: true, remove: true } });
     });
 
     it('the list says what a page may offer: an account that must use a passkey may add, and its only passkey may not be removed while each of two may; a person who need not use one may add only where passkeys are on for every account, that person’s only passkey may be removed, and it still may once they are off', async () => {
@@ -638,7 +796,7 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       await addAnother(first);
       expect((await passkeys().list()).passkeys.map((passkey) => passkey.removable)).toEqual([true, true]);
 
-      const ordinary = await person('passkey.offer.ordinary', ['people-desk']);
+      const ordinary = await withPassword(await person('passkey.offer.ordinary', ['people-desk']));
       expect(await passkeys().list()).toEqual({
         required: false,
         mayAdd: false,
@@ -649,7 +807,7 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       objectCache()[SIGN_IN_METHODS_KEY] = [{ passkeysForEveryone: async () => true }];
       try {
         expect((await passkeys().list()).mayAdd).toBe(true);
-        const step = await passkeys().beginAdd();
+        const step = await passkeys().beginAdd({ password: PASSWORD });
         const added = await passkeys().finishAdd(step.token, own.register(step.options, ORIGIN));
         expect(added.removable).toBe(true);
         expect((await passkeys().list()).passkeys.map((passkey) => passkey.removable)).toEqual([true]);
@@ -672,7 +830,7 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
         passkeysForEveryone: async () => everyone,
         passkeyPromptAfterLogin: async () => prompt,
       });
-      await person('passkey.prompt.ordinary', ['people-desk']);
+      await withPassword(await person('passkey.prompt.ordinary', ['people-desk']));
       try {
         // The prompt on while passkeys are not on for every account: this person may not add one.
         objectCache()[SIGN_IN_METHODS_KEY] = [product(false, true)];
@@ -685,7 +843,7 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
         // Both on: the person may add a passkey and holds none. Once the person holds one, no more.
         objectCache()[SIGN_IN_METHODS_KEY] = [product(true, true)];
         expect(await passkeys().list()).toMatchObject({ mayAdd: true, promptAfterLogin: true, passkeys: [] });
-        await addFirst();
+        await addByPassword();
         const holding = await passkeys().list();
         expect(holding.passkeys).toHaveLength(1);
         expect(holding).toMatchObject({ mayAdd: true, promptAfterLogin: false });
@@ -1028,12 +1186,12 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
     });
 
     it('a password reset by the mailed link removes the passkeys of an account that need not use one and mails it nothing: the passkeys go, one audit row stands whose actor is the account itself, and the only mails are the ones its own adds were told by', async () => {
-      const owner = await person('passkey.link.owner', ['people-desk']);
+      const owner = await withPassword(await person('passkey.link.owner', ['people-desk']));
       await mailsSettle();
       MailSink.get().clear();
       objectCache()[SIGN_IN_METHODS_KEY] = [{ passkeysForEveryone: async () => true }];
       try {
-        await addAnother(await addFirst());
+        await addAnother(await addByPassword());
       } finally {
         objectCache()[SIGN_IN_METHODS_KEY] = [];
       }

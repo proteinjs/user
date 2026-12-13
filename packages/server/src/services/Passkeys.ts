@@ -1,5 +1,4 @@
 import { Logger } from '@proteinjs/logger';
-import { Service } from '@proteinjs/service';
 import { RequestDigests } from '@proteinjs/util-node';
 import {
   PasskeyAddStep,
@@ -9,6 +8,7 @@ import {
   PasskeyList,
   PasskeyView,
   PasskeysService,
+  PasswordConfirmation,
   User,
   UserPasskey,
 } from '@proteinjs/user';
@@ -35,10 +35,13 @@ import { EmailConfirmation } from './EmailConfirmation';
  * (`mayAdd`) and which passkeys may be removed, from the rules applied here, so a page keeps no
  * copy of either; and whether a page may ask the caller to add one right after a log-in
  * (`promptAfterLogin`: the product's registered answer for that prompt, and the account as it
- * stands). An
- * account's first passkey inside a session takes the first enrollment's own transaction (it adds
- * nothing if the account has gained one since the step began). Adding to an account that has one,
- * and removing one, ask again first (`PasskeyConfirmations`). Removing ends the account's other
+ * stands). The
+ * first passkey of an account that must use one, added inside a session, takes the first
+ * enrollment's own transaction (it adds nothing if the account has gained one since the step
+ * began). Every other add, and every removal, asks again first (`PasskeyConfirmations`): an
+ * account that must use a passkey confirms with one it holds; an account that need not use one
+ * confirms every add, its first too, and every removal, with a passkey it holds or with its
+ * password, handed with the act itself. Removing ends the account's other
  * sessions and refuses the last passkey of an account that must use one. Each act is one
  * transaction with its audit row (`UserPasskeys`).
  *
@@ -53,9 +56,14 @@ import { EmailConfirmation } from './EmailConfirmation';
  */
 export class Passkeys implements PasskeysService {
   /** Any signed-in account: every method acts on the caller's own passkeys alone. */
-  public serviceMetadata: Service['serviceMetadata'] = {
+  public serviceMetadata = {
     auth: {
       allUsers: true,
+    },
+    /** Each may be handed the account's password as its confirmation: the service library keeps their arguments out of its log entries. */
+    secretArgsMethod: {
+      beginAdd: true,
+      remove: true,
     },
   };
 
@@ -108,14 +116,15 @@ export class Passkeys implements PasskeysService {
     return step;
   }
 
-  async beginAdd(confirmation?: PasskeyConfirmation): Promise<PasskeyAddStep> {
+  async beginAdd(confirmation?: PasskeyConfirmation | PasswordConfirmation): Promise<PasskeyAddStep> {
     const { account, sessionId } = await new SignedInAccount().read();
     await this.refuseUnlessMayAdd(account);
 
-    // An account that has a passkey proves one before it adds another; one that has none adds its
-    // first as the first enrollment does, and the step remembers which it was.
+    // An add is confirmed before it begins: by a passkey the account holds or, for an account
+    // that need not use one, by its password. Only an account that must use a passkey and has
+    // none adds with no proof, as the first enrollment does. The step remembers which it was.
     const passkeys = await this.passkeys.forAccount(account.id);
-    const confirmed = passkeys.length > 0;
+    const confirmed = passkeys.length > 0 || !this.gate.mustUse(account);
     if (confirmed && !(await this.confirmations.confirms(account, sessionId, { act: 'add' }, confirmation))) {
       throw new Error(Passkeys.CONFIRM_FIRST);
     }
@@ -196,7 +205,7 @@ export class Passkeys implements PasskeysService {
     }
   }
 
-  async remove(id: string, confirmation: PasskeyConfirmation): Promise<void> {
+  async remove(id: string, confirmation: PasskeyConfirmation | PasswordConfirmation): Promise<void> {
     const { account, sessionId } = await new SignedInAccount().read();
     if (!this.isId(id)) {
       throw new Error(Passkeys.NO_SUCH_PASSKEY);

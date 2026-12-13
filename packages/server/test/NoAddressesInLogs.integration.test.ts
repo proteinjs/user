@@ -19,6 +19,7 @@ import { passkeyLogin } from '../src/routes/passkeyLogin';
 import { validateResetPasswordToken } from '../src/routes/validateResetPasswordToken';
 import { signup } from '../src/routes/signup';
 import { MachineCredentials } from '../src/services/MachineCredentials';
+import { Passkeys } from '../src/services/Passkeys';
 import { Signup } from '../src/services/Signup';
 import { invokeDevLogin } from './devLoginHarness';
 import { createPassportRequest } from './passportSessionHarness';
@@ -44,6 +45,8 @@ const testEnv = new UserServerTestEnvironment();
  * - the sessions a deactivation kills, and a minted machine credential;
  * - the sign-in's passkey step: a refused second step;
  * - a log-in by a passkey alone: a refused try, before and after its answer verified;
+ * - a password handed as the confirmation of an add or a removal of a passkey: the same capture
+ *   holds nothing of the password either, neither itself, nor the form a row keeps, nor its size;
  * - the dev doors: a missing test account created, the first-admin grant, a session established;
  * - a caught error whose words name an address: a double sign-up's unique-index refusal (the
  *   database's own words), an invite whose send or write fails with the address in its error.
@@ -499,6 +502,66 @@ describe('no e-mail address reaches the server log', () => {
       expect(refusals.lines[1]).not.toContain(digests.account('logs-passkey-login-admin@test.local'));
       expect(log.addresses).toEqual([]);
     } finally {
+      objectCache()['@proteinjs/user-server/PasskeyRelyingParty'] = [];
+      objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [];
+    }
+  });
+
+  it('a password handed as the confirmation of an add or a removal reaches no line: taken, not the account’s, at the limit and refused unread, the log holds neither the password, nor the form its row keeps, nor its size; each refusal is one line that names the account by its digest and a fixed reason', async () => {
+    const origin = 'https://app.example.test';
+    objectCache()['@proteinjs/user-server/PasskeyRelyingParty'] = [
+      { getRelyingParty: () => ({ id: 'example.test', origin, name: 'Example' }) },
+    ];
+    objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [{ passkeysForEveryone: async () => true }];
+    // Each is longer than any number a line's time holds, so its size in a line would be read as its size.
+    const password = `the-own-password-of-the-account-${'x'.repeat(35)}`;
+    const wrong = `not-the-password-of-the-account-${'y'.repeat(39)}`;
+    const sizes = new RegExp(`\\b(${password.length}|${wrong.length})\\b`);
+    const account = async (email: string, roles: string[]) =>
+      await getDbAsSystem().insert(tables.User, {
+        name: 'Password Proof',
+        email,
+        password: sha256Hex(password),
+        emailVerified: true,
+        roles,
+      });
+    const person = await account('logs-password-proof@test.local', []);
+    const admin = await account('logs-password-proof-admin@test.local', ['admin']);
+    const passkeys = new Passkeys();
+
+    try {
+      const log = await LogCapture.during(async () => {
+        // Taken: the person's first passkey is added on the password.
+        testEnv.actAs(person);
+        const step = await passkeys.beginAdd({ password });
+        const added = await passkeys.finishAdd(
+          step.token,
+          new SoftwareAuthenticator().register(step.options, { origin })
+        );
+        // Not the account's, ten times; then the account's own, at the limit.
+        for (let attempt = 1; attempt <= 10; attempt++) {
+          await expect(passkeys.remove(added.id, { password: wrong })).rejects.toThrow('Password incorrect');
+        }
+        await expect(passkeys.remove(added.id, { password })).rejects.toThrow('Too many attempts');
+        // Refused unread: an account that must use a passkey.
+        testEnv.actAs(admin);
+        await expect(passkeys.remove(added.id, { password })).rejects.toThrow('Confirm with your passkey first.');
+      });
+
+      expect([password.length, wrong.length]).toEqual([67, 71]);
+      log.expectFreeOf(password);
+      log.expectFreeOf(wrong);
+      expect(log.linesContaining('Passkey').text).not.toMatch(sizes);
+      const refusals = log.linesContaining('Passkey confirmation refused');
+      expect(refusals.lines).toHaveLength(12);
+      expect(refusals.linesContaining(digests.account(person.email)).lines).toHaveLength(11);
+      expect(refusals.linesContaining(digests.account(admin.email)).lines).toHaveLength(1);
+      expect(refusals.linesContaining('the password is not the account’s').lines).toHaveLength(10);
+      expect(refusals.linesContaining('the account is at the limit of password tries').lines).toHaveLength(1);
+      expect(refusals.linesContaining('the account confirms with a passkey alone').lines).toHaveLength(1);
+      expect(log.addresses).toEqual([]);
+    } finally {
+      testEnv.actAs(guestUser as never);
       objectCache()['@proteinjs/user-server/PasskeyRelyingParty'] = [];
       objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [];
     }
