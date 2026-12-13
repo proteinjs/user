@@ -5,9 +5,10 @@
  * sign-up page's closed panel render at once, never after a call. The server decides in any case: a page
  * that says open does not let anyone past the invite rule (user-server Signup.initializeSignup).
  *
- * Two facts today: whether sign-up is open, and, only for a session whose account waits for its email
- * address to be confirmed, that it waits and where the link was sent. A later piece adds which sign-in
- * providers are on.
+ * Three facts today: whether sign-up is open; only for a session whose account waits for its email
+ * address to be confirmed, that it waits and where the link was sent; and, only where the product has
+ * it on, that a person who has just logged in may be asked to add a passkey. A later piece adds which
+ * sign-in providers are on.
  */
 export const SIGN_IN_PAGE_FACTS_SCRIPT_KEY = 'signInPageFacts';
 
@@ -20,6 +21,12 @@ export type SignInPageFactsCopy = {
    * confirmation's, whatever address of the product it opens (user-ui pageAuth).
    */
   awaitingEmailConfirmation?: { sentTo: string };
+  /**
+   * Present only where the product has the passkey prompt on (user-server `SignInMethods`): the log-in
+   * page may ask a person who has just logged in to add a passkey. Whether that person is asked is the
+   * server's answer for their own account (`PasskeysService.list().promptAfterLogin`).
+   */
+  passkeyPromptAfterLogin?: true;
 };
 
 /**

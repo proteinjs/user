@@ -1,5 +1,6 @@
 import { ServerRenderedScript } from '@proteinjs/server-api';
 import { SIGN_IN_PAGE_FACTS_SCRIPT_KEY, SignInPageFactsCopy } from '@proteinjs/user';
+import { SignInMethods } from '../authentication/EnabledSignInMethods';
 import { EmailConfirmation } from '../services/EmailConfirmation';
 import { getDefaultInviteConfigFactory } from '../services/Signup';
 
@@ -14,6 +15,10 @@ import { getDefaultInviteConfigFactory } from '../services/Signup';
  * request's own; the account's row is read only for a session that carries an address and answered as
  * nobody, so a signed-in person's page costs no read.
  *
+ * And, only where the product has the passkey prompt on (`SignInMethods`: its registered answer, asked
+ * here on the server), that the log-in page may ask a person who has just logged in to add a passkey.
+ * It is the product's answer alone and says nothing of any account.
+ *
  * The facts are written as JSON that is also safe inside the page's script element: every less-than sign
  * is written as its escape, so whatever a fact holds is read by the browser as a value and never as markup.
  */
@@ -23,6 +28,9 @@ export class SignInPageFactsScript implements ServerRenderedScript {
     const waiting = await new EmailConfirmation().waitingAccount();
     if (waiting) {
       facts.awaitingEmailConfirmation = { sentTo: waiting.email };
+    }
+    if (await new SignInMethods().passkeyPromptAfterLogin()) {
+      facts.passkeyPromptAfterLogin = true;
     }
     return `proteinjs[${JSON.stringify(SIGN_IN_PAGE_FACTS_SCRIPT_KEY)}] = ${JSON.stringify(facts).replace(/</g, '\\u003c')};`;
   }

@@ -31,6 +31,7 @@ import { executePasswordReset } from '../src/routes/executePasswordReset';
 import { PasskeyAdmin } from '../src/services/PasskeyAdmin';
 import { Passkeys } from '../src/services/Passkeys';
 import { UserAccountAdmin } from '../src/services/UserAccountAdmin';
+import { productAsksForConfirmation } from './emailConfirmationHarness';
 import { LogCapture } from './LogCapture';
 import { sha256Hex } from './sha256Hex';
 import { SoftwareAuthenticator } from './SoftwareAuthenticator';
@@ -514,7 +515,12 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       // Required is the gate's answer: an account that holds no administrative role is not, and
       // where no relying party is declared nobody is — the passkeys an account has are still its to see.
       await person('passkey.list.ordinary', ['people-desk']);
-      expect(await passkeys().list()).toEqual({ required: false, mayAdd: false, passkeys: [] });
+      expect(await passkeys().list()).toEqual({
+        required: false,
+        mayAdd: false,
+        promptAfterLogin: false,
+        passkeys: [],
+      });
       testEnv.actAs(owner);
       objectCache()[RELYING_PARTY_KEY] = [];
       try {
@@ -633,7 +639,12 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       expect((await passkeys().list()).passkeys.map((passkey) => passkey.removable)).toEqual([true, true]);
 
       const ordinary = await person('passkey.offer.ordinary', ['people-desk']);
-      expect(await passkeys().list()).toEqual({ required: false, mayAdd: false, passkeys: [] });
+      expect(await passkeys().list()).toEqual({
+        required: false,
+        mayAdd: false,
+        promptAfterLogin: false,
+        passkeys: [],
+      });
       const own = new SoftwareAuthenticator();
       objectCache()[SIGN_IN_METHODS_KEY] = [{ passkeysForEveryone: async () => true }];
       try {
@@ -653,6 +664,55 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       const [held] = off.passkeys;
       await passkeys().remove(held.id, await confirm(own, { act: 'remove', passkeyId: held.id }));
       expect(await passkeyRows(ordinary)).toEqual([]);
+    });
+
+    it('the list says whether a page may ask for a passkey right after a log-in: it may for a person who may add one and holds none, where the product has that prompt on; it may not where the product has it off, for a person who may not add one, once the person holds one, for an account that must use one, and for one that waits to confirm its email address', async () => {
+      /** A product's answer: whether passkeys are on for every account, and whether the prompt is on. */
+      const product = (everyone: boolean, prompt: boolean) => ({
+        passkeysForEveryone: async () => everyone,
+        passkeyPromptAfterLogin: async () => prompt,
+      });
+      await person('passkey.prompt.ordinary', ['people-desk']);
+      try {
+        // The prompt on while passkeys are not on for every account: this person may not add one.
+        objectCache()[SIGN_IN_METHODS_KEY] = [product(false, true)];
+        expect(await passkeys().list()).toMatchObject({ mayAdd: false, promptAfterLogin: false });
+
+        // Passkeys on for every account and the prompt off.
+        objectCache()[SIGN_IN_METHODS_KEY] = [product(true, false)];
+        expect(await passkeys().list()).toMatchObject({ mayAdd: true, promptAfterLogin: false });
+
+        // Both on: the person may add a passkey and holds none. Once the person holds one, no more.
+        objectCache()[SIGN_IN_METHODS_KEY] = [product(true, true)];
+        expect(await passkeys().list()).toMatchObject({ mayAdd: true, promptAfterLogin: true, passkeys: [] });
+        await addFirst();
+        const holding = await passkeys().list();
+        expect(holding.passkeys).toHaveLength(1);
+        expect(holding).toMatchObject({ mayAdd: true, promptAfterLogin: false });
+
+        // An account that must use a passkey, before it holds one.
+        await person('passkey.prompt.admin', ['admin']);
+        expect(await passkeys().list()).toMatchObject({
+          required: true,
+          mayAdd: true,
+          promptAfterLogin: false,
+          passkeys: [],
+        });
+
+        // An account that waits to confirm its email address: the same person is asked until it waits.
+        const waiting = await person('passkey.prompt.waiting', []);
+        expect(await passkeys().list()).toMatchObject({ mayAdd: true, promptAfterLogin: true, passkeys: [] });
+        await getDbAsSystem().update(tables.User, {
+          id: waiting.id,
+          emailVerified: false,
+          emailConfirmationAsked: true,
+        });
+        productAsksForConfirmation(true);
+        expect(await passkeys().list()).toMatchObject({ mayAdd: true, promptAfterLogin: false, passkeys: [] });
+      } finally {
+        productAsksForConfirmation(false);
+        objectCache()[SIGN_IN_METHODS_KEY] = [];
+      }
     });
 
     it('an add begun before the account had a passkey adds nothing once it has one', async () => {
