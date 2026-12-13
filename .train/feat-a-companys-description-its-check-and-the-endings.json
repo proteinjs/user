@@ -1,0 +1,7 @@
+{
+  "branch": "feat/a-companys-description-its-check-and-the-endings",
+  "packages": ["server", "user"],
+  "suites": ["packages/server/test/SignInProviders.test.ts"],
+  "removes": [],
+  "notes": "Pieces a sign-in with a company needs, with nothing that calls them yet. It carries no section: no route and no page uses them, so a person meets nothing new. What it adds: in user-server, a company's description (SignInProvider, with Google's and Microsoft's), the one check of a company's signed answer with the exchange of a code (IdTokenVerifier, the one importer of jose, pinned at exactly 6.2.18 and imported inside the method that uses it), and the joining rules as one decision (AccountLinking); in @proteinjs/user, the names of the endings of such a sign-in and what its route will answer (ProviderSignInAnswer). The server package's Jest gains one setting, so that its suites can load jose, which is published as an ES module only: its files are compiled to CommonJS on their way into a suite (test/esModule.transform.js). No other package needs a setting, and a process loads jose only at its first use, which Node does from 22.12 on. One new suite, with no database. The wiring it changes (the server package's Jest setting, its package file and its lock) reaches every suite of that package. Needs first: join/a-passkey-for-everyone-over-the-sign-up-base, which it stands over (029d5bd3). Held: nothing published."
+}
