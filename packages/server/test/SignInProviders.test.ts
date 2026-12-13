@@ -72,11 +72,6 @@ class PlayedCompany {
       });
   }
 
-  /** How many times an address of this company was asked. */
-  askedAt(address: string): number {
-    return this.asked.filter((request) => request.address === address).length;
-  }
-
   /** The platform's own `fetch`, played: a redirect is followed unless the caller said not to. */
   private static async platform(address: string, init: RequestInit): Promise<Response> {
     const company = PlayedCompany.ALL.find((played) => Object.values(played.endpoints).includes(address));
