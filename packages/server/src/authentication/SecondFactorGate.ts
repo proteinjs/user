@@ -7,7 +7,8 @@ import { RelyingParty, getPasskeyRelyingParty } from './passkeys/PasskeyRelyingP
  * A session's record of the second factor it was opened with — kept in the session's stored data,
  * written by the session's one opener (`establishSession`) in the same save that binds the
  * account, and read on every request (`userCache`):
- * - `passkey` — the sign-in's passkey step passed; `passkeyId` names the passkey row that opened it;
+ * - `passkey` — one of the account's passkeys answered at the sign-in, as the step after its
+ *   password or as the whole log-in; `passkeyId` names the passkey row that opened it;
  * - `dev` — the development sign-in door opened it, with no credential at all.
  */
 export type SecondFactorRecord = { method: 'passkey' | 'dev'; passkeyId?: string; at: string };

@@ -436,23 +436,24 @@ describe('no e-mail address reaches the server log', () => {
     ];
     objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [{ passkeysForEveryone: async () => true }];
     testEnv.actAs(guestUser as never);
-    // An account that must use a passkey holds one: its answer verifies, and the passkey alone opens nothing.
-    const admin = await getDbAsSystem().insert(tables.User, {
-      name: 'Passkey Login Admin',
-      email: 'logs-passkey-login-admin@test.local',
+    // An account that is deactivated holds a passkey: its answer verifies, and it is the session that is refused.
+    const holder = await getDbAsSystem().insert(tables.User, {
+      name: 'Passkey Login Deactivated',
+      email: 'logs-passkey-login-deactivated@test.local',
       password: sha256Hex('correct-password'),
       emailVerified: true,
-      roles: ['admin'],
+      roles: [],
+      status: 'deactivated',
     });
     const key = new SoftwareAuthenticator();
     const verifier = WebAuthnVerifier.forDeclaredRelyingParty();
-    const registration = await verifier.registrationOptions(admin, []);
+    const registration = await verifier.registrationOptions(holder, []);
     const verdict = await verifier.verifyRegistration(key.register(registration, { origin }), registration.challenge);
     if (!verdict.verified) {
       throw new Error(`the suite's own registration did not verify: ${verdict.reason}`);
     }
-    await getDbAsSystem().insert(tables.UserPasskey, { ...verdict.credential, scope: admin.id, name: 'Passkey' });
-    const userHandle = Buffer.from(admin.id, 'utf8')
+    await getDbAsSystem().insert(tables.UserPasskey, { ...verdict.credential, scope: holder.id, name: 'Passkey' });
+    const userHandle = Buffer.from(holder.id, 'utf8')
       .toString('base64')
       .replace(/\+/g, '-')
       .replace(/\//g, '_')
@@ -488,7 +489,7 @@ describe('no e-mail address reaches the server log', () => {
       const log = await LogCapture.during(async () => {
         const first = await post({});
         expect(await post({ passkey: key.assert(first.options, { origin, userHandle }) })).toEqual({
-          ending: 'password-first',
+          error: expect.any(String),
         });
         const second = await post({});
         expect(
@@ -498,8 +499,8 @@ describe('no e-mail address reaches the server log', () => {
 
       const refusals = log.linesContaining('Sign-in refused');
       expect(refusals.lines).toHaveLength(2);
-      expect(refusals.lines[0]).toContain(digests.account('logs-passkey-login-admin@test.local'));
-      expect(refusals.lines[1]).not.toContain(digests.account('logs-passkey-login-admin@test.local'));
+      expect(refusals.lines[0]).toContain(digests.account('logs-passkey-login-deactivated@test.local'));
+      expect(refusals.lines[1]).not.toContain(digests.account('logs-passkey-login-deactivated@test.local'));
       expect(log.addresses).toEqual([]);
     } finally {
       objectCache()['@proteinjs/user-server/PasskeyRelyingParty'] = [];

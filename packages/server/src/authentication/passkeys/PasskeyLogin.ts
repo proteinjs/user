@@ -129,7 +129,14 @@ export class PasskeyLogin {
       return this.ended('unknown-passkey', 'the account the passkey names is gone');
     }
 
-    const refusal = await new SignInCompletion().signIn(this.request, account);
+    // The answer verified with the person verified, so the end is handed the record of this
+    // passkey, in the form the step after a password writes it: an account that must use a passkey
+    // is logged in by it.
+    const refusal = await new SignInCompletion().signIn(this.request, account, {
+      method: 'passkey',
+      passkeyId: asserted.passkey.id,
+      at: moment().toISOString(),
+    });
     if (!refusal) {
       return {};
     }
@@ -137,9 +144,7 @@ export class PasskeyLogin {
       this.refused(refusal.error, account);
       return { error: refusal.error };
     }
-    return refusal.ending === 'password-first'
-      ? this.ended('password-first', 'the account logs in with its password first', account)
-      : this.ended('unknown-passkey', 'a machine account is not logged in by a passkey', account);
+    return this.ended('unknown-passkey', 'a machine account is not logged in by a passkey', account);
   }
 
   /** Count this try against the client; resolves to whether it is over the window, with its line written. */
