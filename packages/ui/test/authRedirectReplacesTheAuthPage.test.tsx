@@ -27,6 +27,11 @@
  * to the password form while a tap is still out has the form at once, and the request they walked
  * away from is cancelled; whatever that tap still comes to changes nothing — also when they have
  * signed in again by then and a new tap is out: the page waits on that tap and on no other.
+ *
+ * THE PASSKEY PROMPT rides the same page and the same landing too: a person who has just logged in
+ * and is due is asked to add a passkey in the form's place, and whatever comes of it — Not now, a
+ * passkey made, a failure, the prompt's own time — ends where the log-in lands. The passkey service
+ * is a stand-in at the package boundary, as the device's sheet is.
  */
 import React from 'react';
 import { createRoot, Root } from 'react-dom/client';
@@ -51,16 +56,29 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const initializeSignup = jest.fn<Promise<InitializeSignupResponse>, [string | undefined]>();
 const emailConfirmationState = jest.fn<Promise<EmailConfirmationStateResponse>, []>();
 
-/** The device's passkey sheet, as the page reaches it: what each ceremony came to is set per case. */
+/**
+ * The device's passkey sheet, as the page reaches it: what each ceremony came to is set per case. It
+ * also answers whether this device itself can make a passkey, and is told to end a sheet that is up.
+ */
 const sheet = {
   supported: jest.fn<Promise<boolean>, []>(),
+  createsOnThisDevice: jest.fn<Promise<boolean>, []>(),
   authenticate: jest.fn<Promise<unknown>, [unknown]>(),
   register: jest.fn<Promise<unknown>, [unknown]>(),
+  endSheet: jest.fn<Promise<void>, []>(),
+};
+
+/** The passkey service, as the page reaches it under the session a log-in opened: what each call answers is set per case. */
+const passkeys = {
+  list: jest.fn<Promise<unknown>, []>(),
+  beginAdd: jest.fn<Promise<unknown>, [unknown, unknown]>(),
+  finishAdd: jest.fn<Promise<unknown>, [string, unknown]>(),
 };
 
 jest.mock('@proteinjs/user', () => ({
   ...jest.requireActual('@proteinjs/user'),
   getSignupService: () => ({ initializeSignup, emailConfirmationState }),
+  getPasskeysService: () => passkeys,
   PasskeyCeremonies: function PasskeyCeremonies() {
     return sheet;
   },
@@ -68,6 +86,9 @@ jest.mock('@proteinjs/user', () => ({
 
 const EMAIL = 'ada@example.com';
 const PASSWORD = 'correct horse battery';
+
+/** The product's part in the sign-in pages, where a case registers one: none unless a case says so. */
+let product: unknown;
 
 /** A stand-in for `window.location` that records how the page left the auth screen. */
 type LocationSpy = { replace: jest.Mock; assign: jest.Mock; hrefSets: string[]; href: string };
@@ -99,6 +120,7 @@ beforeEach(() => {
   initializeSignup.mockReset();
   emailConfirmationState.mockReset();
   Object.values(sheet).forEach((ceremony) => ceremony.mockReset());
+  Object.values(passkeys).forEach((call) => call.mockReset());
   sheet.supported.mockResolvedValue(true);
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -107,13 +129,15 @@ beforeEach(() => {
   // The page says sign-up is open (user-server SignInPageFactsScript): the sign-up form renders at once.
   (globalThis as any).proteinjs = { [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: { signupOpen: true } };
   // No product registered (the suites load src, never the reflection graph): the sign-up form asks for the
-  // product's sentence, and the graph's lookup answers none; every other lookup is the repository's own.
+  // product's sentence, and the graph's lookup answers none, unless a case registers a product of its own;
+  // every other lookup is the repository's own.
+  product = undefined;
   const repository = SourceRepository.get();
   const lookup = repository.object.bind(repository);
   jest
     .spyOn(repository, 'object')
     .mockImplementation(((type: string) =>
-      type === '@proteinjs/user-ui/AuthPageProduct' ? undefined : lookup(type)) as typeof repository.object);
+      type === '@proteinjs/user-ui/AuthPageProduct' ? product : lookup(type)) as typeof repository.object);
 });
 
 afterEach(async () => {
@@ -235,6 +259,43 @@ describe('signing in with a passkey step: the page changes in place, and lands i
     fillSilently(field('Password'), PASSWORD);
     await submit();
     await settle();
+  }
+
+  /** The add step of the passkey prompt, as the passkey service begins it. */
+  const BEGUN = { token: 'the-prompt-step', options: { challenge: 'a-prompt-challenge' } };
+
+  /**
+   * A log-in whose account is due for the passkey prompt: the page says the product has the prompt on, this
+   * device itself can make a passkey, the passkey service's list says the prompt is due, and the add begins.
+   */
+  function theAccountIsDue() {
+    (globalThis as any).proteinjs = {
+      [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: { signupOpen: true, passkeyPromptAfterLogin: true },
+    };
+    sheet.createsOnThisDevice.mockResolvedValue(true);
+    passkeys.list.mockResolvedValue({ required: false, mayAdd: true, promptAfterLogin: true, passkeys: [] });
+    passkeys.beginAdd.mockResolvedValue(BEGUN);
+  }
+
+  /** What stands of the prompt, read as a person would find it: its title, its button and its quiet line by their names, and its line. */
+  const prompt = () => ({
+    stands: container.querySelector('[data-signin-step="prompt"]') !== null,
+    title: container.querySelector('h1')?.textContent ?? null,
+    acts: Array.from(container.querySelectorAll('[data-signin-act]')).map((seat) =>
+      seat.getAttribute('data-signin-act')
+    ),
+    quiet: Array.from(container.querySelectorAll('[data-signin-link]')).map((line) =>
+      line.getAttribute('data-signin-link')
+    ),
+    line: container.querySelector('[role="alert"]')?.textContent ?? null,
+  });
+
+  /** A page of its own, as after a fresh load: nothing of the page before it stands, and nothing it did is counted. */
+  async function aFreshPage() {
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    locationSpy.replace.mockClear();
+    [...Object.values(sheet), ...Object.values(passkeys)].forEach((call) => call.mockClear());
   }
 
   /** A request the door never answers: it fails where it was sent from. */
@@ -586,6 +647,213 @@ describe('signing in with a passkey step: the page changes in place, and lands i
     expect(locationSpy.replace.mock.calls).toEqual([[RETURN_TO]]);
   });
 
+  describe('a person who has just logged in may be asked to add a passkey: the prompt takes the form’s place, and it always ends where the log-in lands', () => {
+    const RETURN_TO = '/somewhere/42?tab=notes';
+
+    /** A log-in on a page of its own, at an address that names where it should land. */
+    async function logIn() {
+      await aFreshPage();
+      await renderPage(loginPage.component, `/login#${ReturnTo.PARAM}=${encodeURIComponent(RETURN_TO)}`);
+      fillSilently(field('Email'), EMAIL);
+      fillSilently(field('Password'), PASSWORD);
+      await submit();
+      await settle();
+    }
+    const tapThePrompt = (name: string) => tap(`[data-signin-act="${name}"] button`);
+    const landed = () => locationSpy.replace.mock.calls;
+
+    it('after a log-in whose account is due the prompt stands in the form’s place, under the product’s marks, and nobody is in the app; where the list says the account is not due, the log-in lands as every log-in does', async () => {
+      const Mark = () => <svg data-a-mark='' />;
+      product = { deviceUnlock: () => ({ marks: [Mark, Mark], device: 'this phone', unlockAnswers: true }) };
+      theAccountIsDue();
+      const sent = mockDoor({});
+      await logIn();
+
+      expect(page().fields).toEqual([]);
+      expect(prompt()).toMatchObject({ stands: true, acts: ['create-passkey'], quiet: ['not-now'], line: null });
+      expect(container.querySelectorAll('[data-auth-marks] [data-a-mark]')).toHaveLength(2);
+      // Nobody is in the app, and the device's sheet waits for the tap.
+      expect(landed()).toEqual([]);
+      expect(sheet.register).not.toHaveBeenCalled();
+      // The door was asked once, as for every log-in. The add was begun with the password just typed, for the prompt.
+      expect(sent).toEqual([{ email: EMAIL, password: PASSWORD }]);
+      expect(passkeys.beginAdd.mock.calls).toEqual([[{ password: PASSWORD }, 'promptAfterLogin']]);
+
+      passkeys.list.mockResolvedValue({ required: false, mayAdd: true, promptAfterLogin: false, passkeys: [] });
+      await logIn();
+      expect(prompt().stands).toBe(false);
+      expect(passkeys.beginAdd).not.toHaveBeenCalled();
+      expect(landed()).toEqual([[RETURN_TO]]);
+    });
+
+    it('Not now sends nothing and lands where the log-in lands; a passkey made lands there too, once the title has said so', async () => {
+      theAccountIsDue();
+      mockDoor({});
+      await logIn();
+      await tap('[data-signin-link="not-now"]');
+      expect(landed()).toEqual([[RETURN_TO]]);
+      expect(sheet.register).not.toHaveBeenCalled();
+      expect(passkeys.finishAdd).not.toHaveBeenCalled();
+
+      sheet.register.mockResolvedValue({ status: 'done', response: REGISTRATION });
+      passkeys.finishAdd.mockResolvedValue({ id: 'the-new-passkey' });
+      await logIn();
+      const offered = prompt().title;
+      await tapThePrompt('create-passkey');
+      // The device answered the begun step, and the service was handed its answer under that step's name.
+      expect(sheet.register.mock.calls).toEqual([[BEGUN.options]]);
+      expect(passkeys.finishAdd.mock.calls).toEqual([[BEGUN.token, REGISTRATION]]);
+      // The title says so in the offer's place, with no line and no way to say Not now any more.
+      expect(prompt().title).not.toBe(offered);
+      expect(prompt()).toMatchObject({ stands: true, quiet: [], line: null });
+      expect(landed()).toEqual([[RETURN_TO]]);
+    });
+
+    it('a sheet the person closes leaves the prompt as it stood, with no line and both choices free; the next tap raises the sheet again for the same step', async () => {
+      theAccountIsDue();
+      mockDoor({});
+      sheet.register.mockResolvedValueOnce({ status: 'cancelled' });
+      sheet.register.mockResolvedValue({ status: 'done', response: REGISTRATION });
+      passkeys.finishAdd.mockResolvedValue({ id: 'the-new-passkey' });
+      await logIn();
+
+      await tapThePrompt('create-passkey');
+      expect(prompt()).toMatchObject({ stands: true, acts: ['create-passkey'], quiet: ['not-now'], line: null });
+      expect(actIsFree()).toBe(true);
+      expect(passkeys.finishAdd).not.toHaveBeenCalled();
+      expect(landed()).toEqual([]);
+
+      await tapThePrompt('create-passkey');
+      expect(sheet.register.mock.calls).toEqual([[BEGUN.options], [BEGUN.options]]);
+      expect(passkeys.finishAdd.mock.calls).toEqual([[BEGUN.token, REGISTRATION]]);
+      expect(landed()).toEqual([[RETURN_TO]]);
+    });
+
+    it('a failure in the prompt’s own calls still lands the log-in: a question that raises, a list that fails and a refused begin ask nobody; a device that cannot after all and a service that kept nothing leave the prompt’s own line with Continue; and an answer that got no reply is sent again as it is', async () => {
+      mockDoor({});
+      const askNobody: Array<() => void> = [
+        () => sheet.createsOnThisDevice.mockRejectedValue(new Error('the device’s question raised')),
+        () => passkeys.list.mockRejectedValue(new TypeError('Failed to fetch')),
+        () => passkeys.beginAdd.mockRejectedValue(new Error('the service’s own words for a refused begin')),
+      ];
+      for (const fail of askNobody) {
+        theAccountIsDue();
+        fail();
+        await logIn();
+        expect(prompt()).toMatchObject({ stands: false, line: null });
+        expect(landed()).toEqual([[RETURN_TO]]);
+      }
+
+      // The device says at its sheet that it cannot make a passkey after all.
+      theAccountIsDue();
+      sheet.register.mockResolvedValue({ status: 'unavailable' });
+      await logIn();
+      const offered = prompt().title;
+      await tapThePrompt('create-passkey');
+      expect(prompt()).toMatchObject({ stands: true, acts: ['continue'], quiet: [] });
+      expect(prompt().line).toBeTruthy();
+      expect(prompt().title).not.toBe(offered);
+      expect(passkeys.finishAdd).not.toHaveBeenCalled();
+      expect(landed()).toEqual([]);
+      await tapThePrompt('continue');
+      expect(landed()).toEqual([[RETURN_TO]]);
+
+      // The service answered, and kept nothing: its own words are never shown.
+      sheet.register.mockResolvedValue({ status: 'done', response: REGISTRATION });
+      passkeys.finishAdd.mockRejectedValue(new Error('the service’s own words for a refused finish'));
+      await logIn();
+      await tapThePrompt('create-passkey');
+      expect(prompt()).toMatchObject({ stands: true, acts: ['continue'], quiet: [] });
+      expect(prompt().line).toBeTruthy();
+      expect(prompt().line).not.toContain('the service’s own words');
+      expect(landed()).toEqual([]);
+      await tapThePrompt('continue');
+      expect(landed()).toEqual([[RETURN_TO]]);
+
+      // The request never got an answer: the same button, free again under a line, sends the same answer.
+      passkeys.finishAdd.mockReset();
+      passkeys.finishAdd.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+      passkeys.finishAdd.mockResolvedValue({ id: 'the-new-passkey' });
+      await logIn();
+      await tapThePrompt('create-passkey');
+      expect(prompt()).toMatchObject({ stands: true, acts: ['create-passkey'], quiet: [] });
+      expect(prompt().line).toBeTruthy();
+      expect(actIsFree()).toBe(true);
+      expect(landed()).toEqual([]);
+      await tapThePrompt('create-passkey');
+      expect(passkeys.finishAdd.mock.calls).toEqual([
+        [BEGUN.token, REGISTRATION],
+        [BEGUN.token, REGISTRATION],
+      ]);
+      expect(sheet.register).toHaveBeenCalledTimes(1);
+      expect(landed()).toEqual([[RETURN_TO]]);
+    });
+
+    it('with the page’s fact on the list is asked once, and only where this device itself can make a passkey; with the fact off a log-in makes no call beyond the door’s', async () => {
+      theAccountIsDue();
+      passkeys.list.mockResolvedValue({ required: false, mayAdd: true, promptAfterLogin: false, passkeys: [] });
+      mockDoor({});
+      const requests = () => ((global as any).fetch as jest.Mock).mock.calls.length;
+
+      await logIn();
+      expect(passkeys.list).toHaveBeenCalledTimes(1);
+      expect(landed()).toEqual([[RETURN_TO]]);
+
+      sheet.createsOnThisDevice.mockResolvedValue(false);
+      await logIn();
+      expect(passkeys.list).not.toHaveBeenCalled();
+      expect(landed()).toEqual([[RETURN_TO]]);
+
+      (globalThis as any).proteinjs = { [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: { signupOpen: true } };
+      sheet.createsOnThisDevice.mockResolvedValue(true);
+      const before = requests();
+      await logIn();
+      expect(requests()).toBe(before + 1);
+      expect(sheet.createsOnThisDevice).not.toHaveBeenCalled();
+      expect(passkeys.list).not.toHaveBeenCalled();
+      expect(passkeys.beginAdd).not.toHaveBeenCalled();
+      expect(landed()).toEqual([[RETURN_TO]]);
+    });
+
+    it('left open for four and a half minutes the prompt ends by itself: a sheet that is still up is ended, and the log-in lands', async () => {
+      theAccountIsDue();
+      mockDoor({});
+      const timers = jest.spyOn(window, 'setTimeout');
+      // A sheet that stays up.
+      sheet.register.mockReturnValue(new Promise(() => undefined));
+      await logIn();
+      await tapThePrompt('create-passkey');
+      expect(landed()).toEqual([]);
+
+      const whenTheTimeIsUp = timers.mock.calls.filter(([, wait]) => wait === 4.5 * 60 * 1000).map(([run]) => run);
+      expect(whenTheTimeIsUp).toHaveLength(1);
+      await act(async () => (whenTheTimeIsUp[0] as () => void)());
+      await settle();
+      expect(sheet.endSheet).toHaveBeenCalledTimes(1);
+      expect(landed()).toEqual([[RETURN_TO]]);
+    });
+
+    it('when the prompt arrives its title holds the focus, so Enter raises no sheet until a button is chosen', async () => {
+      theAccountIsDue();
+      mockDoor({});
+      sheet.register.mockResolvedValue({ status: 'done', response: REGISTRATION });
+      await logIn();
+
+      const focused = document.activeElement as HTMLElement;
+      expect(focused).toBe(container.querySelector('h1'));
+      // Enter, as a browser hands it on: it presses the button that holds the focus, and nothing anywhere else.
+      await act(async () => {
+        focused.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        if (focused instanceof HTMLButtonElement) {
+          focused.click();
+        }
+      });
+      await settle();
+      expect(sheet.register).not.toHaveBeenCalled();
+      expect(landed()).toEqual([]);
+    });
+  });
+
   describe('on the email confirmation’s page, whose link asks for a log-in first', () => {
     const LINK = `/${uiRoutes.account.verifyEmail}?token=${'c0ffee'.padEnd(64, '0')}`;
 
@@ -638,6 +906,23 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       expect(title()).toBe(CONFIRM_EMAIL_WORDS.logInFirstTitle);
       expect(page()).toMatchObject({ fields: ['email', 'password'], acts: 0, seat: 'the door’s line for the end' });
       expect(locationSpy.replace).not.toHaveBeenCalled();
+    });
+
+    it('a log-in on this page meets no passkey prompt: the account the log-in page asks is asked nothing here, and the same address is loaded anew', async () => {
+      // On the log-in page this account is asked.
+      theAccountIsDue();
+      mockDoor({});
+      await signInWithPassword();
+      expect(prompt().stands).toBe(true);
+      expect(locationSpy.replace).not.toHaveBeenCalled();
+
+      await aFreshPage();
+      const sent = await logInAtTheLink({});
+      expect(sent).toEqual([{ email: EMAIL, password: PASSWORD }]);
+      expect(prompt().stands).toBe(false);
+      expect(passkeys.list).not.toHaveBeenCalled();
+      expect(passkeys.beginAdd).not.toHaveBeenCalled();
+      expect(locationSpy.replace.mock.calls).toEqual([[LINK]]);
     });
   });
 });
