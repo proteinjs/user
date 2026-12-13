@@ -9,6 +9,7 @@ import {
   PasskeyList,
   PasskeyView,
   PasskeysService,
+  User,
   UserPasskey,
 } from '@proteinjs/user';
 import { SignInMethods } from '../authentication/EnabledSignInMethods';
@@ -19,6 +20,7 @@ import { AuthChallenges } from '../authentication/passkeys/AuthChallenges';
 import { PasskeyConfirmations } from '../authentication/passkeys/PasskeyConfirmations';
 import { UserPasskeys } from '../authentication/passkeys/UserPasskeys';
 import { WebAuthnVerifier } from '../authentication/passkeys/WebAuthnVerifier';
+import { EmailConfirmation } from './EmailConfirmation';
 
 /**
  * A person's own passkeys (`PasskeysService`). The account is ALWAYS the session's
@@ -31,7 +33,9 @@ import { WebAuthnVerifier } from '../authentication/passkeys/WebAuthnVerifier';
  * for every account (`SignInMethods`: its registered answer, asked here on the server), for any
  * person's account; a declared machine account never adds one. `list()` says which the caller is
  * (`mayAdd`) and which passkeys may be removed, from the rules applied here, so a page keeps no
- * copy of either. An
+ * copy of either; and whether a page may ask the caller to add one right after a log-in
+ * (`promptAfterLogin`: the product's registered answer for that prompt, and the account as it
+ * stands). An
  * account's first passkey inside a session takes the first enrollment's own transaction (it adds
  * nothing if the account has gained one since the step began). Adding to an account that has one,
  * and removing one, ask again first (`PasskeyConfirmations`). Removing ends the account's other
@@ -42,8 +46,10 @@ import { WebAuthnVerifier } from '../authentication/passkeys/WebAuthnVerifier';
  * another account. A step that will be refused is refused BEFORE its challenge is written: an
  * account with no passkey to confirm with, an account that may not add a passkey asking to add
  * one, and a confirmation of a reset the reset itself would refuse (`PasskeyResetGuard`: a caller
- * who may not reset, the caller's own account, a machine account) leave no row. Its lines name the
- * account by its digest, as every passkey line does.
+ * who may not reset, the caller's own account, a machine account) leave no row. An add leaves one
+ * line when its step is begun and one when it ends: added, or refused for its step, for the
+ * device's answer or for the credential. Its lines name the account by its digest, as every
+ * passkey line does.
  */
 export class Passkeys implements PasskeysService {
   /** Any signed-in account: every method acts on the caller's own passkeys alone. */
@@ -73,9 +79,11 @@ export class Passkeys implements PasskeysService {
     const { account } = await new SignedInAccount().read();
     const passkeys = await this.passkeys.forAccount(account.id);
     const removable = this.removable(account, passkeys.length);
+    const mayAdd = await this.mayAdd(account);
     return {
       required: this.gate.mustUse(account),
-      mayAdd: await this.mayAdd(account),
+      mayAdd,
+      promptAfterLogin: await this.promptAfterLogin(account, mayAdd, passkeys.length),
       passkeys: passkeys.map((passkey) => this.view(passkey, removable)),
     };
   }
@@ -119,6 +127,10 @@ export class Passkeys implements PasskeysService {
       options.challenge,
       { confirmed }
     );
+    this.logger.info({
+      message: 'Passkey add begun',
+      obj: { account: this.digests.account(account.email) },
+    });
     return { token, options };
   }
 
@@ -131,6 +143,10 @@ export class Passkeys implements PasskeysService {
       purpose: 'add',
     });
     if (!claimed) {
+      this.logger.info({
+        message: 'Passkey add refused',
+        obj: { account: this.digests.account(account.email), reason: 'no open add step in this session' },
+      });
       throw new Error(Passkeys.STEP_OVER);
     }
 
@@ -151,6 +167,10 @@ export class Passkeys implements PasskeysService {
       ? await this.passkeys.insert(account.id, verdict.credential)
       : await this.passkeys.insertFirst(account.id, verdict.credential);
     if ('refused' in enrollment) {
+      this.logger.info({
+        message: 'Passkey add refused',
+        obj: { account: this.digests.account(account.email), reason: enrollment.refused },
+      });
       throw new Error(enrollment.refused === 'taken' ? 'That passkey is already added.' : Passkeys.STEP_OVER);
     }
 
@@ -220,6 +240,22 @@ export class Passkeys implements PasskeysService {
     }
 
     return account.isLoadedFromSource !== true && (await new SignInMethods().passkeysForEveryone());
+  }
+
+  /**
+   * Whether a page may ask the account to add a passkey right after a log-in: the product has that
+   * prompt on (its registered answer, asked on the server), and the account may add a passkey
+   * (`mayAdd`), holds none (`held`), need not use one, and is not held back until its email address
+   * is confirmed.
+   */
+  private async promptAfterLogin(account: User, mayAdd: boolean, held: number): Promise<boolean> {
+    return (
+      mayAdd &&
+      held === 0 &&
+      !this.gate.mustUse(account) &&
+      !new EmailConfirmation().holdsBack(account) &&
+      (await new SignInMethods().passkeyPromptAfterLogin())
+    );
   }
 
   /**

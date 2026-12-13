@@ -15,6 +15,12 @@ export interface EnabledSignInMethods extends Loadable {
    * an account that must use one signs in with.
    */
   passkeysForEveryone(): Promise<boolean>;
+  /**
+   * Whether a person who has just logged in may be asked to add a passkey (the passkey prompt). On,
+   * a page asks only an account whose own list says to (`PasskeysService.list().promptAfterLogin`).
+   * A registration that does not answer has it off.
+   */
+  passkeyPromptAfterLogin?(): Promise<boolean>;
 }
 
 /**
@@ -26,6 +32,12 @@ export class SignInMethods {
   async passkeysForEveryone(): Promise<boolean> {
     const registered = SignInMethods.registered();
     return registered ? (await registered.passkeysForEveryone()) === true : false;
+  }
+
+  /** Whether the passkey prompt after a log-in is on. */
+  async passkeyPromptAfterLogin(): Promise<boolean> {
+    const registered = SignInMethods.registered();
+    return registered?.passkeyPromptAfterLogin ? (await registered.passkeyPromptAfterLogin()) === true : false;
   }
 
   /** The product's registration, or undefined when it made none. */

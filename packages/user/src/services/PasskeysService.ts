@@ -25,10 +25,12 @@ export type PasskeyView = {
 };
 
 /**
- * The caller's passkeys, whether the caller's account must sign in with one (`required`), and
- * whether the caller may add one (`mayAdd`). A page shows what these say and keeps no rule of its own.
+ * The caller's passkeys, whether the caller's account must sign in with one (`required`), whether
+ * the caller may add one (`mayAdd`), and whether a page may ask the caller to add one right after a
+ * log-in (`promptAfterLogin`: the product has that prompt on, and the account may add a passkey,
+ * holds none and need not use one). A page shows what these say and keeps no rule of its own.
  */
-export type PasskeyList = { required: boolean; mayAdd: boolean; passkeys: PasskeyView[] };
+export type PasskeyList = { required: boolean; mayAdd: boolean; promptAfterLogin: boolean; passkeys: PasskeyView[] };
 
 /**
  * The act a confirmation is asked for. A confirmation made for one act — and, for a removal or a
@@ -72,7 +74,8 @@ export type PasskeyConfirmation = { token: string; assertion: PasskeyAssertion }
 export interface PasskeysService extends Service {
   /**
    * The caller's passkeys, oldest first, each with whether it may be removed; whether the caller's
-   * account must use one; and whether the caller may add one.
+   * account must use one; whether the caller may add one; and whether a page may ask the caller to
+   * add one right after a log-in.
    */
   list(): Promise<PasskeyList>;
   /**

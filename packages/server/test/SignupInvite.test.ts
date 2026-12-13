@@ -52,11 +52,17 @@ jest.mock('@proteinjs/email-server', () => ({
 // `getDefaultInviteConfigFactory` falls back to its invite-optional default.
 // A case may register an invite rule here (the product's `DefaultInviteConfigFactory`); none by default.
 let mockRegisteredInviteRule: { getConfig: () => { isInviteOnly: boolean } } | undefined;
+// And a product's answer to which ways of signing in are on (`EnabledSignInMethods`), which is found
+// under its own name alone; none by default.
+let mockRegisteredSignInMethods: { passkeyPromptAfterLogin?: () => Promise<boolean> } | undefined;
 jest.mock('@proteinjs/reflection', () => ({
   ...jest.requireActual('@proteinjs/reflection'),
   SourceRepository: {
     ...jest.requireActual('@proteinjs/reflection').SourceRepository,
-    get: () => ({ object: () => mockRegisteredInviteRule }),
+    get: () => ({
+      object: (name: string) =>
+        name === '@proteinjs/user-server/EnabledSignInMethods' ? mockRegisteredSignInMethods : mockRegisteredInviteRule,
+    }),
   },
 }));
 
@@ -225,6 +231,7 @@ describe('expired invite user experience', () => {
 describe('the fact written into the page for the sign-in pages', () => {
   afterEach(() => {
     mockRegisteredInviteRule = undefined;
+    mockRegisteredSignInMethods = undefined;
   });
 
   /** Runs the script as the page runs it, against the page's `proteinjs` object, and reads the fact back. */
@@ -240,5 +247,19 @@ describe('the fact written into the page for the sign-in pages', () => {
 
     mockRegisteredInviteRule = { getConfig: () => ({ isInviteOnly: true }) };
     expect(await factWritten()).toEqual({ signupOpen: false });
+  });
+
+  it('says the passkey prompt is on only where the product says so: the page carries nothing of it where the product says off, does not answer for it, or registered nothing', async () => {
+    mockRegisteredSignInMethods = { passkeyPromptAfterLogin: async () => true };
+    expect(await factWritten()).toEqual({ signupOpen: true, passkeyPromptAfterLogin: true });
+
+    mockRegisteredSignInMethods = { passkeyPromptAfterLogin: async () => false };
+    expect(await factWritten()).toEqual({ signupOpen: true });
+
+    mockRegisteredSignInMethods = {};
+    expect(await factWritten()).toEqual({ signupOpen: true });
+
+    mockRegisteredSignInMethods = undefined;
+    expect(await factWritten()).toEqual({ signupOpen: true });
   });
 });
