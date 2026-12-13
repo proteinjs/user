@@ -29,6 +29,8 @@ import { isScopedTable, retainedOnAccountPurge } from '../src/ScopedRecord';
  * - user_passkey and auth_challenge: NO door on either api, the admin included — the public keys a
  *   second factor is verified against and the single-use challenges of its steps are the server's
  *   own, read and written as system.
+ * - linked_identity: NO door on either api, the admin included — which sign-in at a company reaches
+ *   which account is the server's own, read and written as system.
  */
 
 type UserAuthInternals = {
@@ -236,6 +238,35 @@ describe('the passkey and sign-in challenge tables have no door on either api', 
 
     expect(isScopedTable(passkeys!)).toBe(true);
     expect(retainedOnAccountPurge(passkeys!)).toBe(false);
+  });
+});
+
+/**
+ * The table that ties a sign-in at a company to its account, at both gates, as the two tables above
+ * are held: no caller reads which sign-in reaches which account, or writes one, through a generic
+ * door. A tie belongs to the account: the table is scoped and purges with it.
+ */
+describe('the table of sign-ins at a company has no door on either api', () => {
+  afterEach(clearUser);
+
+  it(`the admin's query, insert, update and delete are refused at the gate; linked_identity is a scoped table that is not retained on account purge`, () => {
+    setUser(['admin']);
+    const ties = Object.values(tables).find((table) => table.name === 'linked_identity');
+    expect(ties).toBeDefined();
+
+    for (const method of ['get', 'query', 'getRowCount', 'insert', 'update', 'updatePreserving', 'delete']) {
+      expect(() => new TableServiceAuth().canAccess(method, [ties!, { id: 'row-1' }])).toThrow(
+        `User is not authorized to`
+      );
+    }
+    for (const operation of ['query', 'insert', 'update', 'delete'] as const) {
+      for (const api of ['db', 'service'] as const) {
+        expect(new TableAuth().canPerform(ties!, operation, api)).toBe(false);
+      }
+    }
+
+    expect(isScopedTable(ties!)).toBe(true);
+    expect(retainedOnAccountPurge(ties!)).toBe(false);
   });
 });
 
