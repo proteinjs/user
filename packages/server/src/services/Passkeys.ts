@@ -1,6 +1,7 @@
 import { Logger } from '@proteinjs/logger';
 import { RequestDigests } from '@proteinjs/util-node';
 import {
+  PasskeyAddOccasion,
   PasskeyAddStep,
   PasskeyConfirmation,
   PasskeyConfirmationPurpose,
@@ -116,16 +117,9 @@ export class Passkeys implements PasskeysService {
     return step;
   }
 
-  /**
-   * `occasion` says what begins the add. `'promptAfterLogin'` is a page's prompt right after a
-   * log-in: its step asks this device itself to make the passkey. With no such value the add is
-   * an account page's, and any kind of authenticator may answer its step. The value only narrows
-   * the step's options. It confirms nothing: an add begun with it needs the same confirmation as
-   * one begun without it.
-   */
   async beginAdd(
     confirmation?: PasskeyConfirmation | PasswordConfirmation,
-    occasion?: 'promptAfterLogin'
+    occasion?: PasskeyAddOccasion
   ): Promise<PasskeyAddStep> {
     const { account, sessionId } = await new SignedInAccount().read();
     await this.refuseUnlessMayAdd(account);
@@ -139,6 +133,9 @@ export class Passkeys implements PasskeysService {
       throw new Error(Passkeys.CONFIRM_FIRST);
     }
 
+    // What begins the add (`PasskeyAddOccasion`) is read here alone, for the step's options: the
+    // prompt right after a log-in asks this device itself to make the passkey. The confirmation
+    // above was asked as for any add.
     const options = await WebAuthnVerifier.forDeclaredRelyingParty().registrationOptions(
       account,
       passkeys,

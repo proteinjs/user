@@ -62,6 +62,15 @@ export type PasskeyConfirmation = { token: string; assertion: PasskeyAssertion }
 export type PasswordConfirmation = { password: string };
 
 /**
+ * What begins an add, said by the page that begins it. `'promptAfterLogin'` is a page's prompt
+ * right after a log-in (`PasskeyList.promptAfterLogin`): its step asks this device itself to make
+ * the passkey. With no such value the add is an account page's, and any kind of authenticator may
+ * answer its step. The value only narrows the step's options. It confirms nothing: an add begun
+ * with it needs the same confirmation as one begun without it.
+ */
+export type PasskeyAddOccasion = 'promptAfterLogin';
+
+/**
  * A person's own passkeys — the second factor an account that holds an administrative role signs
  * in with and, where the product has turned passkeys on for every account, a way any person's
  * account logs in. The account is always the session's: no method takes an account id, and none
@@ -106,8 +115,14 @@ export interface PasskeysService extends Service {
    * must use a passkey needs a confirmation made for `{ act: 'add' }` when it already has one. An
    * account that need not use one needs that confirmation or its password for every add, its
    * first too. Refused for an account that may not add one (`list().mayAdd`).
+   *
+   * `occasion` says what begins the add (`PasskeyAddOccasion`). It only narrows the step's
+   * options and confirms nothing.
    */
-  beginAdd(confirmation?: PasskeyConfirmation | PasswordConfirmation): Promise<PasskeyAddStep>;
+  beginAdd(
+    confirmation?: PasskeyConfirmation | PasswordConfirmation,
+    occasion?: PasskeyAddOccasion
+  ): Promise<PasskeyAddStep>;
   /** Finish adding: `token` is the add step's, `registration` the device's answer. Resolves to the new passkey. */
   finishAdd(token: string, registration: PasskeyRegistration): Promise<PasskeyView>;
   /** Name one of the caller's passkeys. A blank name is refused. */
