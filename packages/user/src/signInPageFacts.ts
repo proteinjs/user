@@ -1,3 +1,5 @@
+import { SignInProviderKey } from './providers/SignInProviders';
+
 /**
  * What the server writes into every page at load for the sign-in pages (Log in, Sign up) to read at
  * their first paint: `proteinjs[SIGN_IN_PAGE_FACTS_SCRIPT_KEY] = { signupOpen }` (user-server
@@ -5,10 +7,10 @@
  * sign-up page's closed panel render at once, never after a call. The server decides in any case: a page
  * that says open does not let anyone past the invite rule (user-server Signup.initializeSignup).
  *
- * Three facts today: whether sign-up is open; only for a session whose account waits for its email
- * address to be confirmed, that it waits and where the link was sent; and, only where the product has
- * it on, that a person who has just logged in may be asked to add a passkey. A later piece adds which
- * sign-in providers are on.
+ * Four facts today: whether sign-up is open; only for a session whose account waits for its email
+ * address to be confirmed, that it waits and where the link was sent; only where the product has it
+ * on, that a person who has just logged in may be asked to add a passkey; and, only where at least
+ * one is on, the keys of the companies a person can sign in with.
  */
 export const SIGN_IN_PAGE_FACTS_SCRIPT_KEY = 'signInPageFacts';
 
@@ -27,6 +29,12 @@ export type SignInPageFactsCopy = {
    * server's answer for their own account (`PasskeysService.list().promptAfterLogin`).
    */
   passkeyPromptAfterLogin?: true;
+  /**
+   * Present only where at least one company is on (user-server `SignInMethods`): the keys of the
+   * companies a person can sign in with here, in the library's order (`SIGN_IN_PROVIDER_KEYS`). Keys
+   * alone, the same for every visitor.
+   */
+  signInProviders?: SignInProviderKey[];
 };
 
 /**
