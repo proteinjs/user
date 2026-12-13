@@ -12,6 +12,8 @@ export * from './src/services/UserPresenceService';
 
 // The two passkey ceremonies a page runs on a person's device, and the wire's types for them.
 export * from './src/passkeys/PasskeyCeremonies';
+// One begun step that adds a passkey, as the device answers it: held once given, never raised twice.
+export * from './src/passkeys/PasskeyAddAttempt';
 // A product's word on whether a passkey can start where its pages run (a shell of its own).
 export * from './src/passkeys/PasskeySupport';
 // What the passkey log-in's route answers, in the wire's own names.

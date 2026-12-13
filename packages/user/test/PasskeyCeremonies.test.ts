@@ -1,4 +1,5 @@
 import { SourceRepository } from '@proteinjs/reflection';
+import { PasskeyAddAttempt } from '../src/passkeys/PasskeyAddAttempt';
 import { PasskeyCeremonies } from '../src/passkeys/PasskeyCeremonies';
 
 /**
@@ -180,5 +181,135 @@ describe('PasskeyCeremonies', () => {
     } finally {
       delete registered[PRODUCT];
     }
+  });
+});
+
+/**
+ * One begun step that adds a passkey (`PasskeyAddAttempt`), over the same faked platform and the
+ * real browser library: what the device answered is the step's, from the moment it is given.
+ */
+describe('PasskeyAddAttempt', () => {
+  afterEach(() => {
+    Object.assign(platform, original);
+    jest.restoreAllMocks();
+  });
+
+  /** A passkey as the platform hands it over when its sheet answers. */
+  const made = (id: string) => ({
+    id,
+    rawId: bytes(id),
+    type: 'public-key',
+    response: { attestationObject: bytes('attestation'), clientDataJSON: bytes('client') },
+    getClientExtensionResults: () => ({}),
+  });
+
+  it('an answer that got no reply is handed to the next tap as it is and raises no second sheet; a sheet the person closed leaves nothing held, and the next tap raises it again; a sheet the step itself ends closes the same way; where the device cannot make a passkey after all the step writes one warning, with nothing of the account in it', async () => {
+    // A device that would make a new passkey at every sheet it is asked for.
+    let sheets = 0;
+    device({ create: async () => made(`passkey-${++sheets}`) });
+    const attempt = new PasskeyAddAttempt(new PasskeyCeremonies(), CREATION);
+
+    const first = await attempt.answer();
+    expect(first).toMatchObject({ status: 'done', response: { id: 'passkey-1' } });
+    // The page sent it and got no reply: the next tap is handed the same answer, to send again.
+    expect(await attempt.answer()).toEqual(first);
+    expect(sheets).toBe(1);
+
+    // The person closes the first sheet: nothing is held, and the next tap raises the sheet again.
+    sheets = 0;
+    device({
+      create: async () => {
+        sheets += 1;
+        if (sheets === 1) {
+          throw raised('NotAllowedError');
+        }
+        return made(`passkey-${sheets}`);
+      },
+    });
+    const closedOnce = new PasskeyAddAttempt(new PasskeyCeremonies(), CREATION);
+    expect(await closedOnce.answer()).toEqual({ status: 'cancelled' });
+    expect(await closedOnce.answer()).toMatchObject({ status: 'done', response: { id: 'passkey-2' } });
+
+    // A sheet that stays up until the platform is told to end it, as a device's does: the platform hands the
+    // sheet the signal that ends it.
+    let sheetIsUp = () => {};
+    const up = new Promise<void>((resolve) => {
+      sheetIsUp = resolve;
+    });
+    sheets = 0;
+    const staysUp = ({ signal }: { signal: AbortSignal }): Promise<unknown> => {
+      sheets += 1;
+      if (sheets > 1) {
+        return Promise.resolve(made('passkey-after-the-end'));
+      }
+      return new Promise((_answer, refuse) => {
+        signal.addEventListener('abort', () => refuse(signal.reason));
+        sheetIsUp();
+      });
+    };
+    device({ create: staysUp as () => Promise<unknown> });
+    const ended = new PasskeyAddAttempt(new PasskeyCeremonies(), CREATION);
+    const tap = ended.answer();
+    await up;
+    await ended.endSheet();
+    expect(await tap).toEqual({ status: 'cancelled' });
+    expect(await ended.answer()).toMatchObject({ status: 'done', response: { id: 'passkey-after-the-end' } });
+    expect(sheets).toBe(2);
+
+    // The device says at its sheet that it cannot make a passkey after all: nothing is sent anywhere, and the
+    // page's own log holds one warning for the step, however often its button is tapped.
+    const refuses = async () => {
+      throw raised('NotSupportedError');
+    };
+    device({ create: refuses });
+    const warnings = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const cannot = new PasskeyAddAttempt(new PasskeyCeremonies(), CREATION);
+    expect(await cannot.answer()).toEqual({ status: 'unavailable' });
+    expect(await cannot.answer()).toEqual({ status: 'unavailable' });
+    expect(warnings).toHaveBeenCalledTimes(1);
+    // The options name the account (its address, its name, its id): none of it rides the warning.
+    expect(JSON.stringify(warnings.mock.calls)).not.toMatch(/ada@example\.com|Ada|dXNlcg|Y2hhbGxlbmdl/);
+  });
+
+  it('under a session a step the server says is over ends as a passkey made only where its answer was sent before and the list holds a passkey that was not in it when the step was begun; a list that merely holds a passkey says nothing of the step, and with no session no list is asked', async () => {
+    device({ create: async () => made('a-new-passkey') });
+    const listed = (...ids: string[]) => jest.fn(async () => ids.map((id) => ({ id })));
+
+    // Under a session: the page hands in what the account's list held when the step was begun.
+    const attempt = new PasskeyAddAttempt(new PasskeyCeremonies(), CREATION, [{ id: 'held-before-the-step' }]);
+    await attempt.answer();
+    // Sent once and refused: no earlier send could have been kept. The list is not asked, and a
+    // passkey that reached it some other way is not read as this step's.
+    const afterOneSend = listed('held-before-the-step', 'made-on-another-device');
+    expect(await attempt.endedAsMade(afterOneSend)).toBe(false);
+    expect(afterOneSend).not.toHaveBeenCalled();
+
+    // That send got no reply, the next tap sent the same answer again, and the server says the
+    // step is over: one read of the list says whether the first send was kept.
+    await attempt.answer();
+    const kept = listed('held-before-the-step', 'made-by-this-step');
+    expect(await attempt.endedAsMade(kept)).toBe(true);
+    expect(kept).toHaveBeenCalledTimes(1);
+    expect(await attempt.endedAsMade(listed('held-before-the-step'))).toBe(false);
+    expect(await attempt.endedAsMade(listed())).toBe(false);
+    // A read that fails says nothing.
+    const unread = async () => {
+      throw new Error('the list could not be read');
+    };
+    expect(await attempt.endedAsMade(unread)).toBe(false);
+
+    // A list that held none at the begin: any passkey it holds now is this step's.
+    const first = new PasskeyAddAttempt(new PasskeyCeremonies(), CREATION, []);
+    await first.answer();
+    await first.answer();
+    expect(await first.endedAsMade(listed('made-by-this-step'))).toBe(true);
+
+    // With no session nothing is handed in at the begin: the step never reads as made, and no list is asked.
+    const withNoSession = new PasskeyAddAttempt(new PasskeyCeremonies(), CREATION);
+    await withNoSession.answer();
+    await withNoSession.answer();
+    const never = listed('whatever-a-list-would-hold');
+    expect(await withNoSession.endedAsMade(never)).toBe(false);
+    expect(never).not.toHaveBeenCalled();
   });
 });

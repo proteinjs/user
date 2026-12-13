@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Box, Link } from '@mui/material';
-import { PasskeyCeremonies, PasskeyCeremonyOutcome } from '@proteinjs/user';
+import { PasskeyAddAttempt, PasskeyCeremonies, PasskeyCeremonyOutcome, PasskeyCreationOptions } from '@proteinjs/user';
 import { AuthButton } from './AuthButton';
 import { AuthFormError } from './AuthFormError';
 import { AuthApi, SignInSecondStep, SignInSecondStepAnswer } from './AuthApi';
@@ -77,6 +77,11 @@ export function usePasskeyStep() {
  * line (`onLeave`). A request that never reached the door (no network) is a line above the same
  * button, and the next tap tries again. When the step passes, `destination` is loaded anew.
  *
+ * The step that adds a passkey tries again with what the device already answered: the passkey is
+ * made once, the same registration is sent again as it is, and no second sheet is raised
+ * (`PasskeyAddAttempt`). Where the door then says the step is over, the page is back on the
+ * password form with the door's line, as for every step that is over.
+ *
  * "Use a different account" goes back to the password form at any time — also while a tap is still
  * out, its sheet up or its request on the way: the form is free at once, a request still on its
  * way is cancelled, a sheet that answers afterwards is handed to nobody, and whatever the door
@@ -101,6 +106,19 @@ export const SignInPasskeyStep: React.FC<{
    * one changes nothing when its sheet or its request ends.
    */
   const awaited = useRef<AbortController | undefined>();
+  /**
+   * What the device answered to the step that adds a passkey, for as long as the page is on that
+   * step: held from the moment the device gives it, and handed to every later tap as it is. A step
+   * the door gives in its place has an answer of its own.
+   */
+  const added = useRef<{ options: PasskeyCreationOptions; attempt: PasskeyAddAttempt } | undefined>();
+  const addAttempt = (options: PasskeyCreationOptions): PasskeyAddAttempt => {
+    if (added.current?.options !== options) {
+      added.current = { options, attempt: new PasskeyAddAttempt(new PasskeyCeremonies(), options) };
+    }
+
+    return added.current.attempt;
+  };
 
   /** Into the app. */
   const enter = () => {
@@ -119,7 +137,7 @@ export const SignInPasskeyStep: React.FC<{
     setBusy(true);
     let outcome: StepOutcome | 'failed';
     try {
-      outcome = await answerStep(step.secondStep, stillAwaited, tap.signal);
+      outcome = await answerStep(step.secondStep, addAttempt, stillAwaited, tap.signal);
     } catch {
       // The request itself failed (no network): whether the door saw it is not known, and the
       // next tap finds out — a step the door has spent answers restart. A request the way back
@@ -201,9 +219,13 @@ type StepOutcome = SignInSecondStepAnswer | Exclude<PasskeyCeremonyOutcome<unkno
  * that answers once its tap is no longer `wanted` (the person left the step while it was up) is
  * handed to nobody: nothing is sent, and it reads as a sheet that came to nothing. The request to
  * the door rides `cancel`, the tap's own signal: aborted, a request still out is cancelled.
+ *
+ * The step that adds a passkey takes the device's answer from the step's own attempt (`adding`):
+ * its sheet is raised only while the device has not answered that step.
  */
 async function answerStep(
   secondStep: SignInSecondStep,
+  adding: (options: PasskeyCreationOptions) => PasskeyAddAttempt,
   wanted: () => boolean,
   cancel: AbortSignal
 ): Promise<StepOutcome> {
@@ -217,7 +239,7 @@ async function answerStep(
     }
     handToTheDoor = () => api.answerPasskey(sheet.response, cancel);
   } else {
-    const sheet = await ceremonies.register(secondStep.options);
+    const sheet = await adding(secondStep.options).answer();
     if (sheet.status !== 'done') {
       return sheet.status;
     }
