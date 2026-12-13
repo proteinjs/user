@@ -6,6 +6,11 @@ export type SoftwareCeremony = {
   origin: string;
   /** Whether the authenticator verified the person (a PIN, a fingerprint). Verified unless said otherwise. */
   userVerified?: boolean;
+  /**
+   * An assertion only: the user handle it carries, base64url — what a passkey the device lists by
+   * itself answers with (the handle it was registered under). It carries none unless one is given.
+   */
+  userHandle?: string;
 };
 
 /** A CBOR map, as its entries in the order they are written. */
@@ -88,6 +93,7 @@ export class SoftwareAuthenticator {
         clientDataJSON,
         authenticatorData: SoftwareAuthenticator.base64url(authenticatorData),
         signature: SoftwareAuthenticator.base64url(signature),
+        ...(ceremony.userHandle === undefined ? {} : { userHandle: ceremony.userHandle }),
       },
       clientExtensionResults: {},
       authenticatorAttachment: 'platform' as const,

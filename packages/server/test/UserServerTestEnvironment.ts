@@ -64,6 +64,9 @@ export class UserServerTestEnvironment {
     // default), as in a deployment with no registration — a suite that registers one seeds this key
     // itself (emailConfirmationHarness).
     objectCache['@proteinjs/user-server/DefaultEmailConfirmationConfigFactory'] = [];
+    // No product answer registered: no way of signing in is on for every account, as in a
+    // deployment that registers none — a suite that turns one on seeds this key itself.
+    objectCache['@proteinjs/user-server/EnabledSignInMethods'] = [];
     Session.setData({
       sessionId: 'test-session',
       user: 'guest',

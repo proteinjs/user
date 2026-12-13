@@ -5,12 +5,10 @@ import { Logger } from '@proteinjs/logger';
 import { WRONG_CREDENTIALS, checkPassword, judgeCredentials } from '../authentication/authenticate';
 import { BlankCredentials } from '../authentication/BlankCredentials';
 import { DefaultAdminCredentials } from '../authentication/DefaultAdminCredentials';
-import { establishSession } from '../authentication/establishSession';
 import { JsonBody } from '../authentication/JsonBody';
-import { PasswordSession } from '../authentication/PasswordSession';
-import { SecondFactorGate, SecondFactorRecord } from '../authentication/SecondFactorGate';
+import { SecondFactorGate } from '../authentication/SecondFactorGate';
+import { SignInCompletion, UNABLE_TO_LOG_IN } from '../authentication/SignInCompletion';
 import { SignInSecondStep, SignInSecondStepKind } from '../authentication/passkeys/SignInSecondStep';
-import { AccountDeletion } from '../services/AccountDeletion';
 import { ClientAddress } from '../throttle/ClientAddress';
 import { RequestDigests } from '../throttle/RequestDigests';
 import { SignInThrottle, signInThrottle } from '../throttle/SignInThrottle';
@@ -64,19 +62,6 @@ export const login: Route = {
     await new SignInDoor(request, response).answer();
   },
 };
-
-/**
- * How the session of a sign-in that succeeded is made, as its body hands it to the door's end
- * (`SignInDoor.openSession`). One of two, and no third:
- * - `password` — the password step's: what the request typed, and what the judgment kept of the
- *   password as the account's row holds it. With a stored one the session is a password's own
- *   (`PasswordSession`). With none it is the session's maker as it is: the built-in default admin
- *   has no account row, so no password a row could stop holding.
- * - `secondFactor` — the passkey step's: the session's maker with the record the step proved.
- */
-type SessionMaking =
-  | { by: 'password'; typed: string; stored: string | undefined }
-  | { by: 'secondFactor'; record: SecondFactorRecord };
 
 /** One request at the sign-in door. */
 class SignInDoor {
@@ -164,7 +149,11 @@ class SignInDoor {
       return;
     }
 
-    const refusal = await this.openSession(email, { by: 'password', typed: password, stored: judgment.stored });
+    const refusal = await new SignInCompletion().open(this.request, email, {
+      by: 'password',
+      typed: password,
+      stored: judgment.stored,
+    });
     this.response.send(refusal ? { error: refusal } : {});
   }
 
@@ -193,62 +182,10 @@ class SignInDoor {
     // The step passed: its try is forgiven, as a password's is. If the session then cannot open,
     // the step is over all the same (its challenge is spent, its cookie cleared): restart.
     await signInThrottle.recordSuccess(this.digests.account(outcome.account.email), this.ip);
-    const refusal = await this.openSession(outcome.account.email, { by: 'secondFactor', record: outcome.secondFactor });
+    const refusal = await new SignInCompletion().open(this.request, outcome.account.email, {
+      by: 'secondFactor',
+      record: outcome.secondFactor,
+    });
     this.response.send(refusal ? { error: refusal, restart: true } : {});
   }
-
-  /**
-   * The end of every sign-in that succeeds, whichever body finished it: the pending-deletion
-   * restore, then the session, made the way its body hands in (`SessionMaking`) — a password's
-   * own, or the session's maker carrying the second factor's record when a passkey step proved one.
-   * Resolves to the words the sign-in is refused with when the session cannot open (the restore
-   * failed; the account is being purged; the account no longer holds the password its session was
-   * made on) — the caller answers them in its own body's shape — and to undefined once the session
-   * is open.
-   */
-  private async openSession(email: string, making: SessionMaking): Promise<string | undefined> {
-    // Cancel-by-login: a pending-deletion account's successful sign-in IS the cancel signal. The
-    // restore runs synchronously here, BEFORE request.login, so the first authenticated paint sees
-    // the fully restored account (no transient). For an account that must use a passkey this is
-    // after the passkey step, never on the password alone: whoever holds only the password does
-    // not get to cancel the deletion.
-    let outcome: Awaited<ReturnType<AccountDeletion['cancelPendingDeletion']>>;
-    try {
-      outcome = await new AccountDeletion().cancelPendingDeletion(email);
-    } catch (error) {
-      // Security boundary: the login response never carries internal error detail — an
-      // attacker probing emails must learn nothing from failure shapes (founder ruling
-      // 2026-08-18 after a watcher error surfaced verbatim in the login form). The real
-      // error stays loud in the server log.
-      console.error('cancelPendingDeletion failed during login', error);
-      return UNABLE_TO_LOG_IN;
-    }
-    if (outcome === 'purging') {
-      const error = 'This account is being deleted and can no longer be restored.';
-      console.error(error);
-      return error;
-    }
-
-    if (making.by === 'secondFactor') {
-      await establishSession(this.request, email, { secondFactor: making.record });
-      return undefined;
-    }
-
-    // The default admin has no account row, so no password a row could stop holding: its session is made as it is.
-    if (making.stored === undefined) {
-      await establishSession(this.request, email);
-    } else if (
-      !(await new PasswordSession(email, { stored: making.stored, typed: making.typed }).establish(this.request))
-    ) {
-      this.logger.info({
-        message: 'Sign-in refused',
-        obj: { account: this.digests.account(email), ip: this.ip, reason: WRONG_CREDENTIALS },
-      });
-      return WRONG_CREDENTIALS;
-    }
-    return undefined;
-  }
 }
-
-/** The one sentence a log-in reads when it could not be carried out and the reason is not the person's to know. */
-const UNABLE_TO_LOG_IN = 'Unable to log in right now. Please try again.';

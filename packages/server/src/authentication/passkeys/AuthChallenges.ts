@@ -50,6 +50,15 @@ type SessionChallengePayload = SessionChallengeMemo & {
   session: string;
 };
 
+/**
+ * What a challenge that names no account was made for:
+ * - `passkey-login` — a log-in by a passkey alone, begun before anyone is known.
+ */
+export type AnonymousChallengePurpose = 'passkey-login';
+
+/** The row's `payload` for a challenge that names no account. */
+type AnonymousChallengePayload = { challenge: string; purpose: AnonymousChallengePurpose };
+
 /** Who a challenge made inside a session is for: the account, the session it was made in, and the purpose. */
 export type SessionChallengeHolder = { userId: string; sessionId: string; purpose: SessionChallengePurpose };
 
@@ -86,10 +95,18 @@ export type ClaimedSessionChallenge = SessionChallengeMemo & { challenge: string
  * A SESSION HOLDS AT MOST ONE OF THEM PER PURPOSE: minting one removes, in the same transaction,
  * whatever the session held for that purpose — so a signed-in account cannot pile rows up by
  * beginning again and again, and a step a later one replaced claims nothing.
+ *
+ * A challenge that NAMES NO ACCOUNT (`mintAnonymous`) is made before anyone is known: its row has
+ * no account, remembers what it was made for, and lives five minutes from its minting.
+ * `claimAnonymous` answers it once, for that purpose, and only where the row names no account: it
+ * never answers a challenge made for an account, and `claim` and `claimInSession` never answer
+ * one of these.
  */
 export class AuthChallenges {
   /** The life of a challenge made inside a session, from its minting. */
   private static readonly SESSION_LIFE_MINUTES = 5;
+  /** The life of a challenge that names no account, from its minting. */
+  private static readonly ANONYMOUS_LIFE_MINUTES = 5;
 
   /** Mint a challenge; resolves to its token — the only time the token exists on the server. */
   async mint(challenge: AuthChallengeMint): Promise<string> {
@@ -170,6 +187,49 @@ export class AuthChallenges {
     }
 
     return { challenge: payload.challenge, subject: payload.subject, confirmed: payload.confirmed };
+  }
+
+  /**
+   * Mint a challenge that names no account, for `purpose`: `challenge` is the WebAuthn challenge
+   * the authenticator signs. It lives five minutes from its minting. Resolves to its token and
+   * to the moment it lapses.
+   */
+  async mintAnonymous(
+    kind: AuthChallengeKind,
+    purpose: AnonymousChallengePurpose,
+    challenge: string
+  ): Promise<{ token: string; expiresAt: Moment }> {
+    const payload: AnonymousChallengePayload = { challenge, purpose };
+    const expiresAt = moment().add(AuthChallenges.ANONYMOUS_LIFE_MINUTES, 'minutes');
+    const token = MailedTokenValue.mint();
+    await getDbAsSystem().insert(tables.AuthChallenge, {
+      kind,
+      tokenHash: MailedTokenValue.digest(token),
+      payload,
+      expiresAt,
+    });
+    return { token, expiresAt };
+  }
+
+  /**
+   * Claim a challenge that names no account: of `kind`, unclaimed and unlapsed, made for
+   * `purpose`, and only where its row names no account. Resolves to the WebAuthn challenge it
+   * remembers, or undefined when there is nothing to claim: everything `claim` refuses, a row
+   * that names an account, and one made for another purpose (each of which the claim has then
+   * spent).
+   */
+  async claimAnonymous(
+    presented: unknown,
+    kind: AuthChallengeKind,
+    purpose: AnonymousChallengePurpose
+  ): Promise<string | undefined> {
+    const row = await this.take(presented, kind);
+    const payload = row?.payload as Partial<AnonymousChallengePayload> | undefined;
+    if (!row || row.userId || payload?.purpose !== purpose || typeof payload.challenge !== 'string') {
+      return undefined;
+    }
+
+    return payload.challenge;
   }
 
   /**
