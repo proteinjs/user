@@ -38,9 +38,11 @@ export type AuthenticationVerdict = { verified: true; use: CredentialUse } | { v
  * verifications, for one declared relying party. Everything a verification is checked against is
  * the server's own — the challenge it minted, the relying party the deployment declared — and
  * nothing is read from the request but the response under test:
- * - the expected origin is the declared origin, ONE string (never a list, never a request header),
- *   so a response made on any other page is refused, a sibling host under the same relying-party
- *   id included;
+ * - the expected page origin is the declared origin, ONE string (never a request header), so a
+ *   response made on any other page is refused, a sibling host under the same relying-party id
+ *   included. Where the deployment declares the places its own apps answer from (`appOrigins`), a
+ *   response made at one of them is taken too: each is compared whole, never by a pattern, and a
+ *   page's address among them is refused before any ceremony, so no second page is ever taken;
  * - user verification is required, written out on both verifications: a response whose
  *   authenticator did not verify the person (a PIN, a fingerprint, a face) is refused;
  * - an assertion is verified against the public key of the passkey row it is handed, and only
@@ -68,8 +70,22 @@ export class WebAuthnVerifier {
     [/counter value/i, 'the signature counter went backwards'],
   ];
   private static readonly UNREADABLE = 'the response could not be verified';
+  /** A page's address, as a browser writes an origin: what the place an app answers from never is. */
+  private static readonly PAGE_ADDRESS = /^https?:/i;
 
-  constructor(private readonly relyingParty: RelyingParty) {}
+  /**
+   * The verifier for `relyingParty`. A declaration that names a page's address among its apps'
+   * places is refused in words here, before any ceremony is begun or verified.
+   */
+  constructor(private readonly relyingParty: RelyingParty) {
+    const page = this.appPlaces().find((place) => WebAuthnVerifier.PAGE_ADDRESS.test(place));
+    if (page !== undefined) {
+      throw new Error(
+        `A relying party's app origins are the places its own apps answer from, never a page's address: ${page} is a page. ` +
+          'A passkey is taken from one page origin, declared as the origin.'
+      );
+    }
+  }
 
   /**
    * The verifier for the relying party this deployment declares — made here and nowhere else, for
@@ -123,7 +139,7 @@ export class WebAuthnVerifier {
       const verification = await verifyRegistrationResponse({
         response: response as RegistrationResponseJSON,
         expectedChallenge: challenge,
-        expectedOrigin: this.relyingParty.origin,
+        expectedOrigin: this.places(),
         expectedRPID: this.relyingParty.id,
         requireUserVerification: true,
       });
@@ -167,7 +183,7 @@ export class WebAuthnVerifier {
       const verification = await verifyAuthenticationResponse({
         response: response as AuthenticationResponseJSON,
         expectedChallenge: challenge,
-        expectedOrigin: this.relyingParty.origin,
+        expectedOrigin: this.places(),
         expectedRPID: this.relyingParty.id,
         credential: {
           id: passkey.credentialId,
@@ -223,6 +239,20 @@ export class WebAuthnVerifier {
 
     const id = isoBase64URL.toUTF8String(handle);
     return WebAuthnVerifier.ACCOUNT_ID.test(id) ? id : undefined;
+  }
+
+  /**
+   * Every place a response may have been made at: the declared page origin and, where the
+   * deployment declares them, the places its own apps answer from. Each is compared whole.
+   */
+  private places(): string | string[] {
+    const apps = this.appPlaces();
+    return apps.length === 0 ? this.relyingParty.origin : [this.relyingParty.origin, ...apps];
+  }
+
+  /** The places the deployment declares for its own apps: each as declared, a blank one left out. */
+  private appPlaces(): string[] {
+    return (this.relyingParty.appOrigins ?? []).map((place) => place.trim()).filter((place) => place.length > 0);
   }
 
   /** The passkeys as the credential descriptors an options call takes. */
