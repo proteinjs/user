@@ -11,6 +11,7 @@ import { UserActivity, UserActivityTable } from './UserActivityTable';
 import { UserAccountEvent, UserAccountEventTable } from './UserAccountEventTable';
 import { UserPasskey, UserPasskeyTable } from './UserPasskeyTable';
 import { AuthChallenge, AuthChallengeTable } from './AuthChallengeTable';
+import { LinkedIdentity, LinkedIdentityTable } from './LinkedIdentityTable';
 
 export const tables = {
   AccessGrant: new AccessGrantTable() as Table<AccessGrant>,
@@ -18,6 +19,7 @@ export const tables = {
   AccountDeletion: new AccountDeletionTable() as Table<AccountDeletion>,
   AuthChallenge: new AuthChallengeTable() as Table<AuthChallenge>,
   Invite: new InviteTable() as Table<Invite>,
+  LinkedIdentity: new LinkedIdentityTable() as Table<LinkedIdentity>,
   RoleGrantEvent: new RoleGrantEventTable() as Table<RoleGrantEvent>,
   User: new UserTable() as Table<User>,
   UserAccountEvent: new UserAccountEventTable() as Table<UserAccountEvent>,

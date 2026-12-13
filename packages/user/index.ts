@@ -24,6 +24,7 @@ export * from './src/tables/AccessInviteTable';
 export * from './src/tables/AccountDeletionTable';
 export * from './src/tables/AuthChallengeTable';
 export * from './src/tables/InviteTable';
+export * from './src/tables/LinkedIdentityTable';
 export * from './src/tables/RoleGrantEventTable';
 export * from './src/tables/UserAccountEventTable';
 export * from './src/tables/UserActivityTable';
