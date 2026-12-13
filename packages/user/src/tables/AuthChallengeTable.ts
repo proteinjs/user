@@ -1,8 +1,17 @@
 import { DateTimeColumn, ObjectColumn, Record, StringColumn, Table, withRecordColumns } from '@proteinjs/db';
 import { Moment } from 'moment';
 
-/** What a challenge is for: a passkey's registration or a passkey's sign-in assertion. */
-export const AUTH_CHALLENGE_KINDS = ['webauthn_register', 'webauthn_login'] as const;
+/**
+ * What a challenge is for: a passkey's registration, a passkey's sign-in assertion, or a try at
+ * signing in with a company, which is of one kind until the company's answer is taken and of the
+ * other after.
+ */
+export const AUTH_CHALLENGE_KINDS = [
+  'webauthn_register',
+  'webauthn_login',
+  'provider_sign_in',
+  'provider_sign_in_answered',
+] as const;
 export type AuthChallengeKind = (typeof AUTH_CHALLENGE_KINDS)[number];
 
 /**

@@ -1,4 +1,4 @@
-import { SIGN_IN_PAGE_FACTS_SCRIPT_KEY } from '@proteinjs/user';
+import { SIGN_IN_PAGE_FACTS_SCRIPT_KEY, SIGN_IN_PROVIDER_KEYS, SignInProviderKey } from '@proteinjs/user';
 
 declare let proteinjs: any;
 
@@ -7,8 +7,8 @@ declare let proteinjs: any;
  * signInPageFacts; user-server SignInPageFactsScript), so Log in and Sign up paint the right thing at
  * their first render and never after a call. A page that carries no fact reads as closed: the server
  * decides in any case, and a closed page only shows a way to ask for an invite. The same facts say when
- * the session's account waits for its email address to be confirmed, and where the link was sent; and
- * whether the product has the passkey prompt on.
+ * the session's account waits for its email address to be confirmed, and where the link was sent;
+ * whether the product has the passkey prompt on; and which companies a person can sign in with here.
  */
 export class SignInPageFacts {
   /** True when the page says an account can be made without an invite. */
@@ -42,6 +42,17 @@ export class SignInPageFacts {
       typeof facts === 'object' &&
       (facts as { passkeyPromptAfterLogin?: unknown }).passkeyPromptAfterLogin === true
     );
+  }
+
+  /**
+   * The keys of the companies the page says a person can sign in with here, in the library's own order;
+   * none for a page that carries no such fact. Only keys the library knows are answered.
+   */
+  static signInProviders(): SignInProviderKey[] {
+    const facts = SignInPageFacts.carried();
+    const carried =
+      !!facts && typeof facts === 'object' ? (facts as { signInProviders?: unknown }).signInProviders : undefined;
+    return Array.isArray(carried) ? SIGN_IN_PROVIDER_KEYS.filter((key) => carried.includes(key)) : [];
   }
 
   // ── Helpers ────────────────────────────────────────────────────────────────

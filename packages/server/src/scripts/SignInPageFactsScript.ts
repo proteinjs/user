@@ -19,6 +19,10 @@ import { getDefaultInviteConfigFactory } from '../services/Signup';
  * here on the server), that the log-in page may ask a person who has just logged in to add a passkey.
  * It is the product's answer alone and says nothing of any account.
  *
+ * And, only where at least one is on, the keys of the companies a person can sign in with here
+ * (`SignInMethods.providerKeys`). The keys are all this script asks for and all it is handed: what a
+ * sign-in at a company is made with is never in its hands, so it cannot write it.
+ *
  * The facts are written as JSON that is also safe inside the page's script element: every less-than sign
  * is written as its escape, so whatever a fact holds is read by the browser as a value and never as markup.
  */
@@ -31,6 +35,10 @@ export class SignInPageFactsScript implements ServerRenderedScript {
     }
     if (await new SignInMethods().passkeyPromptAfterLogin()) {
       facts.passkeyPromptAfterLogin = true;
+    }
+    const providers = await new SignInMethods().providerKeys();
+    if (providers.length > 0) {
+      facts.signInProviders = providers;
     }
     return `proteinjs[${JSON.stringify(SIGN_IN_PAGE_FACTS_SCRIPT_KEY)}] = ${JSON.stringify(facts).replace(/</g, '\\u003c')};`;
   }

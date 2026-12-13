@@ -18,12 +18,15 @@ export * from './src/passkeys/PasskeyAddAttempt';
 export * from './src/passkeys/PasskeySupport';
 // What the passkey log-in's route answers, in the wire's own names.
 export * from './src/passkeys/PasskeyLoginAnswer';
+// The companies a person can sign in with, by their keys.
+export * from './src/providers/SignInProviders';
 
 export * from './src/tables/AccessGrantTable';
 export * from './src/tables/AccessInviteTable';
 export * from './src/tables/AccountDeletionTable';
 export * from './src/tables/AuthChallengeTable';
 export * from './src/tables/InviteTable';
+export * from './src/tables/LinkedIdentityTable';
 export * from './src/tables/RoleGrantEventTable';
 export * from './src/tables/UserAccountEventTable';
 export * from './src/tables/UserActivityTable';
