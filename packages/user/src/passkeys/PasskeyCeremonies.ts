@@ -78,6 +78,15 @@ export class PasskeyCeremonies {
     return await this.run(async (library) => await library.startAuthentication({ optionsJSON: options }));
   }
 
+  /**
+   * End the sheet that is up, if one is: its ceremony resolves `cancelled`, as a sheet the person
+   * closed does. With no sheet up nothing happens.
+   */
+  async endSheet(): Promise<void> {
+    const { WebAuthnAbortService } = await import('@simplewebauthn/browser');
+    WebAuthnAbortService.cancelCeremony();
+  }
+
   /** One ceremony, with what the browser raised sorted into an outcome. */
   private async run<Response>(
     ceremony: (library: typeof import('@simplewebauthn/browser')) => Promise<Response>

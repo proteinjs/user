@@ -380,6 +380,39 @@ describe('signing in with a passkey step: the page changes in place, and lands i
     expect(locationSpy.replace).toHaveBeenCalledWith('/');
   });
 
+  it('a step that adds a passkey keeps what the device answered when its request never reaches the door: the same button is free again under a line, and the next tap sends the same registration again and raises no second sheet', async () => {
+    const sent: any[] = [];
+    (global as any).fetch = jest.fn(async (_path: string, init: { body: string }) => {
+      sent.push(JSON.parse(init.body));
+      if (sent.length === 2) {
+        throw new TypeError('Failed to fetch');
+      }
+      return { status: 200, statusText: 'OK', json: async () => (sent.length === 1 ? { secondStep: ADD } : {}) };
+    });
+    // A device that would make another passkey if its sheet were raised a second time.
+    sheet.register.mockResolvedValueOnce({ status: 'done', response: REGISTRATION });
+    sheet.register.mockResolvedValue({ status: 'done', response: { id: 'a-second-credential', type: 'public-key' } });
+    await signInWithPassword();
+
+    await tapTheStep();
+
+    expect(sent).toEqual([{ email: EMAIL, password: PASSWORD }, { addPasskey: REGISTRATION }]);
+    expect(page()).toMatchObject({ fields: [], acts: 1, seat: null });
+    expect(page().line).toBeTruthy();
+    expect(actIsFree()).toBe(true);
+    expect(locationSpy.replace).not.toHaveBeenCalled();
+
+    await tapTheStep();
+    // The passkey the device made is the one the door is sent again, and the device was asked once.
+    expect(sent).toEqual([
+      { email: EMAIL, password: PASSWORD },
+      { addPasskey: REGISTRATION },
+      { addPasskey: REGISTRATION },
+    ]);
+    expect(sheet.register).toHaveBeenCalledTimes(1);
+    expect(locationSpy.replace).toHaveBeenCalledWith('/');
+  });
+
   it('"use a different account" pressed while a tap is still out, on either step: the password form is free at once and the request the person walked away from is cancelled, and what the tap comes to afterwards changes nothing — an open session lands nobody in the app, a new step is not put back, a request that fails writes no line on the form, and a sheet that answers late is handed to nobody', async () => {
     const thePasswordFormFree = { fields: ['email', 'password'], acts: 0, seat: null, line: null };
     sheet.authenticate.mockResolvedValue({ status: 'done', response: ASSERTION });
