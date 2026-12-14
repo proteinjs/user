@@ -23,6 +23,8 @@ export * from './src/passkeys/PasskeySupport';
 export * from './src/passkeys/PasskeyLoginAnswer';
 // The companies a person can sign in with, by their keys.
 export * from './src/providers/SignInProviders';
+// The header of a log-in made where its page showed what a sign-in at a company kept for it.
+export * from './src/providers/KeptForLogInShown';
 
 export * from './src/tables/AccessGrantTable';
 export * from './src/tables/AccessInviteTable';
