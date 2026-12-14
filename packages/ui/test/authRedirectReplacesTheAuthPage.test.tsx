@@ -709,6 +709,19 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       expect(landed()).toEqual([[RETURN_TO]]);
     });
 
+    it('once a passkey was made nothing is left to press: the prompt still stands, with no button, no second choice and no line, and the landing was asked for once', async () => {
+      theAccountIsDue();
+      mockDoor({});
+      sheet.register.mockResolvedValue({ status: 'done', response: REGISTRATION });
+      passkeys.finishAdd.mockResolvedValue({ id: 'the-new-passkey' });
+      await logIn();
+      await tapThePrompt('create-passkey');
+
+      expect(prompt()).toMatchObject({ stands: true, acts: [], quiet: [], line: null });
+      expect(container.querySelectorAll('button')).toHaveLength(0);
+      expect(landed()).toEqual([[RETURN_TO]]);
+    });
+
     it('a sheet the person closes leaves the prompt as it stood, with no line and both choices free; the next tap raises the sheet again for the same step', async () => {
       theAccountIsDue();
       mockDoor({});

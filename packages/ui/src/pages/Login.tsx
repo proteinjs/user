@@ -89,6 +89,7 @@ const LoginComponent: React.FC = () => {
           subtitle={passkey.heading.subtitle}
           marks={passkey.heading.marks}
           titleRoom={passkey.heading.titleRoom}
+          centered={passkey.heading.centered}
         >
           {/* The step lands where the password alone would have: on the same landing. */}
           <SignInPasskeyStep

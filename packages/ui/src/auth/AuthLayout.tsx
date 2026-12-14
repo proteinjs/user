@@ -17,6 +17,12 @@ export interface AuthLayoutProps {
    * themselves are neither drawn nor read.
    */
   titleRoom?: string;
+  /**
+   * Optional: the page stands centered. The column sets its text to the middle, and the row of marks
+   * stands in the middle of the column. With none handed, the text and the marks stand on the column's
+   * left edge.
+   */
+  centered?: boolean;
   children?: ReactNode;
 }
 
@@ -29,7 +35,7 @@ export interface AuthLayoutProps {
  * the app's theme provider supplies the look.
  */
 export function AuthLayout(props: AuthLayoutProps) {
-  const { title, subtitle, marks, titleRoom, children } = props;
+  const { title, subtitle, marks, titleRoom, centered, children } = props;
   return (
     <Box
       sx={{
@@ -55,16 +61,26 @@ export function AuthLayout(props: AuthLayoutProps) {
           pb: 6,
           display: 'flex',
           flexDirection: 'column',
+          ...(centered ? { textAlign: 'center' } : undefined),
         }}
       >
         {marks && marks.length > 0 && (
-          // The row of marks: on the column's left edge, each 36px tall and as wide as its own drawing,
-          // in the title's ink, 16px apart, the title 24px under it. A picture of what the title says,
-          // so a screen reader passes over it. The marks stand still, with no frame around them.
+          // The row of marks: on the column's left edge, or in its middle where the page stands centered,
+          // each 36px tall and as wide as its own drawing, in the title's ink, 16px apart, the title 24px
+          // under it. A picture of what the title says, so a screen reader passes over it. The marks
+          // stand still, with no frame around them.
           <Box
             aria-hidden
             data-auth-marks=''
-            sx={{ display: 'flex', alignItems: 'center', gap: 2, fontSize: '36px', color: 'text.primary', mb: 3 }}
+            sx={{
+              display: 'flex',
+              alignItems: 'center',
+              ...(centered ? { justifyContent: 'center' } : undefined),
+              gap: 2,
+              fontSize: '36px',
+              color: 'text.primary',
+              mb: 3,
+            }}
           >
             {marks.map((Mark, index) => (
               <Mark key={index} />
