@@ -177,7 +177,8 @@ export function useSignInTries(page: {
  * The passkey row carries the product's mark for the word passkey where a product handed one
  * (`AuthPageProduct.passkeyMark`), and its words alone where none did. Its words are the product's own
  * where the device's unlock it read at the first render handed some (`DeviceUnlock.named`), and the
- * library's otherwise.
+ * library's otherwise; where those words came with a mark of their own (`named.logInMark`), the row
+ * draws that mark in place of the passkey mark.
  */
 export const SignInProviderButtons: React.FC<{
   tries: SignInTries;
@@ -206,7 +207,8 @@ export const SignInProviderButtons: React.FC<{
       return { stands: false, words: WORDS.passkey };
     }
     const product = AuthPageProducts.registered();
-    return { stands: true, mark: product?.passkeyMark, words: product?.deviceUnlock?.().named?.logIn ?? WORDS.passkey };
+    const named = product?.deviceUnlock?.().named;
+    return { stands: true, mark: named?.logInMark ?? product?.passkeyMark, words: named?.logIn ?? WORDS.passkey };
   });
   const column = useRef<HTMLDivElement | null>(null);
   /** The row that is owed the keyboard's focus, by its name: after its try ended on the page, once it can be pressed again. */
