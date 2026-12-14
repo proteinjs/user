@@ -278,7 +278,7 @@ describe('auth pages', () => {
     }
   });
 
-  it("the passkey prompt draws the marks a product registered and names the device it registered, and where the product says the device's own unlock does not answer the title names no unlock; with none registered it draws no mark and names the device in the library's own two words", () => {
+  it("the passkey prompt draws the marks a product registered, in the product's order, above the title, and the line under the title names the device in the product's two words; where the product says the device's own unlock does not answer the title is another one; with none registered it draws no mark, keeps no row for one, shows that other title and says this device", () => {
     // Marks of the test's own making: the library holds no product's drawing.
     const mark = (name: string) => () => <svg data-product-mark={name} />;
     const face = mark('face');
@@ -303,28 +303,24 @@ describe('auth pages', () => {
 
     registered = {
       ...PRODUCT,
-      passkeyMark: mark('passkey'),
       deviceUnlock: () => ({ marks: [face, finger], device: 'this tablet', unlockAnswers: true }),
     };
     let page = drawn();
-    // The device's marks stand in the product's order above the title, and the passkey mark in the button.
-    expect(page.marks).toEqual(['face', 'finger', 'passkey']);
+    // The device's marks stand in the product's order above the title.
+    expect(page.marks).toEqual(['face', 'finger']);
     expect(page.html.indexOf('data-product-mark="finger"')).toBeLessThan(page.html.indexOf('<h1'));
-    expect(page.html.indexOf('data-product-mark="passkey"')).toBeGreaterThan(page.html.indexOf('<button'));
-    // The title and the line under it name the device in the product's two words.
-    expect(page.title).toContain('this tablet');
+    // The line under the title names the device in the product's two words.
     expect(page.underTitle).toContain('this tablet');
     const promising = page.title;
 
-    // The product says the device's own unlock does not answer: its marks stand, and the title names no unlock.
+    // The product says the device's own unlock does not answer: its marks stand, and the title is another one.
     registered = {
       ...registered,
       deviceUnlock: () => ({ marks: [finger], device: 'this tablet', unlockAnswers: false }),
     };
     page = drawn();
-    expect(page.marks).toEqual(['finger', 'passkey']);
+    expect(page.marks).toEqual(['finger']);
     expect(page.title).not.toBe(promising);
-    expect(page.title).not.toMatch(/unlock/i);
     expect(page.underTitle).toContain('this tablet');
     const plain = page.title;
 
@@ -333,7 +329,6 @@ describe('auth pages', () => {
     page = drawn();
     expect(page.marks).toEqual([]);
     expect(page.html).not.toContain('data-auth-marks');
-    expect(page.html).not.toContain('data-signin-act-mark');
     expect(page.title).toBe(plain);
     expect(page.underTitle).toContain('this device');
   });

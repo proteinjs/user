@@ -119,9 +119,9 @@ export function usePasskeyStep() {
  * work on a request it has received, and an answer the browser had already received when the
  * person pressed is not taken back by it.
  *
- * THE PROMPT. The session is open and the add is begun, so "Create a passkey" raises the device's
- * sheet at once, and the passkey service keeps what the device answers. The title then says the
- * passkey was made and `destination` is loaded anew. "Not now" sends nothing and loads it anew. A
+ * THE PROMPT. The session is open and the add is begun, so the prompt's main button raises the
+ * device's sheet at once, and the passkey service keeps what the device answers. The title then
+ * says it is done and `destination` is loaded anew. "Not now" sends nothing and loads it anew. A
  * sheet the person closes says nothing: the prompt stands, and the next tap raises the sheet
  * again. A request that got no answer is a line above the same button, which sends the same
  * answer again. Where the device cannot make a passkey after all, or the service kept nothing,
