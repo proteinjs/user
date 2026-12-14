@@ -1,13 +1,20 @@
+import { getDbAsSystem } from '@proteinjs/db';
 import { Logger } from '@proteinjs/logger';
-import { User, UserAuth } from '@proteinjs/user';
+import { KEPT_FOR_LOG_IN_SHOWN_HEADER, User, UserAuth, tables } from '@proteinjs/user';
+import { SignInAddedEmails } from '../emails/SignInAddedEmails';
 import { AccountDeletion } from '../services/AccountDeletion';
+import { EmailConfirmation } from '../services/EmailConfirmation';
 import { ClientAddress } from '../throttle/ClientAddress';
 import { RequestDigests } from '../throttle/RequestDigests';
 import { signInThrottle } from '../throttle/SignInThrottle';
 import { AccountStanding } from './AccountStanding';
 import { WRONG_CREDENTIALS } from './authenticate';
+import { DefaultAdminCredentials } from './DefaultAdminCredentials';
 import { establishSession } from './establishSession';
+import { AuthChallenges, KeptForLogInPayload } from './passkeys/AuthChallenges';
 import { PasswordSession } from './PasswordSession';
+import { KeptForLogIn } from './providers/KeptForLogIn';
+import { LinkedIdentities } from './providers/LinkedIdentities';
 import { SecondFactorGate, SecondFactorRecord } from './SecondFactorGate';
 
 /**
@@ -48,6 +55,17 @@ export type SessionMaking =
 export const UNABLE_TO_LOG_IN = 'Unable to log in right now. Please try again.';
 
 /**
+ * How what a sign-in at a company kept for one log-in ended at that log-in, as its line says it: a
+ * closed list, written here.
+ */
+type KeptForLogInEnding =
+  | 'tied'
+  | 'nothing to claim'
+  | 'no word from the page'
+  | 'an account that is never tied'
+  | 'the id already reaches an account';
+
+/**
  * THE ONE END OF EVERY SIGN-IN. Each way in proves an account its own way (a password, a passkey,
  * a step after a password) and ends here; none of them opens a session by itself, so what a
  * sign-in is asked and what it leaves behind is decided once.
@@ -65,7 +83,9 @@ export const UNABLE_TO_LOG_IN = 'Unable to log in right now. Please try again.';
  * `open` is the end of a sign-in whose own steps are all done: the pending-deletion restore, then
  * the session, made the way its caller hands in (`SessionMaking`). The password form's route ends
  * here directly, with its password's making or with the record of the second step when one was
- * proven.
+ * proven. A log-in that ends here by `open` itself, or by a passkey handed to `signIn`, is a log-in
+ * by the account's own password or passkey: once its session is open, what a sign-in at a company
+ * kept for one log-in is joined to the account (`joinKeptForLogIn`), and by no other way in.
  *
  * A way in calls `signIn` once its own proof has verified, and answers the person from what
  * `signIn` resolves to.
@@ -99,10 +119,12 @@ export class SignInCompletion {
 
     // An account that must use a passkey was proven by one: its session says so, in the record the
     // step after a password writes. Any other account's session is its own proof's, with no record.
-    const refusal = await this.open(
+    // A way in that handed a passkey's record is a log-in by that passkey, whichever making it is.
+    const refusal = await this.opened(
       request,
       account.email,
-      mustUsePasskey && passkey ? { by: 'secondFactor', record: passkey } : { by: 'ownProof' }
+      mustUsePasskey && passkey ? { by: 'secondFactor', record: passkey } : { by: 'ownProof' },
+      passkey !== undefined
     );
     if (refusal) {
       return { error: refusal };
@@ -128,6 +150,22 @@ export class SignInCompletion {
    * is open.
    */
   async open(request: any, email: string, making: SessionMaking): Promise<string | undefined> {
+    return await this.opened(request, email, making, true);
+  }
+
+  /**
+   * What `open` does, for both of its callers: the restore, then the session, made the way
+   * `making` says. `byOwnLogIn` says whether the sign-in was a log-in by the account's own
+   * password or passkey: `open` called by a route itself, or `signIn` handed a passkey's record.
+   * Only such a log-in, and only once its session is open, joins what a sign-in at a company kept
+   * for one log-in (`joinKeptForLogIn`). A sign-in that is refused here joins nothing.
+   */
+  private async opened(
+    request: any,
+    email: string,
+    making: SessionMaking,
+    byOwnLogIn: boolean
+  ): Promise<string | undefined> {
     // Cancel-by-login: a pending-deletion account's successful sign-in IS the cancel signal. The
     // restore runs synchronously here, BEFORE request.login, so the first authenticated paint sees
     // the fully restored account (no transient). For an account that must use a passkey this is
@@ -152,16 +190,10 @@ export class SignInCompletion {
 
     if (making.by === 'ownProof') {
       await establishSession(request, email);
-      return undefined;
-    }
-
-    if (making.by === 'secondFactor') {
+    } else if (making.by === 'secondFactor') {
       await establishSession(request, email, { secondFactor: making.record });
-      return undefined;
-    }
-
-    // The default admin has no account row, so no password a row could stop holding: its session is made as it is.
-    if (making.stored === undefined) {
+    } else if (making.stored === undefined) {
+      // The default admin has no account row, so no password a row could stop holding: its session is made as it is.
       await establishSession(request, email);
     } else if (!(await new PasswordSession(email, { stored: making.stored, typed: making.typed }).establish(request))) {
       const digests = new RequestDigests();
@@ -175,6 +207,119 @@ export class SignInCompletion {
       });
       return WRONG_CREDENTIALS;
     }
+
+    // The session is open.
+    if (byOwnLogIn) {
+      await this.joinKeptForLogIn(request, email);
+    }
     return undefined;
+  }
+
+  /**
+   * JOIN WHAT A SIGN-IN AT A COMPANY KEPT FOR ONE LOG-IN to the account that log-in opened. Called
+   * once the session of a log-in by the account's own password or passkey is open (`opened`), and
+   * from nowhere else.
+   *
+   * A request that presents nothing kept is left alone: nothing is read and nothing is written.
+   * What is presented is claimed first (`AuthChallenges.claimKeptForLogIn`), so it is spent
+   * whatever follows. Whether the company's id for the person is then tied to the account is
+   * `tieKept`'s answer, and one line says how it ended: the account by its digest, the company's
+   * key, the client's coarse address and a reason from this file's closed list, and nothing else of
+   * what was kept or of what the request sent.
+   *
+   * The session is open by then and stands. A failure here is caught: it is one error line of the
+   * same fields, with none of the failure's own words, the log-in is answered as open, and nothing
+   * is tied.
+   */
+  private async joinKeptForLogIn(request: any, email: string): Promise<void> {
+    const presented = request.cookies?.[KeptForLogIn.COOKIE];
+    if (presented === undefined) {
+      return;
+    }
+
+    const line: { account?: string; provider?: string; ip?: string } = {};
+    let ending: KeptForLogInEnding | undefined;
+    try {
+      const digests = new RequestDigests();
+      line.account = digests.account(email);
+      line.ip = digests.coarseIp(new ClientAddress().of(request));
+      const kept = await new AuthChallenges().claimKeptForLogIn(presented);
+      line.provider = kept?.provider;
+      ending = kept ? await this.tieKept(request, email, kept) : 'nothing to claim';
+    } catch {
+      ending = undefined;
+    }
+
+    this.keptLine(line, ending);
+  }
+
+  /**
+   * Tie the company's id that `kept` holds to the account whose session was just opened for
+   * `email`, where every one of these holds, asked in order:
+   * 1. the log-in carries the page's header (`KEPT_FOR_LOG_IN_SHOWN_HEADER`): its page showed what
+   *    was kept;
+   * 2. the account has a row: the one of the address the session was bound to, in lower case, as
+   *    the password's route reads it. The built-in default admin has none;
+   * 3. the account is not a declared machine account, need not use a passkey (`SecondFactorGate`)
+   *    and is not held back until its address is confirmed (`EmailConfirmation`): such an account
+   *    is never tied;
+   * 4. the id reaches no account yet (`LinkedIdentities.tie`).
+   * The email address the company shared is a label and is not read here. Once the tie's write has
+   * answered that it wrote, the account is told by mail (`SignInAddedEmails`): the telling is started
+   * and not waited for, and it never rejects. Resolves to how it ended.
+   */
+  private async tieKept(request: any, email: string, kept: KeptForLogInPayload): Promise<KeptForLogInEnding> {
+    if (request.headers?.[KEPT_FOR_LOG_IN_SHOWN_HEADER] === undefined) {
+      return 'no word from the page';
+    }
+
+    const address = email.toLowerCase();
+    const account = DefaultAdminCredentials.is(address)
+      ? undefined
+      : await getDbAsSystem().get(tables.User, { email: address });
+    if (
+      !account ||
+      account.isLoadedFromSource === true ||
+      new SecondFactorGate().mustUse(account) ||
+      new EmailConfirmation().holdsBack(account)
+    ) {
+      return 'an account that is never tied';
+    }
+
+    if (!(await new LinkedIdentities().tie(account.id, { provider: kept.provider, subject: kept.subject }))) {
+      return 'the id already reaches an account';
+    }
+
+    void new SignInAddedEmails().tell(account.id, kept.provider);
+    return 'tied';
+  }
+
+  /**
+   * The one line of what was kept for a log-in: that an id was tied, that what was kept tied
+   * nothing, or, with no `ending`, that the join itself failed. It is written as the lines of a
+   * sign-in with a company are (`ProviderSignIn`), which ties an id at its own end, and the two are
+   * kept alike by hand: the same logger, and the same fields in the same order, each only where it
+   * is known (the account by its digest, the client, the company's key, the reason). It cannot
+   * throw: a line that cannot be written is a bare one that carries nothing.
+   */
+  private keptLine(line: { account?: string; provider?: string; ip?: string }, ending?: KeptForLogInEnding): void {
+    try {
+      const logger = new Logger({ name: 'providerSignIn' });
+      const fields = {
+        ...(line.account ? { account: line.account } : {}),
+        ...(line.ip ? { ip: line.ip } : {}),
+        ...(line.provider ? { provider: line.provider } : {}),
+      };
+      if (ending === undefined) {
+        logger.error({ message: 'Company sign-in tie failed', obj: fields });
+      } else {
+        logger.info({
+          message: ending === 'tied' ? 'Company sign-in tied' : 'Company sign-in not tied',
+          obj: { ...fields, reason: ending },
+        });
+      }
+    } catch {
+      console.error('The line of what was kept for a log-in could not be written');
+    }
   }
 }

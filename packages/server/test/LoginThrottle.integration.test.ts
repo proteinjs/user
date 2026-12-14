@@ -1,24 +1,42 @@
 import { createHash } from 'crypto';
 import moment from 'moment';
 import { Db, getDbAsSystem } from '@proteinjs/db';
-import { MailSink } from '@proteinjs/email-server';
+import { EmailSender, MailSink } from '@proteinjs/email-server';
 import { SourceRepository } from '@proteinjs/reflection';
 import { Route } from '@proteinjs/server-api';
-import { User, UserAuth, UserRepo, guestUser, routes, tables } from '@proteinjs/user';
+import {
+  KEPT_FOR_LOG_IN_SHOWN_HEADER,
+  PROVIDER_RETURN_MARK,
+  User,
+  UserAuth,
+  UserRepo,
+  guestUser,
+  routes,
+  tables,
+  uiRoutes,
+} from '@proteinjs/user';
 import { login } from '../src/routes/login';
 import { passkeyLogin } from '../src/routes/passkeyLogin';
+import { providerCallback, providerCallbackByQuery } from '../src/routes/providerCallback';
+import { providerSignIn } from '../src/routes/providerSignIn';
 import { SignInCompletion } from '../src/authentication/SignInCompletion';
 import { BlankCredentials } from '../src/authentication/BlankCredentials';
 import { DefaultAdminCredentials } from '../src/authentication/DefaultAdminCredentials';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
+import { PasswordSession } from '../src/authentication/PasswordSession';
 import { AuthChallenges } from '../src/authentication/passkeys/AuthChallenges';
 import { SignInSecondStep } from '../src/authentication/passkeys/SignInSecondStep';
 import { UserPasskeys } from '../src/authentication/passkeys/UserPasskeys';
 import { WebAuthnVerifier } from '../src/authentication/passkeys/WebAuthnVerifier';
+import { IdTokenVerifier } from '../src/authentication/providers/IdTokenVerifier';
+import { KeptForLogIn } from '../src/authentication/providers/KeptForLogIn';
 import { LinkedIdentities } from '../src/authentication/providers/LinkedIdentities';
 import { PasskeyEmails } from '../src/emails/PasskeyEmails';
+import { SignInAddedEmails } from '../src/emails/SignInAddedEmails';
 import { AccountDeletion } from '../src/services/AccountDeletion';
+import { productAsksForConfirmation } from './emailConfirmationHarness';
 import { createPassportRequest } from './passportSessionHarness';
+import { PlayedSignInCompany } from './PlayedSignInCompany';
 import { SoftwareAuthenticator } from './SoftwareAuthenticator';
 import { UserServerTestEnvironment } from './UserServerTestEnvironment';
 import { LogCapture } from './LogCapture';
@@ -72,6 +90,14 @@ const testEnv = new UserServerTestEnvironment();
  * company's answer proved of a person, kept for one log-in, through the same owner: it names no
  * account, holds the company, the id and the address and nothing else, lasts ten minutes at most,
  * is claimed once, and no other row's methods answer it, as its own answer no row of theirs.
+ *
+ * And the routes of such a sign-in (the describe inside the fourth), at `POST
+ * /user/provider-sign-in` and `/user/provider-callback`, where a product has companies on: the
+ * start, the callback in each company's own form, and the finish. Each company is played by the
+ * suite at addresses of its own (`PlayedSignInCompany`), so the library's own description and its
+ * real check of a signed answer run and no socket is opened. Read by what each request answers,
+ * the cookies it sets and clears, the rows it writes, takes and claims, the ties as they stand,
+ * and whether a session was bound.
  */
 
 const WRONG = 'User name or password incorrect';
@@ -91,6 +117,8 @@ type Attempt = {
   saved: Record<string, any>[];
   /** Every cookie the response set or cleared, in order. */
   cookies: CookieAct[];
+  /** The headers the route set on its answer, by their names in lower case: where a route sends a browser on. */
+  headers: Record<string, string>;
   /** What the door threw, when it failed instead of answering. */
   threw?: unknown;
 };
@@ -103,18 +131,21 @@ type CookieJar = Record<string, string>;
  * `jar` is the browser's cookies: the request carries them, and a cookie the response sets or
  * clears is set in or removed from the jar, as a browser would. A door that fails instead of
  * answering is reported (`threw`), with what the request was left holding. `route` is the route
- * the request is for: the log-in's unless another is named.
+ * the request is for: the log-in's unless another is named. `query` is what the request's address
+ * carries after its `?`, for a route that reads it.
  */
 const send = async (
   ip: string,
   body: unknown,
   jar: CookieJar = {},
   headers: Record<string, string> = {},
-  route: Route = login
+  route: Route = login,
+  query: Record<string, unknown> = {}
 ): Promise<Attempt> => {
   let sent: any;
   let status = 200;
   const cookies: CookieAct[] = [];
+  const answered: Record<string, string> = {};
   const response: any = {
     send: (answer: any) => {
       sent = answer;
@@ -123,6 +154,11 @@ const send = async (
       status = code;
       return response;
     },
+    set: (name: string, value: string) => {
+      answered[name.toLowerCase()] = value;
+      return response;
+    },
+    end: () => undefined,
     cookie: (name: string, value: string, options: Record<string, any> = {}) => {
       jar[name] = value;
       cookies.push({ act: 'set', name, options });
@@ -134,6 +170,7 @@ const send = async (
   };
   const { request, saved } = await createPassportRequest({
     body,
+    query,
     headers,
     cookies: { ...jar },
     socket: { remoteAddress: ip },
@@ -145,7 +182,7 @@ const send = async (
   } catch (error) {
     threw = error;
   }
-  return { sent, status, signedInAs: request.session.passport?.user, saved, cookies, threw };
+  return { sent, status, signedInAs: request.session.passport?.user, saved, cookies, headers: answered, threw };
 };
 
 /** One request the door answers: a door that fails instead fails the case. */
@@ -154,9 +191,10 @@ const post = async (
   body: unknown,
   jar: CookieJar = {},
   headers: Record<string, string> = {},
-  route: Route = login
+  route: Route = login,
+  query: Record<string, unknown> = {}
 ): Promise<Attempt> => {
-  const answered = await send(ip, body, jar, headers, route);
+  const answered = await send(ip, body, jar, headers, route, query);
   if (answered.threw) {
     throw answered.threw;
   }
@@ -1819,6 +1857,423 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
     expect(await tiesAsTheyStand()).toEqual(held);
   });
 
+  it('removing an account’s ties removes every tie of that account and none of another account’s: each id then reaches no account, and can be tied again', async () => {
+    const nora = await testEnv.createUser({ name: 'Company Person', email: 'company-untie-nora@test.local' });
+    const omar = await testEnv.createUser({ name: 'Company Person', email: 'company-untie-omar@test.local' });
+    const ties = new LinkedIdentities();
+    const noras = [
+      { provider: 'google', subject: 'company-untie-nora-1' },
+      { provider: 'google', subject: 'company-untie-nora-2' },
+      { provider: 'microsoft', subject: 'company-untie-nora-3' },
+    ];
+    const omars = [
+      { provider: 'google', subject: 'company-untie-omar-1' },
+      { provider: 'microsoft', subject: 'company-untie-omar-2' },
+    ];
+    for (const identity of noras) {
+      expect(await ties.tie(nora.id, identity)).toBe(true);
+    }
+    for (const identity of omars) {
+      expect(await ties.tie(omar.id, identity)).toBe(true);
+    }
+    const everyOtherTie = (await tiesAsTheyStand()).filter((tie) => tie.account !== nora.id);
+
+    // Every tie of the account goes, at each company, and every other tie is as it was.
+    expect(await ties.removeAllOf(nora.id)).toBe(noras.length);
+    expect(await tiesAsTheyStand()).toEqual(everyOtherTie);
+    for (const identity of noras) {
+      expect(await ties.accountOf(identity)).toBeUndefined();
+    }
+    for (const identity of omars) {
+      expect(await ties.accountOf(identity)).toBe(omar.id);
+    }
+
+    // An account that holds no tie: nothing is removed.
+    expect(await ties.removeAllOf(nora.id)).toBe(0);
+    expect(await tiesAsTheyStand()).toEqual(everyOtherTie);
+
+    // An id that was taken off can be tied again, to the account it reached or to another.
+    expect(await ties.tie(omar.id, noras[0])).toBe(true);
+    expect(await ties.tie(nora.id, noras[1])).toBe(true);
+    expect(await ties.accountOf(noras[0])).toBe(omar.id);
+    expect(await ties.accountOf(noras[1])).toBe(nora.id);
+
+    // An account id that is no text names no account: nothing is removed for it.
+    const held = await tiesAsTheyStand();
+    await expect(ties.removeAllOf('')).rejects.toThrow();
+    await expect(ties.removeAllOf(undefined as unknown as string)).rejects.toThrow();
+    expect(await tiesAsTheyStand()).toEqual(held);
+  });
+
+  /**
+   * What a sign-in at a company kept for one log-in, at that log-in: through the two routes a person
+   * logs in at and the one end both end in, with a relying party declared and passkeys on for every
+   * account. Each case keeps the row itself, through its owner, and puts its value into the
+   * browser's cookies under the cookie's own name, so no case needs a route that sets the cookie.
+   * A log-in made where its page showed what was kept carries the page's header. The mail a tie
+   * sends goes to the process's sink, in the library's own words.
+   */
+  describe('what was kept for one log-in, at that log-in', () => {
+    const ties = new LinkedIdentities();
+    const challenges = new AuthChallenges();
+    /** What a log-in page sends with a log-in made where it showed what was kept. */
+    const SHOWN = { [KEPT_FOR_LOG_IN_SHOWN_HEADER]: '1' };
+    /** A product's own words for the mail a tie sends: none registered, so the library's go. */
+    const SIGN_IN_ADDED_MAIL_KEY = '@proteinjs/user-server/DefaultSignInAddedEmailConfigFactory';
+
+    /**
+     * What a company's answer proved of a person, kept as its owner keeps it: the id it would tie,
+     * the cookies of the browser that presents it, and whether a claim has spent it.
+     */
+    const kept = async (proved: Parameters<AuthChallenges['mintKeptForLogIn']>[0]) => {
+      const minted = await keepForLogIn(challenges, proved);
+      return {
+        identity: { provider: proved.provider, subject: proved.subject },
+        jar: { [KeptForLogIn.COOKIE]: minted.token } as CookieJar,
+        spent: async () => Boolean((await minted.row()).consumedAt),
+      };
+    };
+
+    /** A log-in with the account's password from the browser that holds `jar`. */
+    const logIn = async (ip: string, email: string, jar: CookieJar, headers: Record<string, string> = {}) =>
+      await post(ip, { email, password: RIGHT_PASSWORD }, jar, headers);
+
+    /** A whole log-in by a passkey from the browser that holds `jar`: the tap, then the device's answer. */
+    const logInByPasskey = async (
+      ip: string,
+      authenticator: SoftwareAuthenticator,
+      user: Pick<User, 'id'>,
+      jar: CookieJar,
+      headers: Record<string, string> = {}
+    ) => {
+      const { options } = await tap(ip, jar);
+      const passkey = authenticator.assert(options, { ...ORIGIN, userHandle: handleOf(user) });
+      return await post(ip, { passkey }, jar, headers, passkeyLogin);
+    };
+
+    /**
+     * A log-in whose session does not open, though its password was judged the account's: once the
+     * session is made the account no longer holds that password, so the session is ended there.
+     */
+    const logInThatDoesNotOpen = async (ip: string, email: string, jar: CookieJar) => {
+      const stillHolds = jest
+        .spyOn(PasswordSession.prototype as unknown as { accountStillHolds(): Promise<boolean> }, 'accountStillHolds')
+        .mockResolvedValueOnce(false);
+      try {
+        return await logIn(ip, email, jar, SHOWN);
+      } finally {
+        stillHolds.mockRestore();
+      }
+    };
+
+    /** What `act` came to inside two seconds: it answered, or it is still waiting. */
+    const within2s = async (act: Promise<unknown>): Promise<'answered' | 'still waiting'> => {
+      let stopWaiting = () => {};
+      const waited = new Promise<'still waiting'>((resolve) => {
+        const timer = setTimeout(() => resolve('still waiting'), 2000);
+        stopWaiting = () => clearTimeout(timer);
+      });
+      try {
+        return await Promise.race([act.then(() => 'answered' as const), waited]);
+      } finally {
+        stopWaiting();
+      }
+    };
+
+    /** A passkey a case gives an account mails that account, and nothing waits for the mail: the cases' end does. */
+    let passkeyTellings: jest.SpyInstance<Promise<void>, Parameters<PasskeyEmails['tell']>>;
+    /**
+     * A log-in answers without waiting for the mail a tie sends, so a case that reads the sink
+     * first waits for every telling begun so far (each resolves when its send has ended).
+     */
+    let tellings: jest.SpyInstance<Promise<void>, Parameters<SignInAddedEmails['tell']>>;
+    const mailsSettle = async () => {
+      await Promise.all(tellings.mock.results.map((telling) => telling.value));
+    };
+
+    beforeAll(() => {
+      declareRelyingParty();
+      sendMailToTheSink();
+      objectCache()[SIGN_IN_ADDED_MAIL_KEY] = [];
+      turnPasskeysOnForEveryone();
+      objectCache()[AUTHENTICATED_USER_REPO_KEY] = [new UserRepo()];
+      nobodySignedIn();
+      passkeyTellings = jest.spyOn(PasskeyEmails.prototype, 'tell');
+      tellings = jest.spyOn(SignInAddedEmails.prototype, 'tell');
+    });
+    afterAll(async () => {
+      await Promise.all(passkeyTellings.mock.results.map((telling) => telling.value));
+      await mailsSettle();
+      passkeyTellings.mockRestore();
+      tellings.mockRestore();
+      nobodySignedIn();
+      delete objectCache()[AUTHENTICATED_USER_REPO_KEY];
+      (UserAuth as unknown as { userRepo?: unknown }).userRepo = undefined;
+      turnPasskeysOffForEveryone();
+      declareNoRelyingParty();
+      delete objectCache()[SIGN_IN_ADDED_MAIL_KEY];
+      restoreMail();
+    });
+
+    it('a log-in made where its page showed what was kept ties the company’s id to the account whose session it opens, at the password’s route and at the passkey’s, whatever email address the company shared and however the address was typed; a log-in whose session does not open ties nothing', async () => {
+      const nora = await createAccount('kept-tied-nora@test.local');
+      const ines = await createAccount('kept-tied-ines@test.local');
+      const omar = await createAccount('kept-tied-omar@test.local');
+      const omarsPhone = await holdPasskey(omar);
+
+      // The password's route. The company shared the address of another account, and the person
+      // types their own in another letter case than its row holds: the id is tied to the account
+      // the session is opened for, and what was kept is spent.
+      const first = await kept({ provider: 'google', subject: 'kept-tied-person-1', email: ines.email });
+      const byPassword = await logIn('198.19.210.1', 'Kept-Tied-Nora@Test.Local', first.jar, SHOWN);
+      expect(byPassword.sent).toEqual({});
+      expect(byPassword.signedInAs).toBe(nora.email);
+      expect(await ties.accountOf(first.identity)).toBe(nora.id);
+      expect(await first.spent()).toBe(true);
+
+      // The passkey's route, where the company shared no address.
+      const second = await kept({ provider: 'microsoft', subject: 'kept-tied-person-2' });
+      const byPasskey = await logInByPasskey('198.19.210.2', omarsPhone, omar, second.jar, SHOWN);
+      expect(byPasskey.sent).toEqual({});
+      expect(byPasskey.signedInAs).toBe(omar.email);
+      expect(await ties.accountOf(second.identity)).toBe(omar.id);
+      expect(await second.spent()).toBe(true);
+
+      // A log-in whose session does not open ties nothing, though its password was the account's.
+      const third = await kept({ provider: 'google', subject: 'kept-tied-person-3', email: nora.email });
+      const unopened = await logInThatDoesNotOpen('198.19.210.3', nora.email, third.jar);
+      expect(unopened.sent).toEqual({ error: WRONG });
+      expect(unopened.signedInAs).toBeUndefined();
+      expect(await ties.accountOf(third.identity)).toBeUndefined();
+
+      // Each id reaches the account its log-in opened, and no other tie was written for them.
+      expect((await tiesAsTheyStand()).filter((tie) => tie.subject.startsWith('kept-tied-person-'))).toHaveLength(2);
+    });
+
+    it('nothing is tied by a log-in that fails, which leaves what was kept as it was for the log-in that follows; nor by a sign-in that proved the account another way than its password or its passkey, though it presents what was kept; nor by a log-in whose page did not show what was kept, which spends it; and a tie that cannot be written leaves the session open and the log-in answered as open', async () => {
+      const nora = await createAccount('kept-untied-nora@test.local');
+
+      // A wrong password, and the right one where the session does not open: no session, nothing
+      // tied, and what was kept is as it was.
+      const first = await kept({ provider: 'google', subject: 'kept-untied-person-1' });
+      const wrong = await post('198.19.211.1', { email: nora.email, password: 'not the password' }, first.jar, SHOWN);
+      expect(wrong.sent).toEqual({ error: WRONG });
+      expect(wrong.signedInAs).toBeUndefined();
+      const unopened = await logInThatDoesNotOpen('198.19.211.1', nora.email, first.jar);
+      expect(unopened.sent).toEqual({ error: WRONG });
+      expect(unopened.signedInAs).toBeUndefined();
+      expect(await ties.accountOf(first.identity)).toBeUndefined();
+      expect(await first.spent()).toBe(false);
+
+      // A sign-in that proved the account another way ends at the same end, and its session opens.
+      // It presents what was kept, with the page's header, and joins nothing and spends nothing.
+      const elsewhere = await createPassportRequest({
+        cookies: { ...first.jar },
+        headers: SHOWN,
+        socket: { remoteAddress: '198.19.211.2' },
+      });
+      expect(await new SignInCompletion().signIn(elsewhere.request, await accountRow(nora))).toBeUndefined();
+      expect(elsewhere.request.session.passport).toEqual({ user: nora.email });
+      expect(await ties.accountOf(first.identity)).toBeUndefined();
+      expect(await first.spent()).toBe(false);
+
+      // The log-in that follows ties it: what was kept was left as it was.
+      const followed = await logIn('198.19.211.1', nora.email, first.jar, SHOWN);
+      expect(followed.signedInAs).toBe(nora.email);
+      expect(await ties.accountOf(first.identity)).toBe(nora.id);
+
+      // A log-in whose page did not show what was kept: its session opens, what was kept is spent
+      // and nothing is tied, at that log-in or at one that follows it from a page that shows it.
+      const second = await kept({ provider: 'google', subject: 'kept-untied-person-2' });
+      const unshown = await logIn('198.19.211.3', nora.email, second.jar);
+      expect(unshown.sent).toEqual({});
+      expect(unshown.signedInAs).toBe(nora.email);
+      expect(await second.spent()).toBe(true);
+      const late = await logIn('198.19.211.3', nora.email, second.jar, SHOWN);
+      expect(late.signedInAs).toBe(nora.email);
+      expect(await ties.accountOf(second.identity)).toBeUndefined();
+
+      // A tie that cannot be written: the session is open by then and stands, the log-in is
+      // answered as open, and nothing is tied.
+      const third = await kept({ provider: 'microsoft', subject: 'kept-untied-person-3' });
+      const insert = Db.prototype.insert;
+      const tieFails = jest.spyOn(Db.prototype, 'insert').mockImplementation(function (this: any, table, ...rest) {
+        return table.name === tables.LinkedIdentity.name
+          ? Promise.reject(new Error('the tie could not be written'))
+          : insert.call(this, table, ...rest);
+      });
+      const unwritten: Attempt[] = [];
+      try {
+        unwritten.push(await logIn('198.19.211.4', nora.email, third.jar, SHOWN));
+      } finally {
+        tieFails.mockRestore();
+      }
+      expect(unwritten[0].sent).toEqual({});
+      expect(unwritten[0].signedInAs).toBe(nora.email);
+      expect(await third.spent()).toBe(true);
+      expect(await ties.accountOf(third.identity)).toBeUndefined();
+    });
+
+    it('an account that must use a passkey, a declared machine account, an account held back until it confirms its address and the built-in default admin are never tied: the log-in opens as it always does, the id reaches no account, and what was kept is spent, so a log-in to an ordinary account that follows ties nothing', async () => {
+      const ordinary = await createAccount('kept-never-ordinary@test.local');
+      /** After a log-in that is never tied: the id reaches no account, what was kept is spent, and the ordinary log-in that follows with it ties nothing. */
+      const neverTied = async (what: Awaited<ReturnType<typeof kept>>, ip: string) => {
+        expect(await ties.accountOf(what.identity)).toBeUndefined();
+        expect(await what.spent()).toBe(true);
+        const followed = await logIn(ip, ordinary.email, what.jar, SHOWN);
+        expect(followed.signedInAs).toBe(ordinary.email);
+        expect(await ties.accountOf(what.identity)).toBeUndefined();
+      };
+
+      // An account that must use a passkey, logged in by that passkey alone.
+      const admin = await createAccount('kept-never-admin@test.local', ['admin']);
+      const adminsKey = await holdPasskey(admin);
+      const alone = await kept({ provider: 'google', subject: 'kept-never-person-1', email: admin.email });
+      const byPasskey = await logInByPasskey('198.19.212.1', adminsKey, admin, alone.jar, SHOWN);
+      expect(byPasskey.sent).toEqual({});
+      expect(byPasskey.signedInAs).toBe(admin.email);
+      await neverTied(alone, '198.19.212.2');
+
+      // The same account, logged in by its password and its passkey after it.
+      const afterPassword = await kept({ provider: 'google', subject: 'kept-never-person-2', email: admin.email });
+      const step = await logIn('198.19.212.3', admin.email, afterPassword.jar, SHOWN);
+      expect(step.sent.secondStep?.kind).toBe('passkey');
+      expect(await afterPassword.spent()).toBe(false);
+      const answered = await post(
+        '198.19.212.3',
+        { passkey: adminsKey.assert(step.sent.secondStep.options, ORIGIN) },
+        afterPassword.jar,
+        SHOWN
+      );
+      expect(answered.sent).toEqual({});
+      expect(answered.signedInAs).toBe(admin.email);
+      await neverTied(afterPassword, '198.19.212.4');
+
+      // A declared machine account, signed in with its secret.
+      const secret = 'a-generated-machine-secret';
+      await getDbAsSystem().insert(tables.User, {
+        name: 'Declared machine',
+        email: 'kept-never-machine@test.local',
+        password: createHash('sha256').update(secret).digest('hex'),
+        emailVerified: true,
+        roles: [],
+        isLoadedFromSource: true,
+        machine: true,
+      });
+      const forMachine = await kept({ provider: 'microsoft', subject: 'kept-never-person-3' });
+      const machine = await post(
+        '198.19.212.5',
+        { email: 'kept-never-machine@test.local', password: secret },
+        forMachine.jar,
+        SHOWN
+      );
+      expect(machine.sent).toEqual({});
+      expect(machine.signedInAs).toBe('kept-never-machine@test.local');
+      await neverTied(forMachine, '198.19.212.6');
+
+      // An account that is held back until its address is confirmed, where the product asks for that.
+      const waiting = await createAccount('kept-never-waiting@test.local');
+      await getDbAsSystem().update(tables.User, { id: waiting.id, emailVerified: false, emailConfirmationAsked: true });
+      const forWaiting = await kept({ provider: 'google', subject: 'kept-never-person-4', email: waiting.email });
+      productAsksForConfirmation(true);
+      try {
+        const held = await logIn('198.19.212.7', waiting.email, forWaiting.jar, SHOWN);
+        expect(held.sent).toEqual({});
+        expect(held.signedInAs).toBe(waiting.email);
+        await neverTied(forWaiting, '198.19.212.8');
+      } finally {
+        productAsksForConfirmation(false);
+      }
+
+      // The built-in default admin, which has no account row, also where a row holds its address.
+      const address = 'kept-never-default-admin@test.local';
+      const credentials = DefaultAdminCredentials as unknown as {
+        CREDENTIALS?: { username: string; password: string };
+      };
+      credentials.CREDENTIALS = { username: address, password: 'a-bootstrap-password' };
+      declareNoRelyingParty();
+      try {
+        await createAccount(address);
+        const forBuiltIn = await kept({ provider: 'microsoft', subject: 'kept-never-person-5' });
+        const builtIn = await post(
+          '198.19.212.9',
+          { email: 'Kept-Never-Default-Admin@Test.Local', password: 'a-bootstrap-password' },
+          forBuiltIn.jar,
+          SHOWN
+        );
+        expect(builtIn.sent).toEqual({});
+        expect(builtIn.signedInAs).toBe(address);
+        await neverTied(forBuiltIn, '198.19.212.10');
+      } finally {
+        declareRelyingParty();
+        credentials.CREDENTIALS = undefined;
+      }
+    });
+
+    it('a log-in that ties a sign-in at a company mails the account’s address once, naming the company, and does not wait for the mail; a log-in that ties nothing mails nothing', async () => {
+      const nora = await createAccount('kept-mailed-nora@test.local');
+      const other = await createAccount('kept-mailed-other@test.local');
+      await mailsSettle();
+      MailSink.get().clear();
+
+      // Tied to nothing, three ways: the id already reaches an account; the page did not show what
+      // was kept; the tie cannot be written. Each log-in opens, and none is mailed.
+      const taken = await kept({ provider: 'google', subject: 'kept-mailed-person-taken' });
+      expect(await ties.tie(other.id, taken.identity)).toBe(true);
+      expect((await logIn('198.19.213.1', nora.email, taken.jar, SHOWN)).signedInAs).toBe(nora.email);
+      const unshown = await kept({ provider: 'google', subject: 'kept-mailed-person-unshown' });
+      expect((await logIn('198.19.213.1', nora.email, unshown.jar)).signedInAs).toBe(nora.email);
+      const unwritten = await kept({ provider: 'google', subject: 'kept-mailed-person-unwritten' });
+      const insert = Db.prototype.insert;
+      const tieFails = jest.spyOn(Db.prototype, 'insert').mockImplementation(function (this: any, table, ...rest) {
+        return table.name === tables.LinkedIdentity.name
+          ? Promise.reject(new Error('the tie could not be written'))
+          : insert.call(this, table, ...rest);
+      });
+      try {
+        expect((await logIn('198.19.213.1', nora.email, unwritten.jar, SHOWN)).signedInAs).toBe(nora.email);
+      } finally {
+        tieFails.mockRestore();
+      }
+      await mailsSettle();
+      expect(await ties.accountOf(taken.identity)).toBe(other.id);
+      expect(await ties.accountOf(unshown.identity)).toBeUndefined();
+      expect(await ties.accountOf(unwritten.identity)).toBeUndefined();
+      expect(MailSink.get().list()).toEqual([]);
+
+      // Tied: one mail, to the account's address alone. It names the company, and nothing of the
+      // address the company shared.
+      const joined = await kept({
+        provider: 'microsoft',
+        subject: 'kept-mailed-person-1',
+        email: 'kept-mailed-shared@test.local',
+      });
+      expect((await logIn('198.19.213.2', nora.email, joined.jar, SHOWN)).sent).toEqual({});
+      expect(await ties.accountOf(joined.identity)).toBe(nora.id);
+      await mailsSettle();
+      const mails = MailSink.get().list();
+      expect(mails).toHaveLength(1);
+      expect(mails[0].to).toEqual([nora.email]);
+      expect(`${mails[0].subject} ${mails[0].text}`).toContain('Microsoft');
+      expect(JSON.stringify(mails[0])).not.toContain('kept-mailed-shared');
+
+      // The log-in does not wait for its mail: with a sender that never settles it is answered,
+      // and the id is tied.
+      const neverSettles = jest
+        .spyOn(EmailSender.prototype, 'sendEmail')
+        .mockReturnValue(new Promise<void>(() => undefined));
+      try {
+        const again = await kept({ provider: 'google', subject: 'kept-mailed-person-2' });
+        expect(await within2s(logIn('198.19.213.3', nora.email, again.jar, SHOWN))).toBe('answered');
+        expect(await ties.accountOf(again.identity)).toBe(nora.id);
+      } finally {
+        neverSettles.mockRestore();
+        // That telling never ends: the cases' end waits only for the others.
+        tellings.mockClear();
+      }
+    });
+  });
+
   it('a try takes one answer and no second: a second answer for the same try is refused and changes nothing the row keeps', async () => {
     const tries = new AuthChallenges();
     const begun = await beginTry(tries, '/login?from=a-page');
@@ -2049,5 +2504,917 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
     expect(await challenges.claimKeptForLogIn(answered!.second)).toBeUndefined();
     expect(await aTry.row()).toEqual(asAnswered);
     expect(await challenges.claimProviderTry(answered!.second, aTry.token)).toBeDefined();
+  });
+
+  describe('the routes of a sign-in at a company: the start, the callback and the finish', () => {
+    const google = new PlayedSignInCompany('google');
+    const microsoft = new PlayedSignInCompany('microsoft');
+    const LOG_IN = `/${uiRoutes.auth.login}`;
+    /** The log-in page's own address with the mark of a return in its query, and nothing else. */
+    const RETURNED = `${LOG_IN}?${PROVIDER_RETURN_MARK}`;
+    const turnCompaniesOn = () => {
+      objectCache()[SIGN_IN_METHODS_KEY] = [PlayedSignInCompany.on(google, microsoft)];
+    };
+    const turnCompaniesOff = () => {
+      objectCache()[SIGN_IN_METHODS_KEY] = [];
+    };
+    const account = async (email: string) => await testEnv.createUser({ name: 'Company Person', email });
+    const noSession = (answered: Attempt) => {
+      expect(answered.signedInAs).toBeUndefined();
+      expect(answered.saved).toEqual([]);
+    };
+    const digestOf = (value: string) => createHash('sha256').update(value).digest('hex');
+    const setBy = (answered: Attempt) => answered.cookies.filter((cookie) => cookie.act === 'set');
+
+    /** The rows of tries as they stand, in a fixed order: what a request that touched none leaves as it was. */
+    const triesAsTheyStand = async () =>
+      (await tryRows())
+        .map((row) => ({
+          id: row.id,
+          kind: row.kind,
+          tokenHash: row.tokenHash,
+          claimed: Boolean(row.consumedAt),
+          payload: row.payload,
+        }))
+        .sort((a, b) => a.id.localeCompare(b.id));
+    /** The rows of what is kept for one log-in, as the table holds them. */
+    const keptRows = async () =>
+      (await getDbAsSystem().query(tables.AuthChallenge, {})).filter((row) => row.kind === 'kept_for_log_in');
+
+    /** The start: the tap of a company's button on the page at `landing`, with a jar to keep the try's cookie in. */
+    const begin = async (ip: string, company: PlayedSignInCompany, jar: CookieJar = {}, landing: unknown = LOG_IN) => {
+      const begun = await post(ip, { provider: company.provider, landing }, jar, {}, providerSignIn);
+      return { jar, begun, address: begun.sent?.address as string };
+    };
+    /** A company's answer carried back in the address, as a browser sent on by a GET carries it. */
+    const byQuery = async (ip: string, answer: Record<string, unknown>, jar: CookieJar) =>
+      await post(ip, undefined, jar, {}, providerCallbackByQuery, answer);
+    /**
+     * A company's answer carried back as a posted form, as a browser posts one: urlencoded, with
+     * its length declared. `says` is what the request says of its body in place of that.
+     */
+    const byForm = async (
+      ip: string,
+      answer: Record<string, unknown>,
+      jar: CookieJar,
+      says: Record<string, string | undefined> = {}
+    ) => {
+      const length = Buffer.byteLength(new URLSearchParams(answer as Record<string, string>).toString());
+      const said: Record<string, string | undefined> = {
+        'content-type': 'application/x-www-form-urlencoded',
+        'content-length': String(length),
+        ...says,
+      };
+      const headers: Record<string, string> = {};
+      for (const name of Object.keys(said)) {
+        const value = said[name];
+        if (value !== undefined) {
+          headers[name] = value;
+        }
+      }
+      return await post(ip, answer, jar, headers, providerCallback);
+    };
+    /** A company's answer carried back in the form that company answers in. */
+    const carryBack = async (
+      ip: string,
+      company: PlayedSignInCompany,
+      answer: Record<string, unknown>,
+      jar: CookieJar
+    ) => (company.provider === 'microsoft' ? await byForm(ip, answer, jar) : await byQuery(ip, answer, jar));
+    /** The finish: what the page posts once it is back from the company. */
+    const finish = async (ip: string, jar: CookieJar, body: unknown = {}) =>
+      await post(ip, body, jar, {}, providerSignIn);
+    /** A try as far as its return: the start, and the company's answer for `claims` carried back. */
+    const returned = async (
+      ip: string,
+      company: PlayedSignInCompany,
+      claims: Record<string, unknown>,
+      landing: unknown = LOG_IN
+    ) => {
+      const { jar, begun, address } = await begin(ip, company, {}, landing);
+      const back = await carryBack(ip, company, await company.sendsBack(address, claims), jar);
+      return { jar, begun, back };
+    };
+    /** A whole sign-in: the start, the company's answer carried back, and the finish. */
+    const signIn = async (
+      ip: string,
+      company: PlayedSignInCompany,
+      claims: Record<string, unknown>,
+      landing: unknown = LOG_IN
+    ) => {
+      const tried = await returned(ip, company, claims, landing);
+      return { ...tried, finished: await finish(ip, tried.jar) };
+    };
+    /** What a callback answers: the browser is sent on to `to` by a 303 with no body that is never stored, and no session. */
+    const sentOn = (answered: Attempt, to: string) => {
+      expect(answered.status).toBe(303);
+      expect(answered.sent).toBeUndefined();
+      expect(answered.headers).toEqual({ 'cache-control': 'no-store', location: to });
+      noSession(answered);
+    };
+    /** Run with the process outside development, as a deployed one is: its cookies are marked Secure. */
+    const outsideDevelopment = async (run: () => Promise<void>) => {
+      const development = process.env.DEVELOPMENT;
+      delete process.env.DEVELOPMENT;
+      try {
+        await run();
+      } finally {
+        if (development === undefined) {
+          delete process.env.DEVELOPMENT;
+        } else {
+          process.env.DEVELOPMENT = development;
+        }
+      }
+    };
+    /**
+     * What `run` resolved to, and what the process wrote while it ran, without colour codes: its
+     * error lines, and its lines of every other level.
+     */
+    const linesDuring = async <Answered>(run: () => Promise<Answered>) => {
+      const errorLines: string[] = [];
+      const otherLines: string[] = [];
+      const line = (parts: unknown[]) =>
+        plain(parts.map((part) => (typeof part === 'string' ? part : JSON.stringify(part))).join(' '));
+      const spies: jest.SpyInstance[] = (['log', 'info', 'warn', 'debug'] as const).map((level) =>
+        jest.spyOn(console, level).mockImplementation((...parts: unknown[]) => {
+          otherLines.push(line(parts));
+        })
+      );
+      spies.push(
+        jest.spyOn(console, 'error').mockImplementation((...parts: unknown[]) => {
+          errorLines.push(line(parts));
+        })
+      );
+      try {
+        return { answered: await run(), errors: errorLines, others: otherLines };
+      } finally {
+        spies.forEach((spy) => spy.mockRestore());
+      }
+    };
+
+    beforeAll(async () => {
+      await PlayedSignInCompany.play(google, microsoft);
+      turnCompaniesOn();
+      objectCache()[AUTHENTICATED_USER_REPO_KEY] = [new UserRepo()];
+      nobodySignedIn();
+    });
+    afterAll(() => {
+      nobodySignedIn();
+      delete objectCache()[AUTHENTICATED_USER_REPO_KEY];
+      (UserAuth as unknown as { userRepo?: unknown }).userRepo = undefined;
+      turnCompaniesOff();
+      declareNoRelyingParty();
+      PlayedSignInCompany.stop();
+    });
+
+    it('a person whose company proves the email of their confirmed account, in whatever letter case the company shares it, is signed in to that account: one tie is written, and the session is that account’s, opened in one save that carries no second-factor record; a second sign-in reaches the same account by the tie, whatever email the company shares then; and a tie that cannot be written leaves the session standing, with its failure as one error line, and the next sign-in is joined by the email again', async () => {
+      const nora = await account('door-nora@field.example');
+      const omar = await account('door-omar@field.example');
+      const sub = 'door-person-1';
+      const tiesBefore = (await tiesAsTheyStand()).map((tie) => tie.id);
+      const keptBefore = (await keptRows()).length;
+      const written = async () =>
+        (await tiesAsTheyStand())
+          .filter((tie) => !tiesBefore.includes(tie.id))
+          .map((tie) => ({ account: tie.account, provider: tie.provider, subject: tie.subject }));
+
+      const first = await signIn(
+        '198.20.1.1',
+        google,
+        google.person(sub, { email: 'Door-Nora@Field.Example', proven: true })
+      );
+      expect(first.finished.sent).toEqual({});
+      expect(first.finished.signedInAs).toBe(nora.email);
+      expect(first.finished.saved).toHaveLength(1);
+      expect(first.finished.saved[0].passport).toEqual({ user: nora.email });
+      expect(first.finished.saved[0].secondFactor).toBeUndefined();
+      expect(await written()).toEqual([{ account: nora.id, provider: 'google', subject: sub }]);
+      // A sign-in that opened its session keeps nothing for a log-in and sets no cookie.
+      expect(setBy(first.finished)).toEqual([]);
+      expect((await keptRows()).length).toBe(keptBefore);
+
+      // The same id at the company again, now sharing an address that another account holds, and
+      // then none at all: the tie decides, and no second tie is written.
+      const second = await signIn('198.20.1.2', google, google.person(sub, { email: omar.email, proven: true }));
+      expect(second.finished.sent).toEqual({});
+      expect(second.finished.signedInAs).toBe(nora.email);
+      const third = await signIn('198.20.1.3', google, google.person(sub));
+      expect(third.finished.sent).toEqual({});
+      expect(third.finished.signedInAs).toBe(nora.email);
+      expect(await written()).toEqual([{ account: nora.id, provider: 'google', subject: sub }]);
+
+      // A tie that cannot be written: the session stands and the failure is one error line. The
+      // next sign-in reaches the account by its email again, and is tied.
+      const pia = await account('door-pia@field.example');
+      const pias = google.person('door-person-1b', { email: pia.email, proven: true });
+      const tiesOf = async (user: User) => (await written()).filter((tie) => tie.account === user.id);
+      const tying = jest
+        .spyOn(LinkedIdentities.prototype, 'tie')
+        .mockRejectedValueOnce(new Error('the tie could not be written'));
+      const untied = await linesDuring(async () => await signIn('198.20.1.4', google, pias));
+      tying.mockRestore();
+      expect(untied.answered.finished.sent).toEqual({});
+      expect(untied.answered.finished.signedInAs).toBe(pia.email);
+      expect(untied.errors.filter((line) => line.includes('Sign-in failed'))).toHaveLength(1);
+      expect(await tiesOf(pia)).toEqual([]);
+      const tiedNext = await signIn('198.20.1.5', google, pias);
+      expect(tiedNext.finished.signedInAs).toBe(pia.email);
+      expect(await tiesOf(pia)).toEqual([{ account: pia.id, provider: 'google', subject: 'door-person-1b' }]);
+    });
+
+    it('the finish takes a try’s two values from its two cookies and from nowhere else: the same values in the body of a request that carries no cookie claim nothing and open nothing, and the two cookies then finish the sign-in whatever the body says', async () => {
+      const nora = await account('door-cookies@field.example');
+      const { jar, begun, back } = await returned(
+        '198.20.2.1',
+        google,
+        google.person('door-person-2', { email: nora.email, proven: true })
+      );
+      const [first, second] = [setBy(begun)[0].name, setBy(back)[0].name];
+      const values = { first: jar[first], second: jar[second] };
+      expect(Object.keys(jar).sort()).toEqual([first, second].sort());
+
+      // The two values in a body, under the cookies' own names and under plainer ones: nothing.
+      const inTheBody = {
+        [first]: values.first,
+        [second]: values.second,
+        token: values.first,
+        second: values.second,
+        cookies: { ...jar },
+      };
+      const bodied = await finish('198.20.2.2', {}, inTheBody);
+      expect(bodied.sent).toEqual({ ending: 'did-not-finish' });
+      noSession(bodied);
+
+      // The cookies finish it, whatever the body carries in their place, and both go with the finish.
+      const finished = await finish('198.20.2.1', jar, { [first]: 'f'.repeat(64), [second]: 'f'.repeat(64) });
+      expect(finished.sent).toEqual({});
+      expect(finished.signedInAs).toBe(nora.email);
+      expect(finished.cookies.map((cookie) => cookie.act)).toEqual(['clear', 'clear']);
+      expect(jar).toEqual({});
+    });
+
+    it('the start is answered the company’s address, sets one cookie on the finish’s own path and writes one row; a browser that is already signed in is answered an empty answer and handed no row; a landing is kept only as a page of this site that finishes a sign-in, in its resolved form and never as handed, and the log-in page stands in for any other; and nothing the start answers carries the try’s token or its code verifier', async () => {
+      const standing = { httpOnly: true, secure: true, sameSite: 'strict', path: routes.providerSignIn.path };
+      await outsideDevelopment(async () => {
+        const known = (await tryRows()).map((row) => row.id);
+        const landing = '/login?from=a-page#returnTo=%2Fdocument';
+        const { jar, begun, address } = await begin('198.20.3.1', google, {}, landing);
+
+        // The answer is the company's own address for this site's client, and nothing beside it.
+        expect(Object.keys(begun.sent)).toEqual(['address']);
+        const asked = new URL(address);
+        expect(`${asked.origin}${asked.pathname}`).toBe(google.addresses.authorization);
+        expect(asked.searchParams.get('client_id')).toBe(google.client.clientId);
+        expect(asked.searchParams.get('redirect_uri')).toBe(
+          `${PlayedSignInCompany.SITE}${routes.providerCallback.path}`
+        );
+        noSession(begun);
+
+        // One row, found by the value the company will carry back, holding the landing.
+        const [row, ...others] = (await tryRows()).filter((made) => !known.includes(made.id));
+        expect(others).toEqual([]);
+        const kept = row.payload as Record<string, string>;
+        expect(row.kind).toBe('provider_sign_in');
+        expect(row.tokenHash).toBe(digestOf(asked.searchParams.get('state') ?? ''));
+        expect(kept).toMatchObject({ provider: 'google', landing, nonce: asked.searchParams.get('nonce') });
+
+        // One cookie: the try's token, on the finish's own path, for the try's ten minutes at most.
+        expect(begun.cookies).toHaveLength(1);
+        const cookie = begun.cookies[0];
+        expect(cookie).toMatchObject({ act: 'set', options: standing });
+        expect(cookie.options.maxAge).toBeGreaterThan(540_000);
+        expect(cookie.options.maxAge).toBeLessThanOrEqual(600_000);
+        expect(cookie.name).not.toMatch(/google|microsoft|provider|company|person|account|email/i);
+        expect(Object.keys(jar)).toEqual([cookie.name]);
+        expect(kept.token).toBe(digestOf(jar[cookie.name]));
+
+        // Nothing the start answers carries the try's token or its code verifier.
+        const answered = JSON.stringify(begun.sent);
+        expect(answered).not.toContain(jar[cookie.name]);
+        expect(answered).not.toContain(kept.codeVerifier);
+
+        // A browser that is already signed in: an empty answer, no row and no cookie.
+        const nora = await account('door-start-signed-in@field.example');
+        testEnv.actAs(nora);
+        try {
+          const rows = await triesAsTheyStand();
+          const signedIn = await begin('198.20.3.2', google);
+          expect(signedIn.begun.sent).toEqual({});
+          expect(signedIn.begun.cookies).toEqual([]);
+          expect(await triesAsTheyStand()).toEqual(rows);
+        } finally {
+          nobodySignedIn();
+        }
+
+        // The landing a start keeps, as its row holds it. A start is never refused for its landing.
+        const landingKept = async (handed: unknown) => {
+          const before = (await tryRows()).map((made) => made.id);
+          const started = await post('198.20.3.3', { provider: 'google', landing: handed }, {}, {}, providerSignIn);
+          expect(Object.keys(started.sent)).toEqual(['address']);
+          const [made] = (await tryRows()).filter((one) => !before.includes(one.id));
+          return (made.payload as Record<string, string>).landing;
+        };
+        expect(await landingKept(LOG_IN)).toBe(LOG_IN);
+        expect(await landingKept('/login/../login?from=a b')).toBe('/login?from=a%20b');
+        const longest = `/login?from=${'a'.repeat(2_048 - '/login?from='.length)}`;
+        expect(await landingKept(longest)).toBe(longest);
+        const notKept = [
+          'https://evil.example/login',
+          '//evil.example/login',
+          '/\\evil.example/login',
+          'login',
+          '/document?id=42',
+          '/login/forgot-password',
+          '/',
+          '',
+          // Too long: by one character; as handed, though it resolves to a short one; and as
+          // resolved, though it is handed short.
+          `${longest}a`,
+          `/${'./'.repeat(1_100)}login?from=a-page`,
+          `/login?from=${'a '.repeat(1_000)}`,
+          undefined,
+          42,
+          ['/login?from=a-list'],
+          { path: '/login?from=an-object' },
+        ];
+        for (const handed of notKept) {
+          expect(await landingKept(handed)).toBe(LOG_IN);
+        }
+
+        // In development the cookie rides plain http, as the session's own does.
+        process.env.DEVELOPMENT = 'true';
+        const local = await begin('198.20.3.4', microsoft);
+        expect(local.begun.cookies[0]).toMatchObject({ act: 'set', options: { ...standing, secure: false } });
+      });
+    });
+
+    it('the callback opens no session: it takes each company’s answer in that company’s own form, hands the browser a second cookie of the first one’s attributes and sends it on by a 303 with no body to the page the try began on, with the mark added to that page’s query and nothing else of it changed; an answer in the other form, one that names another issuer beside its code, and one whose code is another company’s are each a try that did not finish, judged by the company the try was begun with; and an answer that finds no open try, or a posted form that does not say it is small and urlencoded, is sent to the log-in page with nothing taken and no cookie set', async () => {
+      const nora = await account('door-callback@field.example');
+      const claims = (company: PlayedSignInCompany, sub: string) =>
+        company.person(sub, { email: nora.email, proven: true });
+      const didNotFinish = async (ip: string, jar: CookieJar, company: PlayedSignInCompany) => {
+        const finished = await finish(ip, jar);
+        expect(finished.sent).toEqual({ ending: 'did-not-finish', provider: company.provider });
+        noSession(finished);
+      };
+
+      await outsideDevelopment(async () => {
+        // Google answers in the address. The mark joins the landing's query; its fragment stays as it was.
+        const byGoogle = await returned(
+          '198.20.4.1',
+          google,
+          claims(google, 'door-callback-1'),
+          '/login?from=a-page#returnTo=%2Fdocument'
+        );
+        sentOn(byGoogle.back, `/login?from=a-page&${PROVIDER_RETURN_MARK}#returnTo=%2Fdocument`);
+        const first = byGoogle.begun.cookies[0];
+        const [second, ...more] = byGoogle.back.cookies;
+        expect(more).toEqual([]);
+        expect(second.act).toBe('set');
+        expect(second.name).not.toBe(first.name);
+        expect(second.name).not.toMatch(/google|microsoft|provider|company|person|account|email/i);
+        expect({ ...second.options, maxAge: 0 }).toEqual({ ...first.options, maxAge: 0 });
+        expect(second.options.maxAge).toBeGreaterThan(0);
+        expect(second.options.maxAge).toBeLessThanOrEqual(first.options.maxAge);
+        expect(Object.keys(byGoogle.jar).sort()).toEqual([first.name, second.name].sort());
+        expect((await finish('198.20.4.1', byGoogle.jar)).signedInAs).toBe(nora.email);
+
+        // Microsoft answers with a posted form.
+        const byMicrosoft = await returned('198.20.4.2', microsoft, claims(microsoft, 'door-callback-2'));
+        sentOn(byMicrosoft.back, RETURNED);
+        expect(setBy(byMicrosoft.back)).toHaveLength(1);
+        expect((await finish('198.20.4.2', byMicrosoft.jar)).signedInAs).toBe(nora.email);
+      });
+
+      // An answer in the other form than its company's: the try is taken and did not finish, the
+      // browser returns to its page, and the company is asked nothing.
+      const exchanges = () => ({ google: google.exchanges.length, microsoft: microsoft.exchanges.length });
+      const asked = exchanges();
+      const posted = await begin('198.20.4.3', google);
+      const postedBack = await byForm(
+        '198.20.4.3',
+        await google.sendsBack(posted.address, claims(google, 'door-callback-3')),
+        posted.jar
+      );
+      sentOn(postedBack, RETURNED);
+      expect(setBy(postedBack)).toHaveLength(1);
+      await didNotFinish('198.20.4.3', posted.jar, google);
+      const inTheAddress = await begin('198.20.4.4', microsoft);
+      const addressedBack = await byQuery(
+        '198.20.4.4',
+        await microsoft.sendsBack(inTheAddress.address, claims(microsoft, 'door-callback-4')),
+        inTheAddress.jar
+      );
+      sentOn(addressedBack, RETURNED);
+      await didNotFinish('198.20.4.4', inTheAddress.jar, microsoft);
+      expect(exchanges()).toEqual(asked);
+
+      // The company is the one the try was begun with, never one the answer names. A code that
+      // Microsoft would exchange for this very try, carried back to a try begun with Google with
+      // Microsoft named beside it, is exchanged at Google, which does not know it.
+      const crossed = await begin('198.20.4.5', google);
+      const asMicrosoftIsAsked = new URL(crossed.address);
+      asMicrosoftIsAsked.searchParams.set('client_id', microsoft.client.clientId);
+      const crossedAnswer = await microsoft.sendsBack(asMicrosoftIsAsked.href, claims(microsoft, 'door-callback-5'));
+      const crossedBack = await byQuery(
+        '198.20.4.5',
+        { ...crossedAnswer, provider: 'microsoft', company: 'microsoft' },
+        crossed.jar
+      );
+      sentOn(crossedBack, RETURNED);
+      expect(exchanges()).toEqual({ google: asked.google + 1, microsoft: asked.microsoft });
+      await didNotFinish('198.20.4.5', crossed.jar, google);
+
+      // An issuer named beside the code must be the company's own; its own is taken.
+      const named = await begin('198.20.4.6', google);
+      const namedBack = await byQuery(
+        '198.20.4.6',
+        {
+          ...(await google.sendsBack(named.address, claims(google, 'door-callback-6'))),
+          iss: `https://login.microsoftonline.com/${PlayedSignInCompany.WORK_TENANT}/v2.0`,
+        },
+        named.jar
+      );
+      sentOn(namedBack, RETURNED);
+      await didNotFinish('198.20.4.6', named.jar, google);
+      const itsOwn = await begin('198.20.4.7', google);
+      await byQuery(
+        '198.20.4.7',
+        {
+          ...(await google.sendsBack(itsOwn.address, claims(google, 'door-callback-7'))),
+          iss: 'https://accounts.google.com',
+        },
+        itsOwn.jar
+      );
+      expect((await finish('198.20.4.7', itsOwn.jar)).signedInAs).toBe(nora.email);
+
+      // An answer that finds no open try: a value no try has, one that is not a value at all, a
+      // list of values, none, and the value of a try that has had its answer.
+      const answeredBefore = new URL(itsOwn.address).searchParams.get('state');
+      const rows = await triesAsTheyStand();
+      for (const state of ['f'.repeat(64), 'not-a-value', ['f'.repeat(64)], undefined, answeredBefore]) {
+        const back = await byQuery('198.20.4.8', { state, code: 'a-code' }, {});
+        sentOn(back, RETURNED);
+        expect(back.cookies).toEqual([]);
+      }
+      expect(await triesAsTheyStand()).toEqual(rows);
+
+      // A posted form that declares no length, one over 16,384 bytes or one that is no number, or
+      // that says it is another kind: nothing of it is read, so its try stays open for its answer.
+      const form = await begin('198.20.4.9', microsoft);
+      const formAnswer = await microsoft.sendsBack(form.address, claims(microsoft, 'door-callback-8'));
+      const asBegun = await triesAsTheyStand();
+      const unread: Record<string, string | undefined>[] = [
+        { 'content-length': undefined },
+        { 'content-length': '16385' },
+        { 'content-length': 'many' },
+        { 'content-type': 'application/json' },
+        { 'content-type': 'multipart/form-data' },
+        { 'content-type': 'text/plain' },
+      ];
+      for (const says of unread) {
+        const back = await byForm('198.20.4.9', formAnswer, form.jar, says);
+        sentOn(back, RETURNED);
+        expect(back.cookies).toEqual([]);
+      }
+      expect(await triesAsTheyStand()).toEqual(asBegun);
+      const read = await byForm('198.20.4.9', formAnswer, form.jar, { 'content-length': '16384' });
+      sentOn(read, RETURNED);
+      expect(setBy(read)).toHaveLength(1);
+      expect((await finish('198.20.4.9', form.jar)).signedInAs).toBe(nora.email);
+    });
+
+    it('the finish answers what the joining rules and the one end gave: an ending by its name with the company’s key and no session, with the account’s row left as it was and no tie written, and a declared machine account answered as no account. Where the company shared an address and nobody was signed in, what its answer proved is kept as one row and its value set as a cookie on each of the two log-in routes’ paths and nowhere wider, with the first cookie’s attributes and the row’s life; the address is kept and answered only where the company proves it, and nothing answered carries the cookie’s value or the company’s id for the person. Where the company shared no address, where the account must use a passkey and where the log-in’s own words refuse the account, nothing is kept and no cookie is set. And a browser that is already signed in when it finishes is answered an empty answer with nothing decided and nothing written', async () => {
+      /** One sign-in that ends with nobody signed in: what the finish answered, the rows it kept and the cookies it set. */
+      const ended = async (ip: string, company: PlayedSignInCompany, claims: Record<string, unknown>) => {
+        const known = (await keptRows()).map((row) => row.id);
+        const ties = await tiesAsTheyStand();
+        const { jar, finished } = await signIn(ip, company, claims);
+        noSession(finished);
+        expect(await tiesAsTheyStand()).toEqual(ties);
+        // The try's two cookies go with the finish, whatever it answers.
+        expect(finished.cookies.filter((cookie) => cookie.act === 'clear')).toHaveLength(2);
+        return { jar, finished, rows: (await keptRows()).filter((row) => !known.includes(row.id)) };
+      };
+      /** What a finish that kept `holds` left: one row that names no account, and its value on the two log-in routes' paths. */
+      const keptForOneLogIn = (
+        outcome: Awaited<ReturnType<typeof ended>>,
+        holds: Record<string, string>,
+        sub: string
+      ) => {
+        const { jar, finished, rows } = outcome;
+        expect(rows).toHaveLength(1);
+        expect(rows[0].userId ?? null).toBeNull();
+        expect(rows[0].consumedAt ?? null).toBeNull();
+        expect(rows[0].payload).toStrictEqual(holds);
+        const cookies = setBy(finished);
+        expect(cookies.map((cookie) => cookie.options.path).sort()).toEqual(
+          [routes.login.path, routes.passkeyLogin.path].sort()
+        );
+        const life = rows[0].expiresAt.diff(moment());
+        for (const cookie of cookies) {
+          expect(cookie.name).toBe(cookies[0].name);
+          expect(cookie.options).toMatchObject({ httpOnly: true, secure: true, sameSite: 'strict' });
+          expect(cookie.options.maxAge).toBeGreaterThan(540_000);
+          expect(cookie.options.maxAge).toBeLessThanOrEqual(600_000);
+          expect(Math.abs(cookie.options.maxAge - life)).toBeLessThan(30_000);
+        }
+        const value = jar[cookies[0].name];
+        expect(rows[0].tokenHash).toBe(digestOf(value));
+        const answered = JSON.stringify(finished.sent);
+        expect(answered).not.toContain(value);
+        expect(answered).not.toContain(sub);
+      };
+      const nothingKept = (outcome: Awaited<ReturnType<typeof ended>>) => {
+        expect(outcome.rows).toEqual([]);
+        expect(setBy(outcome.finished)).toEqual([]);
+      };
+
+      await outsideDevelopment(async () => {
+        // No account holds the address the company proves: kept, with the address.
+        const noAccount = await ended(
+          '198.20.5.1',
+          google,
+          google.person('door-ended-1', { email: 'Door-Nobody@Field.Example', proven: true })
+        );
+        expect(noAccount.finished.sent).toEqual({
+          ending: 'no-account',
+          provider: 'google',
+          sharedEmail: 'Door-Nobody@Field.Example',
+        });
+        keptForOneLogIn(
+          noAccount,
+          { provider: 'google', subject: 'door-ended-1', email: 'Door-Nobody@Field.Example' },
+          'door-ended-1'
+        );
+
+        // An address the company does not prove, whether or not an account holds it: kept without
+        // the address, and the address is not answered.
+        const held = await account('door-ended-held@field.example');
+        const heldBefore = await accountRow(held);
+        const notProven = await ended('198.20.5.2', google, google.person('door-ended-2', { email: held.email }));
+        expect(notProven.finished.sent).toEqual({ ending: 'email-not-proven', provider: 'google' });
+        keptForOneLogIn(notProven, { provider: 'google', subject: 'door-ended-2' }, 'door-ended-2');
+        expect(await accountRow(held)).toEqual(heldBefore);
+        const notProvenElsewhere = await ended(
+          '198.20.5.3',
+          microsoft,
+          microsoft.person('door-ended-3', { email: 'door-nobody-there@field.example' })
+        );
+        expect(notProvenElsewhere.finished.sent).toEqual({ ending: 'email-not-proven', provider: 'microsoft' });
+        keptForOneLogIn(
+          notProvenElsewhere,
+          { provider: 'microsoft', subject: microsoft.subjectOf('door-ended-3') },
+          'door-ended-3'
+        );
+
+        // The address has an account that has not confirmed it: kept, with the address.
+        const unconfirmed = await account('door-ended-unconfirmed@field.example');
+        await getDbAsSystem().update(tables.User, { id: unconfirmed.id, emailVerified: false });
+        const unconfirmedBefore = await accountRow(unconfirmed);
+        const notJoined = await ended(
+          '198.20.5.4',
+          microsoft,
+          microsoft.person('door-ended-4', { email: unconfirmed.email, proven: true })
+        );
+        expect(notJoined.finished.sent).toEqual({
+          ending: 'not-joined',
+          provider: 'microsoft',
+          sharedEmail: unconfirmed.email,
+        });
+        keptForOneLogIn(
+          notJoined,
+          { provider: 'microsoft', subject: microsoft.subjectOf('door-ended-4'), email: unconfirmed.email },
+          'door-ended-4'
+        );
+        expect(await accountRow(unconfirmed)).toEqual(unconfirmedBefore);
+
+        // A declared machine account, which the one end refuses: answered and kept as every no-account is.
+        const machine = await getDbAsSystem().insert(tables.User, {
+          name: 'Declared machine',
+          email: 'door-ended-machine@field.example',
+          password: 'test',
+          emailVerified: true,
+          roles: [],
+          isLoadedFromSource: true,
+          machine: true,
+        });
+        const machineBefore = await accountRow(machine);
+        const asNoAccount = await ended(
+          '198.20.5.5',
+          google,
+          google.person('door-ended-5', { email: machine.email, proven: true })
+        );
+        expect(asNoAccount.finished.sent).toEqual({
+          ending: 'no-account',
+          provider: 'google',
+          sharedEmail: machine.email,
+        });
+        keptForOneLogIn(
+          asNoAccount,
+          { provider: 'google', subject: 'door-ended-5', email: machine.email },
+          'door-ended-5'
+        );
+        expect(await accountRow(machine)).toEqual(machineBefore);
+
+        // The company shared no address: nothing is kept.
+        const noEmail = await ended('198.20.5.6', google, google.person('door-ended-6'));
+        expect(noEmail.finished.sent).toEqual({ ending: 'no-email', provider: 'google' });
+        nothingKept(noEmail);
+
+        // An account that must use a passkey meets the one end's own ending: nothing is kept.
+        declareRelyingParty();
+        try {
+          const admin = await createAccount('door-ended-admin@field.example', ['admin']);
+          const adminBefore = await accountRow(admin);
+          const passwordFirst = await ended(
+            '198.20.5.7',
+            google,
+            google.person('door-ended-7', { email: admin.email, proven: true })
+          );
+          expect(passwordFirst.finished.sent).toEqual({ ending: 'password-first', provider: 'google' });
+          nothingKept(passwordFirst);
+          expect(await accountRow(admin)).toEqual(adminBefore);
+        } finally {
+          declareNoRelyingParty();
+        }
+
+        // An account the log-in's own words refuse: those words, and nothing is kept.
+        const deactivated = await createAccount('door-ended-deactivated@field.example');
+        await getDbAsSystem().update(tables.User, { id: deactivated.id, status: 'deactivated' });
+        const byPassword = await attempt('198.20.5.8', deactivated.email, RIGHT_PASSWORD);
+        expect(byPassword.sent).toEqual({ error: expect.any(String) });
+        const refused = await ended(
+          '198.20.5.9',
+          google,
+          google.person('door-ended-8', { email: deactivated.email, proven: true })
+        );
+        expect(refused.finished.sent).toEqual({ error: byPassword.sent.error });
+        nothingKept(refused);
+
+        // A browser that is already signed in when it finishes stays the person it was: nothing is
+        // decided and nothing is written for the account its try would have reached. The try is
+        // spent and its cookies go.
+        const reached = await account('door-ended-reached@field.example');
+        const someone = await account('door-ended-someone@field.example');
+        const waiting = await returned(
+          '198.20.5.10',
+          google,
+          google.person('door-ended-9', { email: reached.email, proven: true })
+        );
+        const cookies = { ...waiting.jar };
+        const ties = await tiesAsTheyStand();
+        const keptBefore = (await keptRows()).length;
+        testEnv.actAs(someone);
+        const signedIn = await finish('198.20.5.10', waiting.jar).finally(() => nobodySignedIn());
+        expect(signedIn.sent).toEqual({});
+        noSession(signedIn);
+        expect(signedIn.cookies.map((cookie) => cookie.act)).toEqual(['clear', 'clear']);
+        expect(await tiesAsTheyStand()).toEqual(ties);
+        expect((await keptRows()).length).toBe(keptBefore);
+        const again = await finish('198.20.5.10', cookies);
+        expect(again.sent).toEqual({ ending: 'did-not-finish' });
+        noSession(again);
+      });
+    });
+
+    it('with no company on, the start and the finish answer as a path that does not exist, whatever their body says it is, and the callback sends the browser to the log-in page with no mark: nothing is sent, no cookie is touched, and no row is written, taken or claimed; with the companies on again the same try finishes', async () => {
+      const nora = await account('door-off@field.example');
+      const { jar, address } = await begin('198.20.6.1', google);
+      const answer = await google.sendsBack(address, google.person('door-off-1', { email: nora.email, proven: true }));
+      const rows = await triesAsTheyStand();
+      const cookies = { ...jar };
+
+      turnCompaniesOff();
+      try {
+        const notThere = (answered: Attempt) => {
+          expect(answered.status).toBe(404);
+          expect(answered.sent).toBeUndefined();
+          expect(answered.cookies).toEqual([]);
+          noSession(answered);
+        };
+        notThere((await begin('198.20.6.2', google)).begun);
+        notThere(
+          await post('198.20.6.2', { provider: 'google' }, {}, { 'content-type': 'text/plain' }, providerSignIn)
+        );
+        notThere(await finish('198.20.6.1', jar));
+        for (const back of [await byQuery('198.20.6.1', answer, jar), await byForm('198.20.6.1', answer, jar)]) {
+          sentOn(back, LOG_IN);
+          expect(back.cookies).toEqual([]);
+        }
+        expect(await triesAsTheyStand()).toEqual(rows);
+        expect(jar).toEqual(cookies);
+      } finally {
+        turnCompaniesOn();
+      }
+
+      sentOn(await byQuery('198.20.6.1', answer, jar), RETURNED);
+      expect((await finish('198.20.6.1', jar)).signedInAs).toBe(nora.email);
+    });
+
+    it('a start or a finish whose body was not sent as JSON is answered as the log-in route answers one, before anything of it is read: no row is written or claimed, no cookie is set or cleared, and none of them is counted as a try; the same finish sent as JSON then signs the person in; and the callback takes a company’s posted form', async () => {
+      const nora = await account('door-not-json@field.example');
+      const ip = '198.20.7.1';
+      const notJson = ['application/x-www-form-urlencoded', 'text/plain'];
+      // What the log-in route answers a body that was not sent as JSON, from a client of its own.
+      const atTheLogIn = await post('198.20.7.2', {}, {}, { 'content-type': notJson[0] });
+      const refusedUnread = (answered: Attempt) => {
+        expect(answered.status).toBe(415);
+        expect(answered.sent).toEqual({ error: expect.any(String) });
+        expect(answered.sent).toEqual(atTheLogIn.sent);
+        noSession(answered);
+        expect(answered.cookies).toEqual([]);
+      };
+
+      // Forty-seven tries that are not successes leave this client three: a start, its return and its finish.
+      expect(
+        await errors(
+          47,
+          () => ip,
+          () => '',
+          ''
+        )
+      ).toEqual(Array(47).fill(BLANK));
+
+      // The start, not sent as JSON: no row is written.
+      const rows = await triesAsTheyStand();
+      for (const contentType of notJson) {
+        refusedUnread(
+          await post(
+            ip,
+            { provider: 'microsoft', landing: LOG_IN },
+            {},
+            { 'content-type': contentType },
+            providerSignIn
+          )
+        );
+      }
+      expect(await triesAsTheyStand()).toEqual(rows);
+
+      // A try as far as its return, with a company that answers by a posted form: the callback takes it.
+      const { jar, back } = await returned(
+        ip,
+        microsoft,
+        microsoft.person('door-not-json-1', { email: nora.email, proven: true })
+      );
+      sentOn(back, RETURNED);
+      expect(setBy(back)).toHaveLength(1);
+
+      // The finish, not sent as JSON: the try stays open, and both cookies stay in the browser.
+      const cookies = { ...jar };
+      const asReturned = await triesAsTheyStand();
+      for (const contentType of notJson) {
+        refusedUnread(await post(ip, {}, jar, { 'content-type': contentType }, providerSignIn));
+      }
+      expect(jar).toEqual(cookies);
+      expect(await triesAsTheyStand()).toEqual(asReturned);
+
+      // None of the four was a try: this finish is the client's last, and it opens the session.
+      const finished = await finish(ip, jar);
+      expect(finished.sent).toEqual({});
+      expect(finished.signedInAs).toBe(nora.email);
+    });
+
+    it('too many tries from one client are told to wait in the log-in’s own words at the start and at the finish, and the callback then sends the browser to the log-in page with nothing taken: a start, a return and a finish each count, a browser that is already signed in is not counted at the start, a session that opens forgives its finish, and a finish that opened nothing stays counted', async () => {
+      const nora = await account('door-limit@field.example');
+      const blank = () => '';
+      const claims = (sub: string) => google.person(sub, { email: nora.email, proven: true });
+
+      // Forty-seven tries that are not successes leave a client three. A sign-in is a start and a
+      // return, which count, and a finish, which is forgiven when its session opens: one try is
+      // left after it, and only one. A start from a browser that is already signed in counts for nothing.
+      const client = () => '198.20.8.1';
+      expect(await errors(47, client, blank, '')).toEqual(Array(47).fill(BLANK));
+      testEnv.actAs(nora);
+      try {
+        for (let i = 0; i < 3; i++) {
+          expect((await begin(client(), google)).begun.sent).toEqual({});
+        }
+      } finally {
+        nobodySignedIn();
+      }
+      const opened = await signIn(client(), google, claims('door-limit-1'));
+      expect(opened.finished.sent).toEqual({});
+      expect(opened.finished.signedInAs).toBe(nora.email);
+      expect(await errors(2, client, blank, '')).toEqual([BLANK, THROTTLED]);
+
+      // A finish that opened nothing stays counted: after forty-seven, a start, a return and a
+      // finish that ends by name spend the window, and the next start is told to wait, with no row
+      // written and no cookie set.
+      const other = () => '198.20.8.2';
+      expect(await errors(47, other, blank, '')).toEqual(Array(47).fill(BLANK));
+      const ended = await signIn(other(), google, google.person('door-limit-2'));
+      expect(ended.finished.sent).toEqual({ ending: 'no-email', provider: 'google' });
+      const rows = await triesAsTheyStand();
+      const refusedStart = await begin(other(), google);
+      expect(refusedStart.begun.sent).toEqual({ error: THROTTLED });
+      expect(refusedStart.begun.cookies).toEqual([]);
+      expect(await triesAsTheyStand()).toEqual(rows);
+
+      // The callback is behind the same window: a good answer from a client whose window is spent
+      // is not taken, and the browser is sent to the log-in page with the mark and no cookie.
+      const third = () => '198.20.8.3';
+      const begun = await begin(third(), google);
+      const answer = await google.sendsBack(begun.address, claims('door-limit-3'));
+      expect(await errors(49, third, blank, '')).toEqual(Array(49).fill(BLANK));
+      const asBegun = await triesAsTheyStand();
+      const back = await byQuery(third(), answer, begun.jar);
+      sentOn(back, RETURNED);
+      expect(back.cookies).toEqual([]);
+      expect(await triesAsTheyStand()).toEqual(asBegun);
+
+      // And so is the finish: its cookies are cleared, and its try is left as it was, to lapse.
+      const fourth = () => '198.20.8.4';
+      const waiting = await returned(fourth(), google, claims('door-limit-4'));
+      expect(await errors(48, fourth, blank, '')).toEqual(Array(48).fill(BLANK));
+      const asAnswered = await triesAsTheyStand();
+      const throttled = await finish(fourth(), waiting.jar);
+      expect(throttled.sent).toEqual({ error: THROTTLED });
+      noSession(throttled);
+      expect(throttled.cookies.map((cookie) => cookie.act)).toEqual(['clear', 'clear']);
+      expect(waiting.jar).toEqual({});
+      expect(await triesAsTheyStand()).toEqual(asAnswered);
+    });
+
+    it('a person who declines on the company’s page is answered that ending by its own name, with no session and nothing kept; a company’s error is a try that did not finish; and a callback that fails inside opens no session, writes its failure as one error line, and still sends the browser on: back to its page where the try was taken, where it ends as one that did not finish, and to the log-in page where none was', async () => {
+      const nora = await account('door-declined@field.example');
+      const stateOf = (address: string) => new URL(address).searchParams.get('state');
+      const keptBefore = (await keptRows()).length;
+
+      // Declined, at a company that answers in the address and at one that answers with a form.
+      for (const company of [google, microsoft]) {
+        const ip = company === google ? '198.20.9.1' : '198.20.9.2';
+        const { jar, address } = await begin(ip, company);
+        const back = await carryBack(ip, company, { state: stateOf(address), error: 'access_denied' }, jar);
+        sentOn(back, RETURNED);
+        expect(setBy(back)).toHaveLength(1);
+        const finished = await finish(ip, jar);
+        expect(finished.sent).toEqual({ ending: 'cancelled', provider: company.provider });
+        noSession(finished);
+        expect(setBy(finished)).toEqual([]);
+      }
+
+      // A company's error that is not the word of a person who declined.
+      const refused = await begin('198.20.9.3', google);
+      sentOn(
+        await byQuery(
+          '198.20.9.3',
+          { state: stateOf(refused.address), error: 'server_error', error_description: 'a sentence of the company’s' },
+          refused.jar
+        ),
+        RETURNED
+      );
+      const afterRefusal = await finish('198.20.9.3', refused.jar);
+      expect(afterRefusal.sent).toEqual({ ending: 'did-not-finish', provider: 'google' });
+      noSession(afterRefusal);
+      expect((await keptRows()).length).toBe(keptBefore);
+
+      // The callback fails inside, after it has taken the try: the check itself cannot run. The
+      // browser is still handed its second cookie and sent back to the page its try began on.
+      const failing = await begin('198.20.9.4', google, {}, '/login?from=a-page');
+      const answer = await google.sendsBack(
+        failing.address,
+        google.person('door-declined-1', { email: nora.email, proven: true })
+      );
+      const check = jest
+        .spyOn(IdTokenVerifier.prototype, 'exchange')
+        .mockRejectedValueOnce(new Error('the check could not run'));
+      const written = await linesDuring(
+        async () => await send('198.20.9.4', undefined, failing.jar, {}, providerCallbackByQuery, answer)
+      );
+      check.mockRestore();
+      const failed = written.answered;
+      expect(failed.threw).toBeUndefined();
+      sentOn(failed, `/login?from=a-page&${PROVIDER_RETURN_MARK}`);
+      expect(setBy(failed)).toHaveLength(1);
+      expect(written.errors.filter((line) => line.includes('Sign-in failed'))).toHaveLength(1);
+      expect(written.others.filter((line) => line.includes('Sign-in refused'))).toEqual([]);
+      const afterFailure = await finish('198.20.9.4', failing.jar);
+      expect(afterFailure.sent).toEqual({ ending: 'did-not-finish', provider: 'google' });
+      noSession(afterFailure);
+
+      // And before it has taken a try: the rows cannot be reached. The browser is sent to the
+      // log-in page with the mark and no cookie, and the failure is one error line.
+      const unreached = await begin('198.20.9.5', google, {}, '/login?from=a-page');
+      const reach = jest
+        .spyOn(AuthChallenges.prototype, 'answerProviderTry')
+        .mockRejectedValueOnce(new Error('the rows could not be reached'));
+      const early = await linesDuring(
+        async () =>
+          await send(
+            '198.20.9.5',
+            undefined,
+            unreached.jar,
+            {},
+            providerCallbackByQuery,
+            await google.sendsBack(unreached.address, google.person('door-declined-2'))
+          )
+      );
+      reach.mockRestore();
+      expect(early.answered.threw).toBeUndefined();
+      sentOn(early.answered, RETURNED);
+      expect(early.answered.cookies).toEqual([]);
+      expect(early.errors.filter((line) => line.includes('Sign-in failed'))).toHaveLength(1);
+    });
   });
 });

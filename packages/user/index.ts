@@ -23,6 +23,8 @@ export * from './src/passkeys/PasskeySupport';
 export * from './src/passkeys/PasskeyLoginAnswer';
 // The companies a person can sign in with, by their keys.
 export * from './src/providers/SignInProviders';
+// The header of a log-in made where its page showed what a sign-in at a company kept for it.
+export * from './src/providers/KeptForLogInShown';
 
 export * from './src/tables/AccessGrantTable';
 export * from './src/tables/AccessInviteTable';
@@ -39,6 +41,8 @@ export * from './src/tables/UserTable';
 export * from './src/tables/SessionTable';
 export * from './src/tables/tables';
 export * from './src/routes';
+// The rule that keeps a return address on this site: one home, read by a page and by the server.
+export * from './src/ReturnPath';
 export * from './src/signInPageFacts';
 export * from './src/cacheKeys';
 export * from './src/permissions';

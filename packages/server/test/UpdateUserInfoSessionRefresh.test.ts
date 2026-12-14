@@ -12,10 +12,11 @@ jest.mock('@proteinjs/email-server', () => ({
 }));
 
 import moment from 'moment';
-import { getDbAsSystem } from '@proteinjs/db';
+import { Db, getDbAsSystem } from '@proteinjs/db';
 import { PasswordPolicy, tables, User, UserRepo } from '@proteinjs/user';
 import { UserServerTestEnvironment } from './UserServerTestEnvironment';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
+import { LinkedIdentities } from '../src/authentication/providers/LinkedIdentities';
 import { UpdateUserInfo } from '../src/services/UpdateUserInfo';
 
 const testEnv = new UserServerTestEnvironment();
@@ -64,6 +65,8 @@ describe('UpdateUserInfo.updateName — persists AND refreshes the server sessio
    * refusal in the policy's own words, which the form shows), and a change that lands ends every OTHER session of the
    * account — the device holding a session opened under the old password signs out; the device
    * that made the change (this request's session, `test-session` in the environment) keeps its.
+   * It also takes off every sign-in at a company that was joined to the account, and none of
+   * another account's; a removal that cannot be written is thrown.
    */
   describe('updatePassword', () => {
     const withCurrentPassword = async (email: string, currentPassword: string): Promise<User> => {
@@ -146,7 +149,7 @@ describe('UpdateUserInfo.updateName — persists AND refreshes the server sessio
       expect(sendEmail).not.toHaveBeenCalled();
     });
 
-    it(`a change ends the account's other sessions and keeps the one that made it — another account's stay`, async () => {
+    it(`a change ends the account's other sessions and keeps the one that made it, and takes off the sign-ins at a company joined to the account — another account's stay; a removal that cannot be written is thrown`, async () => {
       const user = await withCurrentPassword('sessions@test.local', 'current-password-2');
       const bystander = await testEnv.createUser({ name: 'Bystander', email: 'sessions-bystander@test.local' });
       const db = getDbAsSystem();
@@ -154,6 +157,11 @@ describe('UpdateUserInfo.updateName — persists AND refreshes the server sessio
       await db.insert(tables.Session, sessionRow('other-phone', user));
       await db.insert(tables.Session, sessionRow('other-laptop', user));
       await db.insert(tables.Session, sessionRow('bystander-phone', bystander));
+      const ties = new LinkedIdentities();
+      const joined = { provider: 'google', subject: 'sessions-person' };
+      const bystanders = { provider: 'google', subject: 'sessions-bystander-person' };
+      await ties.tie(user.id, joined);
+      await ties.tie(bystander.id, bystanders);
 
       const outcome = await new UpdateUserInfo().updatePassword('current-password-2', 'a new long password');
 
@@ -167,6 +175,25 @@ describe('UpdateUserInfo.updateName — persists AND refreshes the server sessio
       expect((await db.query(tables.Session, { userEmail: bystander.email })).map((row) => row.sessionId)).toEqual([
         'bystander-phone',
       ]);
+      expect(await ties.accountOf(joined)).toBeUndefined();
+      expect(await ties.accountOf(bystanders)).toBe(bystander.id);
+
+      // A removal that cannot be written is thrown, never answered as done: the tie stands.
+      await ties.tie(user.id, joined);
+      const remove = Db.prototype.delete;
+      const removalFails = jest.spyOn(Db.prototype, 'delete').mockImplementation(function (this: any, table, ...rest) {
+        return table.name === tables.LinkedIdentity.name
+          ? Promise.reject(new Error('the ties could not be removed'))
+          : remove.call(this, table, ...rest);
+      });
+      try {
+        await expect(
+          new UpdateUserInfo().updatePassword('a new long password', 'another long password')
+        ).rejects.toThrow('the ties could not be removed');
+      } finally {
+        removalFails.mockRestore();
+      }
+      expect(await ties.accountOf(joined)).toBe(user.id);
     });
   });
 });

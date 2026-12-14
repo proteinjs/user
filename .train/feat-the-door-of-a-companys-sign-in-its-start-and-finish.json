@@ -1,0 +1,20 @@
+{
+  "branch": "feat/the-door-of-a-companys-sign-in-its-start-and-finish",
+  "packages": [
+    "server",
+    "ui",
+    "user"
+  ],
+  "suites": [
+    "packages/server/test/LoginThrottle.integration.test.ts",
+    "packages/server/test/NoAddressesInLogs.integration.test.ts",
+    "packages/ui/test/authFormsReadTheirFields.test.tsx",
+    "packages/ui/test/authPages.test.tsx",
+    "packages/ui/test/authRedirectReplacesTheAuthPage.test.tsx",
+    "packages/ui/test/loginHonoursReturnTo.test.tsx",
+    "packages/ui/test/loginMessageSeat.test.tsx",
+    "packages/ui/test/returnTo.test.ts"
+  ],
+  "removes": [],
+  "notes": "Signing in with a company gains its routes, behind the product's own answer on which companies are on. It carries no section: no product has a company on and no page shows a company's button yet, so a person meets nothing new. What it adds. One: three keys in the common package's routes, POST /user/provider-sign-in (one path, two bodies: a start and a finish) and /user/provider-callback by POST and by GET, and the mark a return carries in a page's query (PROVIDER_RETURN_MARK). Two: the class ProviderSignIn in user-server, with its two route files. The start begins a try, sets its cookie and answers the company's address. The callback takes a company's answer in that company's own form, checks it with the description of the company the try was begun with, keeps what it proved in the try's row, hands the browser a second cookie and sends it back to the page the try began on by a 303. The finish claims the try by its two cookies, lets the joining rules and the one end of every sign-in decide, ties a first sign-in to its account once the session is open, and, where the answer verified and shared an address and nobody was signed in, keeps what the answer proved for one log-in and sets its cookie on the two log-in routes. With no company on, the start and the finish answer 404 and the callback sends the browser to the log-in page. Three: the rule that keeps a return address on this site moves to the common package as ReturnPath, read by the page package's ReturnTo and by the server; what ReturnTo answers is unchanged. Four: the finish's answer type gains sharedEmail, and names the company wherever the try was found. A deployment's schema is unchanged: the rows are of kinds the challenge table already holds. The suites are the 8 the change reaches, measured from the tip it stands over. Needs first: join/sign-in-the-passkey-pages-and-part-2-of-1213, which it stands over (9809faab). Held: nothing published."
+}
