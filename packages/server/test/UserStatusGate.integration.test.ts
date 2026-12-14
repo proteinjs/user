@@ -4,6 +4,7 @@ import { SourceRepository } from '@proteinjs/reflection';
 import { tables } from '@proteinjs/user';
 import { authenticate } from '../src/authentication/authenticate';
 import { DefaultAdminCredentials } from '../src/authentication/DefaultAdminCredentials';
+import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { userCache } from '../src/authorization/userCache';
 import { UserServerTestEnvironment } from './UserServerTestEnvironment';
 
@@ -27,12 +28,12 @@ describe('user status gate — login refusal and session resolution', () => {
     await testEnv.afterAll();
   });
 
-  /** Insert an account the way the product stores it: lowercased email, sha256 password. */
+  /** Insert an account the way the product stores it: lowercased email, the password hashed by its owner. */
   const createAccount = async (email: string, password: string, status?: 'active' | 'deactivated') => {
     return await getDbAsSystem().insert(tables.User, {
       name: 'Gate test user',
       email,
-      password: sha256Hex(password),
+      password: await new PasswordHasher().hash(password),
       emailVerified: true,
       roles: [],
       ...(status ? { status } : {}),

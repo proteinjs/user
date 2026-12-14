@@ -398,7 +398,7 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
 
     /** Give `user` that password, in a form the password's own check reads. */
     const withPassword = async (user: User) => {
-      await getDbAsSystem().update(tables.User, { id: user.id, password: sha256Hex(PASSWORD) });
+      await getDbAsSystem().update(tables.User, { id: user.id, password: await new PasswordHasher().hash(PASSWORD) });
       return user;
     };
 

@@ -24,9 +24,9 @@ export function createAuthentication(defaultAdminCredentials?: { username: strin
 
 /**
  * What a judgment of an email and a password answers. With a `refusal`, the sentence the person reads.
- * Without one the pair was accepted, and `stored` is the password as the account's row holds it once the
- * judgment is made (after its re-hash, when it made one): what a session made on this judgment is held
- * to (`PasswordSession`). The default admin has no row, and so no `stored`.
+ * Without one the pair was accepted, and `stored` is the password as the account's row held it when the
+ * judgment was made: what a session made on this judgment is held to (`PasswordSession`). The default
+ * admin has no row, and so no `stored`.
  */
 export type CredentialsJudgment = { refusal: string; stored?: undefined } | { refusal?: undefined; stored?: string };
 
@@ -55,18 +55,6 @@ export async function judgeCredentials(email: string, password: string): Promise
   if (!user || !matches || DefaultAdminCredentials.is(email)) {
     return { refusal: WRONG_CREDENTIALS };
   }
-  const db = getDbAsSystem();
-  const hasher = new PasswordHasher();
-
-  // Verify-then-rehash: the just-proven password re-hashes a legacy sha256 row, or one converted
-  // in place, into the current format — the only moment the plaintext is available to migrate with.
-  // Machine rows (isLoadedFromSource) never rehash: sha256 IS their format (see PasswordHasher).
-  const mode = user.isLoadedFromSource === true ? 'machine' : 'human';
-  let stored = user.password;
-  if (hasher.needsRehash(user.password, mode)) {
-    stored = await hasher.hash(password);
-    await db.update(tables.User, { id: user.id, password: stored });
-  }
 
   // Deactivated accounts are refused a new session even with correct credentials, unless their
   // deletion is pending (`AccountStanding`, which the passkey steps of a sign-in ask again); the
@@ -80,18 +68,18 @@ export async function judgeCredentials(email: string, password: string): Promise
     return { refusal };
   }
 
-  return { stored };
+  return { stored: user.password };
 }
 
 /**
  * Looks the account up and verifies the password — the cost every refusal pays, whether or not
  * the address has an account: with none, the password is verified against a stand-in of the
  * same cost (`PasswordHasher.verifyAgainstNothing`), so a refusal's timing says nothing about
- * the address; a human row still in the legacy sha256 format (verified in microseconds) pays the
- * stand-in too, so a refusal's timing says nothing about whether the account has signed in since
- * the format changed either. The login door also runs it on a throttled try and discards the
- * verdict, so a throttled answer takes as long as a refused password. No side effects (no
- * rehash, no log).
+ * the address. The row's password is checked as whose row it is asks (`PasswordHasher.modeOf`):
+ * a person's row in neither KDF format matches nothing at that same cost, so a refusal's timing
+ * says nothing about the format a row is in either. The login door also runs it on a throttled
+ * try and discards the verdict, so a throttled answer takes as long as a refused password. No
+ * side effects (no write, no log).
  */
 export async function checkPassword(email: string, password: string): Promise<{ user?: User; matches: boolean }> {
   // Fetch by EMAIL ONLY and compare in code — never query by password hash. Query-by-hash
@@ -102,9 +90,6 @@ export async function checkPassword(email: string, password: string): Promise<{ 
   if (!user) {
     return { matches: await hasher.verifyAgainstNothing(password) };
   }
-  const matches = await hasher.verify(user.password, password);
-  if (hasher.verifiesUnstretched(user.password, user.isLoadedFromSource === true ? 'machine' : 'human')) {
-    await hasher.verifyAgainstNothing(password);
-  }
-  return { user, matches };
+
+  return { user, matches: await hasher.verify(user.password, password, hasher.modeOf(user)) };
 }

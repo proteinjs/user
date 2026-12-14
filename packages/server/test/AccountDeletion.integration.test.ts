@@ -1,4 +1,3 @@
-import { sha256Hex } from './sha256Hex';
 import moment from 'moment';
 import { Reference, getDbAsSystem } from '@proteinjs/db';
 import { SourceRepository } from '@proteinjs/reflection';
@@ -8,6 +7,7 @@ import { ServiceAuth } from '@proteinjs/service/dist/src/ServiceAuth';
 import { AccessGrant, ManifestGrant, User, UserRepo, guestUser, tables } from '@proteinjs/user';
 import { AccountDeletion } from '../src/services/AccountDeletion';
 import { authenticate } from '../src/authentication/authenticate';
+import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { login } from '../src/routes/login';
 import { createPassportRequest } from './passportSessionHarness';
 import { UserServerTestEnvironment } from './UserServerTestEnvironment';
@@ -68,12 +68,12 @@ describe('AccountDeletion — deactivation, manifest, resume, cancel-by-login', 
     await insertSession('session-b-1', userB.email);
   });
 
-  /** Insert an account the way the product stores it: lowercased email, sha256 password. */
+  /** Insert an account the way the product stores it: lowercased email, the password hashed by its owner. */
   const createAccount = async (email: string, password: string) => {
     return await getDbAsSystem().insert(tables.User, {
       name: 'Deletion test user',
       email,
-      password: sha256Hex(password),
+      password: await new PasswordHasher().hash(password),
       emailVerified: true,
       roles: [],
     });

@@ -18,8 +18,8 @@ import { PasswordHasher } from './PasswordHasher';
  * The account is read once, after the save, and the password its row holds is compared with the one the
  * door kept from its own judgment or write: the password is not judged a second time. Only where the two
  * differ is the typed password judged against the row as it stands, so an account whose password was
- * only stored anew meanwhile (the log-in's own re-hash of an older format, by a second log-in at the same
- * moment; the same password signed up twice) still holds it.
+ * only stored anew meanwhile (an older format converted in place at that moment; the same password
+ * signed up twice) still holds it.
  */
 export class PasswordSession {
   /**
@@ -62,9 +62,10 @@ export class PasswordSession {
       return false;
     }
 
+    const hasher = new PasswordHasher();
     return (
       account.password === this.password.stored ||
-      (await new PasswordHasher().verify(account.password, this.password.typed))
+      (await hasher.verify(account.password, this.password.typed, hasher.modeOf(account)))
     );
   }
 

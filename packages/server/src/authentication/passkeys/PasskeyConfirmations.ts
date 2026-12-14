@@ -9,7 +9,7 @@ import { UserPasskeys } from './UserPasskeys';
 import { WebAuthnVerifier } from './WebAuthnVerifier';
 
 /** The account a confirmation is asked of: who its passkeys are read by, and what says whether its password is a proof. */
-type ConfirmingAccount = Pick<User, 'id' | 'email' | 'roles' | 'isLoadedFromSource' | 'password'>;
+type ConfirmingAccount = Pick<User, 'id' | 'email' | 'roles' | 'isLoadedFromSource' | 'machine' | 'password'>;
 
 /**
  * The ONE owner of "the person at this session has just proven it is them, for this act" — the
@@ -137,7 +137,8 @@ export class PasskeyConfirmations {
       throw new Error(SignInThrottle.ANSWER);
     }
 
-    if (!(await new PasswordHasher().verify(account.password, password))) {
+    const hasher = new PasswordHasher();
+    if (!(await hasher.verify(account.password, password, hasher.modeOf(account)))) {
       this.refused(account, purpose, 'the password is not the account’s');
       throw new Error(PasskeyConfirmations.WRONG_PASSWORD);
     }
