@@ -1,0 +1,25 @@
+{
+  "branch": "feat/a-log-in-joins-a-companys-sign-in-over-the-door",
+  "packages": [
+    "server",
+    "user"
+  ],
+  "suites": [
+    "packages/server/test/AccountDeletion.integration.test.ts",
+    "packages/server/test/AvatarPhotoFidelity.test.ts",
+    "packages/server/test/DbSessionStore.integration.test.ts",
+    "packages/server/test/ExecutePasswordReset.test.ts",
+    "packages/server/test/InitiatePasswordReset.test.ts",
+    "packages/server/test/LoginThrottle.integration.test.ts",
+    "packages/server/test/NoAddressesInLogs.integration.test.ts",
+    "packages/server/test/SharedThrottleWindows.integration.test.ts",
+    "packages/server/test/UpdateUserInfoAvatar.test.ts",
+    "packages/server/test/UpdateUserInfoClearAvatarByAdmin.test.ts",
+    "packages/server/test/UpdateUserInfoRefresh.test.ts",
+    "packages/server/test/UpdateUserInfoSessionRefresh.test.ts",
+    "packages/server/test/UserAccountAdmin.integration.test.ts",
+    "packages/server/test/avatarRoute.test.ts"
+  ],
+  "removes": [],
+  "notes": "The server's side of joining a sign-in at a company to an account by one log-in, laid over the routes of a sign-in with a company. It carries no section: no company is on and no page sends the header the join asks for, so nobody is joined, taken off or mailed. What it adds. One: KEPT_FOR_LOG_IN_SHOWN_HEADER in the common package, the one home of the name of the header a log-in page sends with a log-in made where it showed what was kept; nothing sends it yet. Two: LinkedIdentities.removeAllOf, which removes every tie of one account, and one call of it right after the account's sessions end in a person's change of their own password, a reset of it by the mailed link and an admin's change of an account's address; a removal that fails is thrown. Three: in SignInCompletion the body of open moves to one private method, and once the session of a log-in by the account's own password or passkey is open, what a sign-in at a company kept for one log-in is claimed and, where the log-in carries that header and the account may be tied, the company's id is tied to the account; no line of either log-in route changes, and a sign-in that proved the account another way joins nothing. Its lines are written as the lines of a sign-in with a company are: the same logger and the same fields in the same order. Four: SIGN_IN_PROVIDER_NAMES in the common package, a company's name as a sentence says it; AccountNoticeSender, the one sender of a notice to an account, which the passkey mail now goes through with its signature and its lines as they were; and SignInAddedEmails with its config seam (DefaultSignInAddedEmailConfigFactory, exported from user-server), the mail that tells an account a log-in joined a company's sign-in to it, started once the tie is written and never waited for. Five: the built case that keeps a password's size out of the log passes over a stack's frame lines where it looks for the two sizes. In the two suites where this branch and the routes' branch both added cases, every case of each stands whole. A deployment's schema is unchanged. Needs first: feat/the-door-of-a-companys-sign-in-its-start-and-finish, which it stands over (3c1a4679). Held: nothing published."
+}
