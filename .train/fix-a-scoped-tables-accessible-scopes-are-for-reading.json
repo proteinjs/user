@@ -1,0 +1,25 @@
+{
+  "branch": "fix/a-scoped-tables-accessible-scopes-are-for-reading",
+  "packages": ["user"],
+  "suites": [
+    "packages/user/test/AccessGrantWellFormed.test.ts",
+    "packages/user/test/CapabilityEnforcement.test.ts",
+    "packages/user/test/ClientRootCreationBootstrap.test.ts",
+    "packages/user/test/ScopedRecord.test.ts",
+    "packages/user/test/SharedRecord.test.ts",
+    "packages/user/test/SharedRecordDuplicateModuleState.test.ts",
+    "packages/user/test/SharedRecordNoPrincipal.test.ts",
+    "packages/user/test/auditTrailsDurable.test.ts",
+    "packages/user/test/sessionTableAuth.test.ts",
+    "packages/user/test/tablesAuth.test.ts"
+  ],
+  "removes": [],
+  "section": {
+    "heading": "## Data — a row written for everyone is changed by the system alone",
+    "text": "- **A row written for everyone is read by everyone and changed by the system alone.** A person’s update or delete reaches the rows of their own scope.",
+    "smoke": [
+      "- About 2 minutes, NOT RUN: make a thought of a built-in kind, add a task to it, change the task’s status and its priority, then reload. Expect: the kinds, statuses and priorities are listed as before and each change is there."
+    ]
+  },
+  "notes": "ONE COMMIT ON THE LIBRARY'S MAIN (fb06cdd3): in the shared package's scope column a read reaches the caller's own scope and the table's accessible scopes, as before, and an update and a delete reach the caller's own scope alone. One function of one source file, and one case joined to the suite that already tests that file (no suite added). No table's declaration changes and nothing new is declared. CONSUMERS, by a read of every writer at their mains and not by a run: nine tables of two libraries name an accessible scope, and none of their writers updates or deletes a row of an accessible scope as a caller that is not the system; each either writes the caller's own rows, refuses such a row first, or writes as the system. NEEDS FIRST: nothing. It holds no sign-in code."
+}
