@@ -1,5 +1,5 @@
 import { AuthApi } from '../src/auth/AuthApi';
-import { PASSKEY_LOGIN_ENDINGS, routes } from '@proteinjs/user';
+import { PASSKEY_LOGIN_ENDINGS, PROVIDER_SIGN_IN_ENDINGS, SIGN_IN_PROVIDER_KEYS, routes } from '@proteinjs/user';
 
 function mockFetch(response: { status?: number; statusText?: string; body?: any; notJson?: boolean }) {
   const fetchMock = jest.fn().mockResolvedValue({
@@ -292,6 +292,154 @@ describe('AuthApi — the passkey step of a sign-in', () => {
       line: 'the door’s line, alone',
     });
   });
+
+  it("a sign-in with a company posts twice to its own door, as JSON with the same-origin cookies and no header beside: the company's key and the landing and nothing else to begin, then an empty object to finish; a start hands on the address the door answered only where the answer carries one as text, and reads the door's own empty answer as a browser that is signed in already; the finish opens the app on the door's own empty answer and on nothing else, a name of the door's own list is that ending and a name outside it is none; and an ending is handed on with the company's key only where it is one the library knows, and with the shared email address as text or as nothing", async () => {
+    const COMPANYS_PAGE = 'https://accounts.a-company.example/authorize?client_id=this-site&state=a-carried-value';
+    const LANDING = '/login?from=a-mail#returnTo=%2Fsomewhere%2F42';
+
+    // The two posts, as the door reads them.
+    let fetchMock = mockFetch({ body: { address: COMPANYS_PAGE } });
+    await expect(new AuthApi().beginProviderSignIn('google', LANDING)).resolves.toEqual({
+      status: 'go',
+      address: COMPANYS_PAGE,
+    });
+    const [begin] = fetchMock.mock.calls;
+    fetchMock = mockFetch({ body: {} });
+    await expect(new AuthApi().finishProviderSignIn()).resolves.toEqual({ status: 'open' });
+    const [finish] = fetchMock.mock.calls;
+    expect(
+      [begin, finish].map(([path, init]) => [path, init.method, init.credentials, init.headers, JSON.parse(init.body)])
+    ).toEqual([
+      [
+        routes.providerSignIn.path,
+        routes.providerSignIn.method,
+        'same-origin',
+        { 'Content-Type': 'application/json' },
+        { provider: 'google', landing: LANDING },
+      ],
+      [
+        routes.providerSignIn.path,
+        routes.providerSignIn.method,
+        'same-origin',
+        { 'Content-Type': 'application/json' },
+        {},
+      ],
+    ]);
+
+    // A start: the door's own empty answer is a browser that is signed in already. An address is handed on only as
+    // text: in any other form, on every stranger and on an answer that is not a 200 there is none, and no sentence.
+    doorAnswers({});
+    await expect(new AuthApi().beginProviderSignIn('google', LANDING)).resolves.toEqual({ status: 'signedIn' });
+    const noAddress: unknown[] = [
+      { address: 7 },
+      { address: { href: COMPANYS_PAGE } },
+      { address: [COMPANYS_PAGE] },
+      { address: null },
+      { address: '   ' },
+      ...STRANGERS,
+    ];
+    for (const answered of noAddress) {
+      doorAnswers(answered);
+      expect([answered, await new AuthApi().beginProviderSignIn('google', LANDING)]).toEqual([
+        answered,
+        { status: 'neither', line: undefined },
+      ]);
+    }
+    mockFetch({ status: 404, statusText: 'Not Found', body: { address: COMPANYS_PAGE } });
+    await expect(new AuthApi().beginProviderSignIn('google', LANDING)).resolves.toEqual({
+      status: 'neither',
+      line: undefined,
+    });
+    // The door's own sentence at a start is handed on as it came.
+    doorAnswers({ error: 'the door’s line at a start' });
+    await expect(new AuthApi().beginProviderSignIn('google', LANDING)).resolves.toEqual({
+      status: 'neither',
+      line: 'the door’s line at a start',
+    });
+
+    // The finish opens the app on the door's own empty answer and on nothing else.
+    for (const stranger of STRANGERS) {
+      doorAnswers(stranger);
+      expect([stranger, await new AuthApi().finishProviderSignIn()]).toEqual([
+        stranger,
+        { status: 'neither', line: undefined },
+      ]);
+    }
+    mockFetch({ status: 502, statusText: 'Bad Gateway', body: {} });
+    await expect(new AuthApi().finishProviderSignIn()).resolves.toEqual({ status: 'neither', line: undefined });
+
+    // A name of the door's own list is that ending. A name outside the list is none, and so is a name of the
+    // list on an answer that is not a 200.
+    for (const ending of PROVIDER_SIGN_IN_ENDINGS) {
+      doorAnswers({ ending });
+      await expect(new AuthApi().finishProviderSignIn()).resolves.toEqual({ status: 'ended', ending });
+    }
+    const outside: unknown[] = [
+      'a-name-outside-the-list',
+      'unknown-passkey',
+      '',
+      'constructor',
+      7,
+      null,
+      ['cancelled'],
+    ];
+    for (const ending of outside) {
+      doorAnswers({ ending, provider: 'google', sharedEmail: 'dana@a-company.example' });
+      expect([ending, await new AuthApi().finishProviderSignIn()]).toEqual([
+        ending,
+        { status: 'neither', line: undefined },
+      ]);
+    }
+    mockFetch({ status: 500, statusText: 'Internal Server Error', body: { ending: 'cancelled' } });
+    await expect(new AuthApi().finishProviderSignIn()).resolves.toEqual({ status: 'neither', line: undefined });
+    // The door's own sentence at the finish is handed on as it came.
+    doorAnswers({ error: 'the door’s line, alone' });
+    await expect(new AuthApi().finishProviderSignIn()).resolves.toEqual({
+      status: 'neither',
+      line: 'the door’s line, alone',
+    });
+
+    // The company's key is handed on only where it is one the library knows.
+    for (const provider of SIGN_IN_PROVIDER_KEYS) {
+      doorAnswers({ ending: 'no-email', provider });
+      await expect(new AuthApi().finishProviderSignIn()).resolves.toEqual({
+        status: 'ended',
+        ending: 'no-email',
+        provider,
+      });
+    }
+    for (const provider of ['a-company-the-library-does-not-know', '', 'constructor', 7, null, ['google']]) {
+      doorAnswers({ ending: 'no-email', provider });
+      expect([provider, await new AuthApi().finishProviderSignIn()]).toEqual([
+        provider,
+        { status: 'ended', ending: 'no-email' },
+      ]);
+    }
+
+    // The email address the company shared is read as text, as it came, or as nothing.
+    doorAnswers({ ending: 'no-account', provider: 'google', sharedEmail: 'dana@a-company.example' });
+    await expect(new AuthApi().finishProviderSignIn()).resolves.toEqual({
+      status: 'ended',
+      ending: 'no-account',
+      provider: 'google',
+      sharedEmail: 'dana@a-company.example',
+    });
+    for (const sharedEmail of [
+      7,
+      true,
+      null,
+      '',
+      '   ',
+      ['dana@a-company.example'],
+      { address: 'dana@a-company.example' },
+    ]) {
+      doorAnswers({ ending: 'no-account', provider: 'google', sharedEmail });
+      expect([sharedEmail, await new AuthApi().finishProviderSignIn()]).toEqual([
+        sharedEmail,
+        { status: 'ended', ending: 'no-account', provider: 'google' },
+      ]);
+    }
+  });
 });
 
 describe("AuthApi — a refusal's own line is what the form is told", () => {
@@ -445,5 +593,11 @@ describe('AuthApi — a 429 from in front of the door reads as the throttle answ
     mockFetch({ status: 429, statusText: '', notJson: true });
     await expect(new AuthApi().beginPasskeyLogin()).rejects.toThrow(TOO_MANY);
     await expect(new AuthApi().finishPasskeyLogin({ id: 'a-credential' } as never)).rejects.toThrow(TOO_MANY);
+  });
+
+  it('a sign-in with a company, at its start and at its finish', async () => {
+    mockFetch({ status: 429, statusText: '', notJson: true });
+    await expect(new AuthApi().beginProviderSignIn('google', '/login')).rejects.toThrow(TOO_MANY);
+    await expect(new AuthApi().finishProviderSignIn()).rejects.toThrow(TOO_MANY);
   });
 });

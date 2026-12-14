@@ -39,17 +39,26 @@ type LoginField = 'email' | 'password';
  * when its own submit begins, so that whatever the page was saying goes, and takes no submit while a
  * row's try is out. A page that hosts no slot says so with `null`, and its form is the two fields and
  * the one button. Every page that renders the form says which it is: the property is not optional.
+ *
+ * `keptForLogInShown` is whether the page shows, above the fields, the line of what a sign-in with a
+ * company kept for one log-in (`SignInTries.keptForLogInShown`): true only while that line is what the
+ * page's message place draws. A log-in made while it is, by the form's own button or by the passkey
+ * row, says so to its door with the request that logs the person in, and no other request says it. A
+ * page that shows no such line says `false`. Every page that renders the form says which it is: the
+ * property is not optional.
  */
 export function LoginForm({
   destination,
   onSecondStep,
   onPasskeyPrompt,
   tries,
+  keptForLogInShown,
 }: {
   destination: string;
   onSecondStep: (secondStep: SignInSecondStep, address: string) => Promise<void>;
   onPasskeyPrompt: ((begun: PasskeyAddStep) => void) | null;
   tries: SignInTries | null;
+  keptForLogInShown: boolean;
 }) {
   const [fieldErrors, setFieldErrors] = useState<AuthFieldErrors<LoginField>>({});
   const [error, setError] = useState<string | undefined>();
@@ -77,11 +86,11 @@ export function LoginForm({
     }
 
     setError(undefined);
-    // A try begins: whatever the page was saying above the fields goes with the form's own line.
+    // A try begins: every sentence the page was saying above the fields goes with the form's own line.
     tries?.begin();
     setBusy(true);
     try {
-      const secondStep = await new AuthApi().login(email.trim(), password);
+      const secondStep = await new AuthApi().login(email.trim(), password, keptForLogInShown);
       if (secondStep) {
         // The page takes the form's place with the step: the form stays as it is until then.
         await onSecondStep(secondStep, email.trim());
@@ -135,6 +144,7 @@ export function LoginForm({
           tries={tries}
           destination={destination}
           formOut={busy}
+          keptForLogInShown={keptForLogInShown}
           onTry={() => {
             // A row's try takes away the form's own line and the lines under its two fields.
             setError(undefined);

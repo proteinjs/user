@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react';
 import { Loadable, SourceRepository } from '@proteinjs/reflection';
+import type { SignInProviderKey } from '@proteinjs/user';
 
 /**
  * THE PRODUCT'S PART IN THE SIGN-IN PAGES: the one hand-in between a product and this library's Log in
@@ -15,9 +16,9 @@ import { Loadable, SourceRepository } from '@proteinjs/reflection';
  *
  * Its shape: one object, members added as the pages need them, each read by the one page that shows it.
  * Today the closed state's words, the sign-up page's agreement sentence, the sign-up's timing token, the
- * mark for the word passkey, how the device a person is on unlocks and the sentence of a sign-in's
- * ending. Planned, not built here: the descriptions of the provider buttons. With no registration the
- * pages show only the library's own words and no mark, and a sign-up carries no timing token.
+ * mark for the word passkey, how the device a person is on unlocks, the sentence of a sign-in's ending
+ * and the mark of a company's button. With no registration the pages show only the library's own words,
+ * no mark and no company's button, and a sign-up carries no timing token.
  */
 export interface AuthPageProduct extends Loadable {
   /** The line under "Forgot password?" while sign-up is closed: its words and the address it opens. */
@@ -53,8 +54,22 @@ export interface AuthPageProduct extends Loadable {
    * answers nothing where the product has no sentence for that ending. The ONE member for an ending's
    * sentence, of every way in: the pages read it in one place (`SignInEndings`), which says the
    * library's own sentence where this answers nothing.
+   *
+   * Where the sign-in that ended was one with a company, `provider` is that company's key, for a
+   * sentence that names the company; its name, as a sentence says it, is
+   * `SIGN_IN_PROVIDER_NAMES[provider]` (@proteinjs/user).
    */
-  endingSentence?: (ending: string) => string | undefined;
+  endingSentence?: (ending: string, provider?: SignInProviderKey) => string | undefined;
+  /**
+   * The product's mark for a company's button, by the company's key, or none. None means that the
+   * product offers no button for that company here: a page draws a company's button only where the
+   * page's fact names the company and the product handed its mark. So a product also answers none
+   * where its pages run somewhere a sign-in with a company cannot be finished (a shell of its own).
+   * The mark draws at its company's own size for a button 48px tall and in its company's own colors,
+   * in a seat 24px wide and 24px tall. A page asks once, while it first renders. With none registered
+   * no company's button stands.
+   */
+  signInProviderMark?: (provider: SignInProviderKey) => ComponentType | undefined;
 }
 
 /**

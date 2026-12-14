@@ -135,8 +135,15 @@ const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
           <AuthLayout title={WORDS.logInFirstTitle}>
             <AuthMessageLine message={passkey.returnedWith} />
             {/* This page shows no passkey prompt: the person came to confirm an address. */}
-            {/* And its form hosts no slot of other ways to log in. */}
-            <LoginForm destination={destination} onSecondStep={passkey.open} onPasskeyPrompt={null} tries={null} />
+            {/* And its form hosts no slot of other ways to log in: no company's row stands here, so the
+                page shows no line of what a sign-in with a company kept for one log-in. */}
+            <LoginForm
+              destination={destination}
+              onSecondStep={passkey.open}
+              onPasskeyPrompt={null}
+              tries={null}
+              keptForLogInShown={false}
+            />
           </AuthLayout>
         )}
       </>
