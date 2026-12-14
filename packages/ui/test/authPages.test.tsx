@@ -359,7 +359,7 @@ describe('auth pages', () => {
     expect(page.underTitle).toContain('this device');
   });
 
-  it("the log-in page shows the row that logs a person in with a passkey alone at its first paint, where the page says passkeys are on for every account, the browser has passkeys and the product's word is not no; the row carries the mark a product registered, and its words alone where none did; where a product hands words of its own for the row the row carries them; where the product's word is no, or the page says off, no row, no divider and nothing of the slot stands", () => {
+  it("the log-in page shows the row that logs a person in with a passkey alone at its first paint, where the page says passkeys are on for every account, the browser has passkeys and the product's word is not no; the row carries the mark a product registered, and its words alone where none did; where a product hands words of its own for the row the row carries them beside the mark it handed with them, or its passkey mark where it handed none; where the product's word is no, or the page says off, no row, no divider and nothing of the slot stands", () => {
     const Login = loginPage.component;
     /** What the server wrote into the page at load, with or without the fact that passkeys are on for every account. */
     const pageSaysPasskeys = (on: boolean) => {
@@ -408,8 +408,33 @@ describe('auth pages', () => {
           named: { title: 'Words the product handed for the title', logIn: 'Words the product handed for the row' },
         }),
       };
-      const row = render(<Login urlParams={{}} />).match(/data-signin-way="passkey"[^>]*>([\s\S]*?)<\/button>/)?.[1];
-      expect(row?.replace(/<[^>]+>/g, '')).toContain('Words the product handed for the row');
+      /** The passkey row as the page first paints it. */
+      const passkeyRow = () =>
+        render(<Login urlParams={{}} />).match(/data-signin-way="passkey"[^>]*>([\s\S]*?)<\/button>/)?.[1] ?? '';
+      let row = passkeyRow();
+      expect(row.replace(/<[^>]+>/g, '')).toContain('Words the product handed for the row');
+      // With no mark handed beside those words, the row keeps the product's passkey mark.
+      expect(slot()).toEqual({ stands: true, rows: 1, mark: true, words: true, submits: 1 });
+
+      // The product hands a mark with its words: the row draws that mark before them, in place of the passkey mark.
+      registered = {
+        ...registered,
+        deviceUnlock: () => ({
+          marks: [],
+          device: 'this tablet',
+          unlockAnswers: true,
+          named: {
+            title: 'Words the product handed for the title',
+            logIn: 'Words the product handed for the row',
+            logInMark: () => <svg data-product-named-mark='' />,
+          },
+        }),
+      };
+      row = passkeyRow();
+      expect([row.includes('data-product-named-mark'), row.includes('data-product-key')]).toEqual([true, false]);
+      expect(row.slice(row.indexOf('data-product-named-mark')).replace(/<[^>]+>/g, '')).toContain(
+        'Words the product handed for the row'
+      );
 
       // The product's word is no, where the page says on and the browser itself has passkeys: nothing of the slot.
       passkeyWord = { canStartHere: () => false };

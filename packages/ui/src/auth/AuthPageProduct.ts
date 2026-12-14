@@ -92,8 +92,12 @@ export interface DeviceUnlock {
    * The product's own whole sentences, where it knows the name of the device's own unlock: the title of
    * the offer of a faster log-in, and the words of the log-in page's passkey row. With none handed,
    * every word is the library's own.
+   *
+   * `logInMark` is the mark the passkey row draws before its words, so that the row's mark pictures what
+   * its words name. It draws as the passkey mark draws. With none handed the row draws the product's
+   * passkey mark (`AuthPageProduct.passkeyMark`).
    */
-  named?: { title: string; logIn: string };
+  named?: { title: string; logIn: string; logInMark?: ComponentType };
 }
 
 /**
