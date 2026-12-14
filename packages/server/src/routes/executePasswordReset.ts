@@ -8,6 +8,7 @@ import { PasswordResetToken } from '../authentication/PasswordResetToken';
 import { PasswordRules } from '../authentication/PasswordRules';
 import { SecondFactorGate } from '../authentication/SecondFactorGate';
 import { UserPasskeys } from '../authentication/passkeys/UserPasskeys';
+import { LinkedIdentities } from '../authentication/providers/LinkedIdentities';
 import { signInThrottle } from '../throttle/SignInThrottle';
 
 /**
@@ -25,7 +26,10 @@ import { signInThrottle } from '../throttle/SignInThrottle';
  * just proved the mailbox, so a reset made while wrong guesses held the door shut lets the new
  * password in at once instead of waiting the window out. And it ends EVERY session of the
  * account (`AccountSessions`): a reset is what someone does when the old password may be in other
- * hands, so a device holding a session opened under it signs out; the person signs in anew.
+ * hands, so a device holding a session opened under it signs out; the person signs in anew. Right
+ * after, every tie of the account to a sign-in at a company is removed
+ * (`LinkedIdentities.removeAllOf`): a removal that fails is thrown, the new password stands, and
+ * the reset is not answered as done.
  *
  * It also removes every passkey of an account that need not use one (`UserPasskeys.removeAll`: the
  * rows and their audit row in one transaction, the account its own actor), so the person signs in
@@ -79,6 +83,7 @@ export const executePasswordReset: Route = {
 
     await signInThrottle.recordSuccess(digests.account(user.email));
     const sessionsEnded = await new AccountSessions().endAll(user.email);
+    await new LinkedIdentities().removeAllOf(user.id);
     if (!new SecondFactorGate().mustUse(user)) {
       await new UserPasskeys().removeAll(user, user.id, { tell: false });
     }

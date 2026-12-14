@@ -6,6 +6,7 @@ import { emailRegex } from '@proteinjs/util';
 import { RequestDigests } from '@proteinjs/util-node';
 import { AccountAddresses } from '../authentication/AccountAddresses';
 import { AccountSessions } from '../authentication/AccountSessions';
+import { LinkedIdentities } from '../authentication/providers/LinkedIdentities';
 import { AdministrativeAccountGuard } from '../authorization/AdministrativeAccountGuard';
 
 /** The cells this service writes, each with its audit word. */
@@ -22,9 +23,10 @@ type AccountCell = 'name' | 'email' | 'emailVerified';
  * confirms it through the account page's re-send (`SignupService.resendEmailVerification`, the
  * one mailed road — this service mails nothing), the outstanding verification token is cleared,
  * and every session of the account ends (a session is bound to the address it signed in with,
- * and would otherwise resolve to nobody on its next request). A machine account's address is its
- * declaration's and is refused here. The door is the `users` permission — the trust that reads
- * these rows; the audit table opens to the same.
+ * and would otherwise resolve to nobody on its next request); right after, every tie of the account
+ * to a sign-in at a company is removed (`LinkedIdentities.removeAllOf`), and a removal that fails is
+ * thrown. A machine account's address is its declaration's and is refused here. The door is the
+ * `users` permission — the trust that reads these rows; the audit table opens to the same.
  *
  * Whoever holds an account's address holds the account (the reset link is mailed there), so the
  * address of an account that holds an administrative role is the `admin` role's to change, never
@@ -98,6 +100,7 @@ export class UserAccountAdmin implements UserAccountAdminService {
 
     // Bound to the old address, the sessions would resolve to nobody; ended here, they say so.
     const sessionsEnded = await new AccountSessions().endAll(user.email);
+    await new LinkedIdentities().removeAllOf(user.id);
     logger.info({
       message: 'Account email changed',
       obj: {

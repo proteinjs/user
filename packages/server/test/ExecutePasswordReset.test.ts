@@ -7,6 +7,7 @@ import { executePasswordReset } from '../src/routes/executePasswordReset';
 import { DbSessionStore } from '../src/authentication/DbSessionStore';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { PasswordResetToken } from '../src/authentication/PasswordResetToken';
+import { LinkedIdentities } from '../src/authentication/providers/LinkedIdentities';
 import { NormalizeSessionAddresses } from '../src/migrations/NormalizeSessionAddresses';
 import { UserServerTestEnvironment } from './UserServerTestEnvironment';
 import { DbTraffic } from './DbTraffic';
@@ -43,6 +44,9 @@ const testEnv = new UserServerTestEnvironment();
  *   account row's form AND the person has used that session since (express-session's touch
  *   rewrites the row from the blob, which still carries the address as typed; the store keeps the
  *   column in the account row's form);
+ * - a redeemed link also takes off every sign-in at a company that was joined to the account, and
+ *   none of another account's; a removal that cannot be written is thrown, so the reset is not
+ *   answered as done;
  * - a redeemed link also removes every passkey of an account that need not use one, with one audit
  *   row whose actor is the account itself, and none of another account's; an account that must use
  *   a passkey keeps its passkeys; a link that is refused removes nothing; and a removal that cannot
@@ -384,7 +388,7 @@ describe('executePasswordReset route', () => {
     ).resolves.toBe(true);
   });
 
-  it(`a redeemed link ends every session of the account — and none of another account's`, async () => {
+  it(`a redeemed link ends every session of the account and takes off the sign-ins at a company joined to it — and none of another account's; a removal that cannot be written is thrown`, async () => {
     const { user, token } = await armResetToken('reset-sessions@test.local');
     const bystander = await testEnv.createUser({ name: 'Bystander', email: 'reset-bystander@test.local' });
     const sessionRow = (sessionId: string, owner: User) => ({
@@ -397,6 +401,11 @@ describe('executePasswordReset route', () => {
     await db.insert(tables.Session, sessionRow('reset-phone', user));
     await db.insert(tables.Session, sessionRow('reset-laptop', user));
     await db.insert(tables.Session, sessionRow('bystander-phone', bystander));
+    const ties = new LinkedIdentities();
+    const joined = { provider: 'microsoft', subject: 'reset-sessions-person' };
+    const bystanders = { provider: 'microsoft', subject: 'reset-bystander-person' };
+    await ties.tie(user.id, joined);
+    await ties.tie(bystander.id, bystanders);
 
     const outcome = await invokeExecute({ token, newPassword: 'a fresh password' });
 
@@ -405,6 +414,39 @@ describe('executePasswordReset route', () => {
     expect((await db.query(tables.Session, { userEmail: bystander.email })).map((row) => row.sessionId)).toEqual([
       'bystander-phone',
     ]);
+    expect(await ties.accountOf(joined)).toBeUndefined();
+    expect(await ties.accountOf(bystanders)).toBe(bystander.id);
+
+    // A removal that cannot be written is thrown, never answered as done: the tie stands.
+    await ties.tie(user.id, joined);
+    const another = await new PasswordResetToken().mint(user);
+    const answered: unknown[] = [];
+    const response = {
+      status() {
+        return this;
+      },
+      send(body?: unknown) {
+        answered.push(body);
+      },
+    };
+    const remove = Db.prototype.delete;
+    const removalFails = jest.spyOn(Db.prototype, 'delete').mockImplementation(function (this: any, table, ...rest) {
+      return table.name === tables.LinkedIdentity.name
+        ? Promise.reject(new Error('the ties could not be removed'))
+        : remove.call(this, table, ...rest);
+    });
+    try {
+      await expect(
+        executePasswordReset.onRequest(
+          { body: { token: another, newPassword: 'another fresh password' } } as never,
+          response as never
+        )
+      ).rejects.toThrow('the ties could not be removed');
+    } finally {
+      removalFails.mockRestore();
+    }
+    expect(answered).toEqual([]);
+    expect(await ties.accountOf(joined)).toBe(user.id);
   });
 
   it(`a session row bound as typed by an earlier release's login door ends on a reset too, once NormalizeSessionAddresses has run and the person has used it since — a bystander's row is untouched by all three`, async () => {
