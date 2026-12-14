@@ -8,7 +8,11 @@ import {
   withRecordColumns,
 } from '@proteinjs/db';
 import { KnexDriver } from '@proteinjs/db-driver-knex';
+import { SourceRepository } from '@proteinjs/reflection';
+import { Session, SessionData, SessionDataStorage } from '@proteinjs/server-api';
 import { ScopedRecord, withScopedRecordColumns } from '../src/ScopedRecord';
+import { User } from '../src/tables/UserTable';
+import { UserRepo } from '../src/UserRepo';
 
 export interface Favorite extends Record {
   name: string;
@@ -78,8 +82,44 @@ class FolderTable extends Table<Folder> {
   });
 }
 
+interface Notice extends ScopedRecord {
+  text: string;
+}
+
+/** The scope of rows the system writes for every caller of a table to read. */
+const everyonesScope = 'everyones';
+
+/** A scoped table that names an accessible scope, declared the way a consumer declares rows every caller reads. */
+class NoticeTable extends Table<Notice> {
+  name = 'user_test_scoped_notice';
+  auth: Table<Notice>['auth'] = {
+    db: { all: 'public' },
+    service: { all: 'public' },
+  };
+  columns = withScopedRecordColumns<Notice>(
+    {
+      text: new StringColumn('text'),
+    },
+    [everyonesScope]
+  );
+}
+
+/** The session a suite's caller stands in: the scope column asks it who the caller is. */
+class TestSessionDataStorage implements SessionDataStorage {
+  environment = 'node' as const;
+  private data: SessionData | undefined;
+
+  setData(data: SessionData) {
+    this.data = data;
+  }
+
+  getData(): SessionData {
+    return this.data as SessionData;
+  }
+}
+
 const getTable = (tableName: string) => {
-  for (const table of [new FavoriteTable(), new ClippingTable(), new FolderTable()]) {
+  for (const table of [new FavoriteTable(), new ClippingTable(), new FolderTable(), new NoticeTable()]) {
     if (table.name == tableName) {
       return table;
     }
@@ -154,5 +194,53 @@ describe('Scoped Record', () => {
 
     expect(await systemDb.query(folders, {})).toEqual([]);
     expect((await systemDb.query(clippings, {})).map((clipping) => clipping.text)).toEqual(['of another scope']);
+  });
+
+  describe('a table that names an accessible scope', () => {
+    const notices: Table<Notice> = new NoticeTable();
+    const systemDb = new Db<Notice>(dbDriver, getTable, undefined, true);
+    const callersDb = new Db<Notice>(dbDriver, getTable);
+    const texts = async (asWhom: Db<Notice>) => (await asWhom.query(notices, {})).map((notice) => notice.text).sort();
+
+    beforeAll(async () => {
+      (SourceRepository.get() as any).objectCache['@proteinjs/server-api/SessionDataStorage'] = [
+        new TestSessionDataStorage(),
+      ];
+      Session.setData({ sessionId: 'test-session', user: 'guest', data: {} });
+      new UserRepo().setUser({ ...veronicaUser, id: veronicaScope, roles: [] } as unknown as User);
+      await dbDriver.getTableManager().loadTable(notices);
+    });
+
+    afterAll(async () => {
+      await dropTable(notices);
+    });
+
+    test('a caller reads the rows of the accessible scope beside their own, and changes or removes only their own; the system changes and removes any', async () => {
+      const everyones = await systemDb.insert(notices, { text: 'for everyone', scope: everyonesScope });
+      await systemDb.insert(notices, { text: 'of another caller', scope: kevinScope });
+      const own = await callersDb.insert(notices, { text: 'her own' });
+      expect(own.scope).toBe(veronicaScope);
+
+      // READ: her own row and the accessible scope's, never another caller's.
+      expect(await texts(callersDb)).toEqual(['for everyone', 'her own']);
+
+      // WRITE AND DELETE: each names the accessible scope's row by its id and reaches nothing.
+      expect(await callersDb.update(notices, { id: everyones.id, text: 'changed by her' })).toBe(0);
+      expect(await callersDb.update(notices, { text: 'changed by her' }, { text: 'for everyone' })).toBe(0);
+      expect(await callersDb.delete(notices, { id: everyones.id })).toBe(0);
+      expect(await callersDb.delete(notices, { text: 'for everyone' })).toBe(0);
+      expect(await texts(systemDb)).toEqual(['for everyone', 'her own', 'of another caller']);
+
+      // Her own row she changes and removes.
+      expect(await callersDb.update(notices, { id: own.id, text: 'her own, changed' })).toBe(1);
+      expect(await texts(callersDb)).toEqual(['for everyone', 'her own, changed']);
+      expect(await callersDb.delete(notices, { id: own.id })).toBe(1);
+
+      // The system changes and removes a row of the accessible scope.
+      expect(await systemDb.update(notices, { id: everyones.id, text: 'for everyone, by the system' })).toBe(1);
+      expect(await texts(callersDb)).toEqual(['for everyone, by the system']);
+      expect(await systemDb.delete(notices, { id: everyones.id })).toBe(1);
+      expect(await texts(systemDb)).toEqual(['of another caller']);
+    });
   });
 });
