@@ -56,6 +56,7 @@ let mockRegisteredInviteRule: { getConfig: () => { isInviteOnly: boolean } } | u
 // under its own name alone; none by default.
 let mockRegisteredSignInMethods:
   | {
+      passkeysForEveryone?: () => Promise<boolean>;
       passkeyPromptAfterLogin?: () => Promise<boolean>;
       providers?: () => Promise<EnabledSignInProviders | undefined>;
     }
@@ -66,7 +67,11 @@ jest.mock('@proteinjs/reflection', () => ({
     ...jest.requireActual('@proteinjs/reflection').SourceRepository,
     get: () => ({
       object: (name: string) =>
-        name === '@proteinjs/user-server/EnabledSignInMethods' ? mockRegisteredSignInMethods : mockRegisteredInviteRule,
+        name === '@proteinjs/user-server/EnabledSignInMethods'
+          ? // Every registration answers whether passkeys are on for every account (the seam requires it):
+            // off, under whatever a case registers.
+            mockRegisteredSignInMethods && { passkeysForEveryone: async () => false, ...mockRegisteredSignInMethods }
+          : mockRegisteredInviteRule,
     }),
   },
 }));
@@ -253,6 +258,17 @@ describe('the fact written into the page for the sign-in pages', () => {
 
     mockRegisteredInviteRule = { getConfig: () => ({ isInviteOnly: true }) };
     expect(await factWritten()).toEqual({ signupOpen: false });
+  });
+
+  it('says passkeys are on for every account only where the product says so: the page carries nothing of it where the product says off or registered nothing', async () => {
+    mockRegisteredSignInMethods = { passkeysForEveryone: async () => true };
+    expect(await factWritten()).toEqual({ signupOpen: true, passkeysForEveryone: true });
+
+    mockRegisteredSignInMethods = { passkeysForEveryone: async () => false };
+    expect(await factWritten()).toEqual({ signupOpen: true });
+
+    mockRegisteredSignInMethods = undefined;
+    expect(await factWritten()).toEqual({ signupOpen: true });
   });
 
   it('says the passkey prompt is on only where the product says so: the page carries nothing of it where the product says off, does not answer for it, or registered nothing', async () => {
