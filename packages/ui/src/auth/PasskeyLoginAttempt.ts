@@ -39,8 +39,12 @@ export class PasskeyLoginAttempt {
     private readonly endings: SignInEndings = new SignInEndings()
   ) {}
 
-  /** Run the try, and resolve to what it came to. */
-  async run(): Promise<PasskeyLoginTry> {
+  /**
+   * Run the try, and resolve to what it came to. `keptForLogInShown` says that the page showed, as
+   * the person tapped, what a sign-in with a company kept for one log-in: the door is told so with
+   * what the sheet answered (`AuthApi.finishPasskeyLogin`).
+   */
+  async run(keptForLogInShown = false): Promise<PasskeyLoginTry> {
     try {
       const begun = await this.api.beginPasskeyLogin();
       if (!begun.options) {
@@ -52,7 +56,7 @@ export class PasskeyLoginAttempt {
         return { status: sheet.status === 'unavailable' ? 'unavailable' : 'nothing' };
       }
 
-      const finished = await this.api.finishPasskeyLogin(sheet.response);
+      const finished = await this.api.finishPasskeyLogin(sheet.response, keptForLogInShown);
       if (finished.status === 'open') {
         return { status: 'open' };
       }

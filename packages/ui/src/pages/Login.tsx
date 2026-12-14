@@ -11,6 +11,7 @@ import { PasskeyPrompt } from '../auth/PasskeyPrompt';
 import { SignInPageFacts } from '../auth/SignInPageFacts';
 import { SignInPasskeyStep, usePasskeyStep } from '../auth/SignInPasskeyStep';
 import { useSignInTries } from '../auth/SignInProviderButtons';
+import { useProviderReturn } from '../auth/SignInProviderReturn';
 import { AuthPageProducts } from '../auth/AuthPageProduct';
 import { AuthQuietLink } from '../auth/AuthQuietLink';
 import { ReturnTo } from '../auth/ReturnTo';
@@ -62,10 +63,17 @@ function newAccountLine(): { words: string; href: string } | undefined {
  * of this page then goes to the landing too.
  *
  * Under the form's button the page hosts the slot of other ways to log in (`SignInProviderButtons`,
- * drawn by the form): where the product has passkeys on for every account and one can start here, one
- * row that logs a person in with a passkey alone, landing where the password would have. The place
- * above the fields says one sentence, the last thing said on this page, and it goes when the person
- * begins another try, by the form's button or by a row (`useSignInTries`).
+ * drawn by the form): a row for each company a person can sign in with here, and where the product
+ * has passkeys on for every account and one can start here, one row that logs a person in with a
+ * passkey alone, landing where the password would have. The place above the fields says one
+ * sentence, the last thing said on this page, and it goes when the person begins another try, by the
+ * form's button or by a row (`useSignInTries`).
+ *
+ * A sign-in with a company comes back to this page, and the page finishes it (`useProviderReturn`):
+ * until its door has answered the page shows its title alone. A session that is open lands where
+ * the password would have. Where the sign-in reached no account and a log-in can follow it, the
+ * place above the fields names the company, and that line stays while the person logs in; the form
+ * is told while it is what the place draws, so a log-in made at it says so to its door.
  */
 const LoginComponent: React.FC = () => {
   const passkey = usePasskeyStep();
@@ -73,7 +81,8 @@ const LoginComponent: React.FC = () => {
   // called on one side of a choice.
   const location = useLocation();
   // The one owner of what the page last said: the arrival's sentence, the line a passkey step ended
-  // on and the sentence a row's try ended on are each written into it, and a try's start empties it.
+  // on, the sentence a row's try ended on and what a return from a company ended on are each written
+  // into it, and a try's start empties its sentences.
   const tries = useSignInTries({
     arrival: arrivalMessage(location.state),
     stepLine: passkey.returnedWith,
@@ -84,10 +93,24 @@ const LoginComponent: React.FC = () => {
   // The links below to forgot password and the line on how to get an account leave it behind on
   // purpose: each starts a flow of its own that does not end in a sign-in on this page.
   const landing = ReturnTo.landing(location.hash);
+  // Back from a company's page: its sign-in is finished here, and lands where a log-in lands.
+  const returning = useProviderReturn({ tries, destination: landing });
 
   // A signed-in person never sees this page: the landing replaces it before anything of the form renders.
   if (UserAuth.isLoggedIn()) {
     return <Navigate to={landing} replace />;
+  }
+
+  if (returning) {
+    // Until the door has answered: the page's own layout and title, and nothing under it.
+    return (
+      <>
+        <Helmet>
+          <title>Log in</title>
+        </Helmet>
+        <AuthLayout title='Log in' />
+      </>
+    );
   }
 
   if (passkey.step && passkey.heading) {
@@ -124,12 +147,14 @@ const LoginComponent: React.FC = () => {
         <AuthMessageLine message={tries.said} />
         {/* The landing, loaded anew under the session the log-in made (LoginForm). This page shows the
             passkey prompt: where a person is to be asked, the form hands over the add it began. And it
-            hosts the slot of other ways to log in, under the form's button. */}
+            hosts the slot of other ways to log in, under the form's button, and says whether the place
+            above the fields draws the line of what a sign-in with a company kept for one log-in. */}
         <LoginForm
           destination={landing}
           onSecondStep={passkey.open}
           onPasskeyPrompt={(begun) => passkey.prompt(begun, new PasskeyPrompt('Log in'))}
           tries={tries}
+          keptForLogInShown={tries.keptForLogInShown}
         />
         <Box sx={{ display: 'flex', justifyContent: 'center', mt: 3 }}>
           <AuthQuietLink href={`/${uiRoutes.auth.forgotPassword}`}>Forgot password?</AuthQuietLink>

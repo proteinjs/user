@@ -11,7 +11,13 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { act } from 'react-dom/test-utils';
 import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
 import { SourceRepository } from '@proteinjs/reflection';
-import { SIGN_IN_PAGE_FACTS_SCRIPT_KEY, SIGNUP_CLOSED_SENTENCE, uiRoutes } from '@proteinjs/user';
+import {
+  SIGN_IN_PAGE_FACTS_SCRIPT_KEY,
+  SIGN_IN_PROVIDER_NAMES,
+  SIGNUP_CLOSED_SENTENCE,
+  uiRoutes,
+} from '@proteinjs/user';
+import type { SignInProviderKey } from '@proteinjs/user';
 import { AuthLayout } from '../src/auth/AuthLayout';
 import type { AuthPageProduct } from '../src/auth/AuthPageProduct';
 import { PasskeyPrompt } from '../src/auth/PasskeyPrompt';
@@ -390,6 +396,91 @@ describe('auth pages', () => {
       expect(slot()).toEqual(NOTHING);
     } finally {
       browser.PublicKeyCredential = had;
+    }
+  });
+
+  it("the log-in page shows a row for a company at its first paint only where the page's fact names the company and the product handed its mark for it, each with that mark before words that name its company, in the library's order whatever order the fact lists them in, above the passkey's row; a company the fact names that no mark was handed for shows no row, and neither does one a mark was handed for that the fact does not name; and where no row stands nothing of the slot stands", () => {
+    const Login = loginPage.component;
+    /** What the server wrote into the page at load: the companies a person can sign in with here, and whether passkeys are on. */
+    const pageSaysCompanies = (signInProviders: unknown, passkeysForEveryone = false) => {
+      (globalThis as any).proteinjs = {
+        [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: {
+          signupOpen: true,
+          ...(signInProviders === undefined ? {} : { signInProviders }),
+          ...(passkeysForEveryone ? { passkeysForEveryone } : {}),
+        },
+      };
+    };
+    /** A product that hands a mark of the test's own making for each company named, and for no other. */
+    const productHandsMarksFor = (...companies: string[]): AuthPageProduct => ({
+      ...PRODUCT,
+      signInProviderMark: (company) =>
+        companies.includes(company) ? () => <svg data-company-mark={company} /> : undefined,
+    });
+    /** The rows of the slot under the form's button, read from the page as it first paints, in the order they stand. */
+    const slot = () => {
+      const html = render(<Login urlParams={{}} />);
+      const rows: { way: string; mark: string | null; words: string }[] = [];
+      const row = /data-signin-way="([^"]*)"[^>]*>([\s\S]*?)<\/button>/g;
+      for (let match = row.exec(html); match; match = row.exec(html)) {
+        const markAt = match[2].indexOf('data-company-mark=');
+        const wordsAt = match[2].indexOf('data-auth-button-words');
+        rows.push({
+          way: match[1],
+          // The mark the row carries, where it stands before the row's own words.
+          mark:
+            markAt > -1 && markAt < wordsAt ? match[2].slice(markAt).match(/data-company-mark="([^"]*)"/)![1] : null,
+          words: match[2].slice(wordsAt).match(/>([^<]*)</)?.[1] ?? '',
+        });
+      }
+      return { stands: html.includes('data-signin-slot'), rows, submits: (html.match(/type="submit"/g) ?? []).length };
+    };
+    const NOTHING = { stands: false, rows: [], submits: 1 };
+
+    // Both named, in another order than the library's, and a mark handed for each: both rows, in the library's order.
+    pageSaysCompanies(['microsoft', 'google']);
+    registered = productHandsMarksFor('google', 'microsoft');
+    const page = slot();
+    expect(page.rows.map((row) => [row.way, row.mark])).toEqual([
+      ['google', 'google'],
+      ['microsoft', 'microsoft'],
+    ]);
+    // Each row's own words name its company, and Enter in a field still submits the form's own button.
+    for (const row of page.rows) {
+      expect(row.words).toContain(SIGN_IN_PROVIDER_NAMES[row.way as SignInProviderKey]);
+    }
+    expect(page).toMatchObject({ stands: true, submits: 1 });
+
+    // With the passkey's row too: it stands under the companies'.
+    const browser = globalThis as { PublicKeyCredential?: unknown };
+    const had = browser.PublicKeyCredential;
+    browser.PublicKeyCredential = function PublicKeyCredential() {};
+    try {
+      pageSaysCompanies(['google', 'microsoft'], true);
+      expect(slot().rows.map((row) => row.way)).toEqual(['google', 'microsoft', 'passkey']);
+    } finally {
+      browser.PublicKeyCredential = had;
+    }
+
+    // The fact names one of the two: that row alone, though a mark was handed for both.
+    pageSaysCompanies(['microsoft']);
+    expect(slot().rows.map((row) => row.way)).toEqual(['microsoft']);
+
+    // The fact names both, and a mark was handed for one: that row alone.
+    pageSaysCompanies(['google', 'microsoft']);
+    registered = productHandsMarksFor('google');
+    expect(slot().rows.map((row) => row.way)).toEqual(['google']);
+
+    // No row stands, so nothing of the slot does: no mark handed, no product registered, and a page whose fact
+    // names no company, also where a mark was handed for each.
+    registered = productHandsMarksFor();
+    expect(slot()).toEqual(NOTHING);
+    registered = undefined;
+    expect(slot()).toEqual(NOTHING);
+    registered = productHandsMarksFor('google', 'microsoft');
+    for (const named of [undefined, [], 'google', { google: true }]) {
+      pageSaysCompanies(named);
+      expect([named, slot()]).toEqual([named, NOTHING]);
     }
   });
 });
