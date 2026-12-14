@@ -17,6 +17,7 @@ import { authenticate } from '../src/authentication/authenticate';
 import { AuthChallenges } from '../src/authentication/passkeys/AuthChallenges';
 import { WebAuthnVerifier } from '../src/authentication/passkeys/WebAuthnVerifier';
 import { KeptForLogIn } from '../src/authentication/providers/KeptForLogIn';
+import { SignInAddedEmails } from '../src/emails/SignInAddedEmails';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { PasswordResetToken } from '../src/authentication/PasswordResetToken';
 import { UserStatusTableWatcher } from '../src/authentication/UserStatusTableWatcher';
@@ -563,13 +564,31 @@ describe('no e-mail address reaches the server log', () => {
       return sent;
     };
 
-    const log = await LogCapture.during(async () => {
-      // Tied; then presented again, with nothing left to claim; then from a page that did not show it.
-      expect(await logIn(shown.token, { [KEPT_FOR_LOG_IN_SHOWN_HEADER]: '1' })).toEqual({});
-      expect(await logIn(shown.token, { [KEPT_FOR_LOG_IN_SHOWN_HEADER]: '1' })).toEqual({});
-      expect(await logIn(unshown.token, {})).toEqual({});
-    });
+    // The mail a tie sends, in the library's own words: started by the log-in and not waited for,
+    // so the capture waits for it and holds its lines too.
+    const SIGN_IN_ADDED_MAIL_KEY = '@proteinjs/user-server/DefaultSignInAddedEmailConfigFactory';
+    objectCache()[SIGN_IN_ADDED_MAIL_KEY] = [];
+    const tellings = jest.spyOn(SignInAddedEmails.prototype, 'tell');
+    let log: LogCapture;
+    try {
+      log = await LogCapture.during(async () => {
+        // Tied; then presented again, with nothing left to claim; then from a page that did not show it.
+        expect(await logIn(shown.token, { [KEPT_FOR_LOG_IN_SHOWN_HEADER]: '1' })).toEqual({});
+        expect(await logIn(shown.token, { [KEPT_FOR_LOG_IN_SHOWN_HEADER]: '1' })).toEqual({});
+        expect(await logIn(unshown.token, {})).toEqual({});
+        await Promise.all(tellings.mock.results.map((telling) => telling.value));
+      });
+    } finally {
+      tellings.mockRestore();
+      delete objectCache()[SIGN_IN_ADDED_MAIL_KEY];
+    }
 
+    // The tie's mail was handed over inside the capture, so its lines are among the lines read below.
+    expect(
+      MailSink.get()
+        .list()
+        .map((mail) => mail.to)
+    ).toEqual([[address]]);
     const tied = log.linesContaining('Company sign-in tied');
     expect(tied.lines).toHaveLength(1);
     expect(tied.text).toContain(digests.account(address));

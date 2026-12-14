@@ -1,7 +1,7 @@
 import { createHash } from 'crypto';
 import moment from 'moment';
 import { Db, getDbAsSystem } from '@proteinjs/db';
-import { MailSink } from '@proteinjs/email-server';
+import { EmailSender, MailSink } from '@proteinjs/email-server';
 import { SourceRepository } from '@proteinjs/reflection';
 import { Route } from '@proteinjs/server-api';
 import { KEPT_FOR_LOG_IN_SHOWN_HEADER, User, UserAuth, UserRepo, guestUser, routes, tables } from '@proteinjs/user';
@@ -19,6 +19,7 @@ import { WebAuthnVerifier } from '../src/authentication/passkeys/WebAuthnVerifie
 import { KeptForLogIn } from '../src/authentication/providers/KeptForLogIn';
 import { LinkedIdentities } from '../src/authentication/providers/LinkedIdentities';
 import { PasskeyEmails } from '../src/emails/PasskeyEmails';
+import { SignInAddedEmails } from '../src/emails/SignInAddedEmails';
 import { AccountDeletion } from '../src/services/AccountDeletion';
 import { productAsksForConfirmation } from './emailConfirmationHarness';
 import { createPassportRequest } from './passportSessionHarness';
@@ -1875,13 +1876,16 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
    * logs in at and the one end both end in, with a relying party declared and passkeys on for every
    * account. Each case keeps the row itself, through its owner, and puts its value into the
    * browser's cookies under the cookie's own name, so no case needs a route that sets the cookie.
-   * A log-in made where its page showed what was kept carries the page's header.
+   * A log-in made where its page showed what was kept carries the page's header. The mail a tie
+   * sends goes to the process's sink, in the library's own words.
    */
   describe('what was kept for one log-in, at that log-in', () => {
     const ties = new LinkedIdentities();
     const challenges = new AuthChallenges();
     /** What a log-in page sends with a log-in made where it showed what was kept. */
     const SHOWN = { [KEPT_FOR_LOG_IN_SHOWN_HEADER]: '1' };
+    /** A product's own words for the mail a tie sends: none registered, so the library's go. */
+    const SIGN_IN_ADDED_MAIL_KEY = '@proteinjs/user-server/DefaultSignInAddedEmailConfigFactory';
 
     /**
      * What a company's answer proved of a person, kept as its owner keeps it: the id it would tie,
@@ -1928,25 +1932,52 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
       }
     };
 
+    /** What `act` came to inside two seconds: it answered, or it is still waiting. */
+    const within2s = async (act: Promise<unknown>): Promise<'answered' | 'still waiting'> => {
+      let stopWaiting = () => {};
+      const waited = new Promise<'still waiting'>((resolve) => {
+        const timer = setTimeout(() => resolve('still waiting'), 2000);
+        stopWaiting = () => clearTimeout(timer);
+      });
+      try {
+        return await Promise.race([act.then(() => 'answered' as const), waited]);
+      } finally {
+        stopWaiting();
+      }
+    };
+
     /** A passkey a case gives an account mails that account, and nothing waits for the mail: the cases' end does. */
     let passkeyTellings: jest.SpyInstance<Promise<void>, Parameters<PasskeyEmails['tell']>>;
+    /**
+     * A log-in answers without waiting for the mail a tie sends, so a case that reads the sink
+     * first waits for every telling begun so far (each resolves when its send has ended).
+     */
+    let tellings: jest.SpyInstance<Promise<void>, Parameters<SignInAddedEmails['tell']>>;
+    const mailsSettle = async () => {
+      await Promise.all(tellings.mock.results.map((telling) => telling.value));
+    };
 
     beforeAll(() => {
       declareRelyingParty();
       sendMailToTheSink();
+      objectCache()[SIGN_IN_ADDED_MAIL_KEY] = [];
       turnPasskeysOnForEveryone();
       objectCache()[AUTHENTICATED_USER_REPO_KEY] = [new UserRepo()];
       nobodySignedIn();
       passkeyTellings = jest.spyOn(PasskeyEmails.prototype, 'tell');
+      tellings = jest.spyOn(SignInAddedEmails.prototype, 'tell');
     });
     afterAll(async () => {
       await Promise.all(passkeyTellings.mock.results.map((telling) => telling.value));
+      await mailsSettle();
       passkeyTellings.mockRestore();
+      tellings.mockRestore();
       nobodySignedIn();
       delete objectCache()[AUTHENTICATED_USER_REPO_KEY];
       (UserAuth as unknown as { userRepo?: unknown }).userRepo = undefined;
       turnPasskeysOffForEveryone();
       declareNoRelyingParty();
+      delete objectCache()[SIGN_IN_ADDED_MAIL_KEY];
       restoreMail();
     });
 
@@ -2142,6 +2173,69 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
       } finally {
         declareRelyingParty();
         credentials.CREDENTIALS = undefined;
+      }
+    });
+
+    it('a log-in that ties a sign-in at a company mails the account’s address once, naming the company, and does not wait for the mail; a log-in that ties nothing mails nothing', async () => {
+      const nora = await createAccount('kept-mailed-nora@test.local');
+      const other = await createAccount('kept-mailed-other@test.local');
+      await mailsSettle();
+      MailSink.get().clear();
+
+      // Tied to nothing, three ways: the id already reaches an account; the page did not show what
+      // was kept; the tie cannot be written. Each log-in opens, and none is mailed.
+      const taken = await kept({ provider: 'google', subject: 'kept-mailed-person-taken' });
+      expect(await ties.tie(other.id, taken.identity)).toBe(true);
+      expect((await logIn('198.19.213.1', nora.email, taken.jar, SHOWN)).signedInAs).toBe(nora.email);
+      const unshown = await kept({ provider: 'google', subject: 'kept-mailed-person-unshown' });
+      expect((await logIn('198.19.213.1', nora.email, unshown.jar)).signedInAs).toBe(nora.email);
+      const unwritten = await kept({ provider: 'google', subject: 'kept-mailed-person-unwritten' });
+      const insert = Db.prototype.insert;
+      const tieFails = jest.spyOn(Db.prototype, 'insert').mockImplementation(function (this: any, table, ...rest) {
+        return table.name === tables.LinkedIdentity.name
+          ? Promise.reject(new Error('the tie could not be written'))
+          : insert.call(this, table, ...rest);
+      });
+      try {
+        expect((await logIn('198.19.213.1', nora.email, unwritten.jar, SHOWN)).signedInAs).toBe(nora.email);
+      } finally {
+        tieFails.mockRestore();
+      }
+      await mailsSettle();
+      expect(await ties.accountOf(taken.identity)).toBe(other.id);
+      expect(await ties.accountOf(unshown.identity)).toBeUndefined();
+      expect(await ties.accountOf(unwritten.identity)).toBeUndefined();
+      expect(MailSink.get().list()).toEqual([]);
+
+      // Tied: one mail, to the account's address alone. It names the company, and nothing of the
+      // address the company shared.
+      const joined = await kept({
+        provider: 'microsoft',
+        subject: 'kept-mailed-person-1',
+        email: 'kept-mailed-shared@test.local',
+      });
+      expect((await logIn('198.19.213.2', nora.email, joined.jar, SHOWN)).sent).toEqual({});
+      expect(await ties.accountOf(joined.identity)).toBe(nora.id);
+      await mailsSettle();
+      const mails = MailSink.get().list();
+      expect(mails).toHaveLength(1);
+      expect(mails[0].to).toEqual([nora.email]);
+      expect(`${mails[0].subject} ${mails[0].text}`).toContain('Microsoft');
+      expect(JSON.stringify(mails[0])).not.toContain('kept-mailed-shared');
+
+      // The log-in does not wait for its mail: with a sender that never settles it is answered,
+      // and the id is tied.
+      const neverSettles = jest
+        .spyOn(EmailSender.prototype, 'sendEmail')
+        .mockReturnValue(new Promise<void>(() => undefined));
+      try {
+        const again = await kept({ provider: 'google', subject: 'kept-mailed-person-2' });
+        expect(await within2s(logIn('198.19.213.3', nora.email, again.jar, SHOWN))).toBe('answered');
+        expect(await ties.accountOf(again.identity)).toBe(nora.id);
+      } finally {
+        neverSettles.mockRestore();
+        // That telling never ends: the cases' end waits only for the others.
+        tellings.mockClear();
       }
     });
   });
