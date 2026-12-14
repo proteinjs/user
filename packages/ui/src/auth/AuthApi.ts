@@ -1,10 +1,15 @@
 import {
+  KEPT_FOR_LOG_IN_SHOWN_HEADER,
   PASSKEY_LOGIN_ENDINGS,
+  PROVIDER_SIGN_IN_ENDINGS,
   PasskeyAssertion,
   PasskeyCreationOptions,
   PasskeyLoginEnding,
   PasskeyRegistration,
   PasskeyRequestOptions,
+  ProviderSignInEnding,
+  SIGN_IN_PROVIDER_KEYS,
+  SignInProviderKey,
   UserSignup,
   VerifyEmailState,
   routes,
@@ -48,12 +53,38 @@ export type PasskeyLoginFinish =
   | { status: 'neither'; line?: string };
 
 /**
+ * What the door of a sign-in with a company answered a start:
+ * - `go`: the company's own page for this sign-in, by the address the door answered: the browser
+ *   goes there;
+ * - `signedIn`: the door's own empty answer, which a browser that is already signed in gets: no
+ *   sign-in began, and the page loads its landing;
+ * - `neither`: anything else, with the door's own sentence when the answer carries one.
+ */
+export type ProviderSignInBegin =
+  | { status: 'go'; address: string }
+  | { status: 'signedIn' }
+  | { status: 'neither'; line?: string };
+
+/**
+ * What that door answered a finish, once the company has sent the browser back:
+ * - `open`: the session is open;
+ * - `ended`: no session, and an ending by its name, from the door's own closed list; with the
+ *   company's key where the answer names one the library knows, and with the email address the
+ *   company shared where the answer carries one as text;
+ * - `neither`: anything else, with the door's own sentence when the answer carries one.
+ */
+export type ProviderSignInFinish =
+  | { status: 'open' }
+  | { status: 'ended'; ending: ProviderSignInEnding; provider?: SignInProviderKey; sharedEmail?: string }
+  | { status: 'neither'; line?: string };
+
+/**
  * What one answer of a sign-in door says, as its one reader reads it (`AuthApi.doorSays`):
  * - `open` — the session is open;
  * - `step` — a passkey step the page can run, with the door's line when one came beside it;
  * - `neither` — anything else, with the door's line when the answer carries one, and the answer
  *   itself (`answered`) when it is a 200 whose body is a plain object: its asker reads there what it
- *   knows of its own door (the options a begin answers, an ending's name).
+ *   knows of its own door (the options a begin answers, a company's address, an ending's name).
  */
 type SignInDoorAnswer =
   | { says: 'open' }
@@ -134,9 +165,12 @@ export class AuthApi {
    * that is neither is a sign-in that failed, and throws — the door's own line when the answer
    * carries one, else {@link LOGIN_FAILED}, whatever the status. Never the words of an exception
    * met while reading it, and never a status text.
+   *
+   * `keptForLogInShown` says that the page showed, as this log-in was made, what a sign-in at a
+   * company kept for it: this one request then carries the header that says so (`post`).
    */
-  async login(email: string, password: string): Promise<SignInSecondStep | undefined> {
-    const response = await this.post({ email, password });
+  async login(email: string, password: string, keptForLogInShown = false): Promise<SignInSecondStep | undefined> {
+    const response = await this.post({ email, password }, { keptForLogInShown });
     const answer = await this.doorSays(response);
     if (answer.says === 'open') {
       return undefined;
@@ -172,7 +206,7 @@ export class AuthApi {
    * holds.
    */
   async beginPasskeyLogin(): Promise<PasskeyLoginBegin> {
-    const answer = await this.doorSays(await this.post({}, undefined, routes.passkeyLogin));
+    const answer = await this.doorSays(await this.post({}, { door: routes.passkeyLogin }));
     const options = answer.says === 'neither' ? this.plainObjectOf(answer.answered?.options) : undefined;
     if (options) {
       return { options: options as unknown as PasskeyRequestOptions };
@@ -186,15 +220,64 @@ export class AuthApi {
    * name. The session is open on the door's own empty answer and on nothing else; a name of the door's
    * own closed list (`PASSKEY_LOGIN_ENDINGS`) is that ending; and everything else is neither, with the
    * door's own sentence when it sent one.
+   *
+   * `keptForLogInShown` is as the password step's (`login`): the finish is the request that logs the
+   * person in, so it alone carries the header, and the begin never does.
    */
-  async finishPasskeyLogin(passkey: PasskeyAssertion): Promise<PasskeyLoginFinish> {
-    const answer = await this.doorSays(await this.post({ passkey }, undefined, routes.passkeyLogin));
+  async finishPasskeyLogin(passkey: PasskeyAssertion, keptForLogInShown = false): Promise<PasskeyLoginFinish> {
+    const answer = await this.doorSays(await this.post({ passkey }, { door: routes.passkeyLogin, keptForLogInShown }));
     if (answer.says === 'open') {
       return { status: 'open' };
     }
 
     const ending = answer.says === 'neither' ? this.endingOf(answer.answered, PASSKEY_LOGIN_ENDINGS) : undefined;
     return ending ? { status: 'ended', ending } : { status: 'neither', line: answer.line };
+  }
+
+  /**
+   * Begin a sign-in with a company, from a person's tap: asks that sign-in's door for the company's
+   * own page. The body is the company's key and the landing, which is the address of the page the
+   * person is on, and nothing else. Resolves with the address only where the answer carries one as
+   * text, as the door answered it; on the door's own empty answer, which a browser that is already
+   * signed in gets, no sign-in began; and everything else is neither, with the door's own sentence
+   * when it sent one.
+   */
+  async beginProviderSignIn(provider: SignInProviderKey, landing: string): Promise<ProviderSignInBegin> {
+    const answer = await this.doorSays(await this.post({ provider, landing }, { door: routes.providerSignIn }));
+    if (answer.says === 'open') {
+      return { status: 'signedIn' };
+    }
+
+    const address = answer.says === 'neither' ? this.textOf(answer.answered?.address) : undefined;
+    return address ? { status: 'go', address } : { status: 'neither', line: answer.line };
+  }
+
+  /**
+   * Finish a sign-in with a company, once the company has sent the browser back to the page: an
+   * empty object, sent as JSON to that sign-in's door, which reads what it needs from cookies of its
+   * own. The session is open on the door's own empty answer and on nothing else; a name of the door's
+   * own closed list (`PROVIDER_SIGN_IN_ENDINGS`) is that ending; and everything else is neither, with
+   * the door's own sentence when it sent one.
+   *
+   * An ending is handed on with the company's key only where the answer names a company the library
+   * knows, and with the email address the company shared only where the answer carries one as text:
+   * anything else under either name is nothing.
+   */
+  async finishProviderSignIn(): Promise<ProviderSignInFinish> {
+    const answer = await this.doorSays(await this.post({}, { door: routes.providerSignIn }));
+    if (answer.says === 'open') {
+      return { status: 'open' };
+    }
+
+    const answered = answer.says === 'neither' ? answer.answered : undefined;
+    const ending = this.endingOf(answered, PROVIDER_SIGN_IN_ENDINGS);
+    if (!ending) {
+      return { status: 'neither', line: answer.line };
+    }
+
+    const provider = SIGN_IN_PROVIDER_KEYS.find((key) => key === answered?.provider);
+    const sharedEmail = this.textOf(answered?.sharedEmail);
+    return { status: 'ended', ending, ...(provider ? { provider } : {}), ...(sharedEmail ? { sharedEmail } : {}) };
   }
 
   /**
@@ -304,7 +387,7 @@ export class AuthApi {
   private async answerSecondStep(body: object, signal?: AbortSignal): Promise<SignInSecondStepAnswer> {
     let response: Response;
     try {
-      response = await this.post(body, signal);
+      response = await this.post(body, { signal });
     } catch (error: unknown) {
       if (AuthApi.isTooManyAttempts(error)) {
         return { status: 'restart', line: AuthApi.TOO_MANY_ATTEMPTS };
@@ -325,8 +408,9 @@ export class AuthApi {
 
   /**
    * The ONE reader of what an answer of a sign-in door says — the password step's, the passkey
-   * step's and the log-in by a passkey alone alike, so "the session is open" has one meaning in this
-   * class. It is read closed: the session is open on a 200 whose body is the door's own empty answer,
+   * step's, the log-in by a passkey alone and a sign-in with a company alike, so "the session is
+   * open" has one meaning in this class.
+   * It is read closed: the session is open on a 200 whose body is the door's own empty answer,
    * `{}`, and on nothing else; a 200 that carries a step the page can run is that step; and everything
    * else is neither — an answer that is not a 200, whatever its body; a body that is no JSON (a
    * proxy's page); nothing, a list, text; a step of a kind this page cannot run; an answer with
@@ -391,16 +475,27 @@ export class AuthApi {
   }
 
   /**
-   * One request at a sign-in door, its body sent as JSON: the log-in's own door unless `door` names
-   * another. `signal`, when given, cancels it.
+   * One request at a sign-in door, its body sent as JSON: the log-in's own door unless `asked.door`
+   * names another. `asked.signal`, when given, cancels it.
+   *
+   * With `asked.keptForLogInShown` the request carries the one header of a log-in made where its
+   * page showed what a sign-in at a company kept for it (`KEPT_FOR_LOG_IN_SHOWN_HEADER`). The header
+   * holds nothing, it is there or it is not, so its value is a fixed one. No other request carries it.
    */
-  private async post(body: object, signal?: AbortSignal, door = routes.login): Promise<Response> {
+  private async post(
+    body: object,
+    asked: { signal?: AbortSignal; door?: (typeof routes)[string]; keptForLogInShown?: boolean } = {}
+  ): Promise<Response> {
+    const door = asked.door ?? routes.login;
     return await this.send(door.path, {
       method: door.method,
       body: JSON.stringify(body),
       redirect: 'follow',
-      headers: { 'Content-Type': 'application/json' },
-      signal,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(asked.keptForLogInShown ? { [KEPT_FOR_LOG_IN_SHOWN_HEADER]: '1' } : undefined),
+      },
+      signal: asked.signal,
     });
   }
 
@@ -433,7 +528,11 @@ export class AuthApi {
 
   /** The door's own sentence in an answer's body, when it carries one that is not blank. */
   private lineOf(answer: any): string | undefined {
-    const error = answer?.error;
-    return typeof error === 'string' && error.trim() ? error : undefined;
+    return this.textOf(answer?.error);
+  }
+
+  /** `value` as text, when it is text that is not blank: not nothing, not a number, not a list, not an object. */
+  private textOf(value: unknown): string | undefined {
+    return typeof value === 'string' && value.trim() ? value : undefined;
   }
 }
