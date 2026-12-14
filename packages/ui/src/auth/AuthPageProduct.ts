@@ -15,9 +15,9 @@ import { Loadable, SourceRepository } from '@proteinjs/reflection';
  *
  * Its shape: one object, members added as the pages need them, each read by the one page that shows it.
  * Today the closed state's words, the sign-up page's agreement sentence, the sign-up's timing token, the
- * mark for the word passkey and how the device a person is on unlocks. Planned, not built here: the
- * descriptions of the provider buttons. With no registration the pages show only the library's own
- * words and no mark, and a sign-up carries no timing token.
+ * mark for the word passkey, how the device a person is on unlocks and the sentence of a sign-in's
+ * ending. Planned, not built here: the descriptions of the provider buttons. With no registration the
+ * pages show only the library's own words and no mark, and a sign-up carries no timing token.
  */
 export interface AuthPageProduct extends Loadable {
   /** The line under "Forgot password?" while sign-up is closed: its words and the address it opens. */
@@ -47,6 +47,14 @@ export interface AuthPageProduct extends Loadable {
    * With none registered a page draws no mark, says "this device" and promises no unlock.
    */
   deviceUnlock?: () => DeviceUnlock;
+  /**
+   * The sentence of a sign-in's ending, in the product's words: for an ending whose sentence carries the
+   * product's name. It takes the ending's name, as the door that ended the sign-in answered it, and
+   * answers nothing where the product has no sentence for that ending. The ONE member for an ending's
+   * sentence, of every way in: the pages read it in one place (`SignInEndings`), which says the
+   * library's own sentence where this answers nothing.
+   */
+  endingSentence?: (ending: string) => string | undefined;
 }
 
 /**
