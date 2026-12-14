@@ -296,13 +296,20 @@ export class SignInCompletion {
 
   /**
    * The one line of what was kept for a log-in: that an id was tied, that what was kept tied
-   * nothing, or, with no `ending`, that the join itself failed. It cannot throw: a line that cannot
-   * be written is a bare one that carries nothing.
+   * nothing, or, with no `ending`, that the join itself failed. It is written as the lines of a
+   * sign-in with a company are (`ProviderSignIn`), which ties an id at its own end, and the two are
+   * kept alike by hand: the same logger, and the same fields in the same order, each only where it
+   * is known (the account by its digest, the client, the company's key, the reason). It cannot
+   * throw: a line that cannot be written is a bare one that carries nothing.
    */
   private keptLine(line: { account?: string; provider?: string; ip?: string }, ending?: KeptForLogInEnding): void {
     try {
-      const logger = new Logger({ name: 'SignInCompletion' });
-      const fields = { account: line.account, provider: line.provider, ip: line.ip };
+      const logger = new Logger({ name: 'providerSignIn' });
+      const fields = {
+        ...(line.account ? { account: line.account } : {}),
+        ...(line.ip ? { ip: line.ip } : {}),
+        ...(line.provider ? { provider: line.provider } : {}),
+      };
       if (ending === undefined) {
         logger.error({ message: 'Company sign-in tie failed', obj: fields });
       } else {
