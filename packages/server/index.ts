@@ -33,6 +33,9 @@ export * from './src/emails/AccountDeletionEmailConfigs';
 // The seam an app says the passkey mail through (a passkey added, removed, or all of them reset):
 // its own words and frame in place of the library's default content.
 export * from './src/emails/PasskeyChangedEmailConfig';
+// The seam an app says the mail through that tells an account a log-in joined a sign-in at a
+// company to it: its own words and frame in place of the library's default content.
+export * from './src/emails/SignInAddedEmailConfig';
 export * from './src/emails/EmailConfirmationLinkEmailConfig';
 export { AccountDeletionEmails } from './src/emails/AccountDeletionEmails';
 // The throttle primitives, for consumer doors throttling per client (the invite-request door):

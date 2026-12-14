@@ -1,6 +1,7 @@
 import { getDbAsSystem } from '@proteinjs/db';
 import { Logger } from '@proteinjs/logger';
 import { KEPT_FOR_LOG_IN_SHOWN_HEADER, User, UserAuth, tables } from '@proteinjs/user';
+import { SignInAddedEmails } from '../emails/SignInAddedEmails';
 import { AccountDeletion } from '../services/AccountDeletion';
 import { EmailConfirmation } from '../services/EmailConfirmation';
 import { ClientAddress } from '../throttle/ClientAddress';
@@ -263,7 +264,9 @@ export class SignInCompletion {
    *    and is not held back until its address is confirmed (`EmailConfirmation`): such an account
    *    is never tied;
    * 4. the id reaches no account yet (`LinkedIdentities.tie`).
-   * The email address the company shared is a label and is not read here. Resolves to how it ended.
+   * The email address the company shared is a label and is not read here. Once the tie's write has
+   * answered that it wrote, the account is told by mail (`SignInAddedEmails`): the telling is started
+   * and not waited for, and it never rejects. Resolves to how it ended.
    */
   private async tieKept(request: any, email: string, kept: KeptForLogInPayload): Promise<KeptForLogInEnding> {
     if (request.headers?.[KEPT_FOR_LOG_IN_SHOWN_HEADER] === undefined) {
@@ -283,8 +286,12 @@ export class SignInCompletion {
       return 'an account that is never tied';
     }
 
-    const tied = await new LinkedIdentities().tie(account.id, { provider: kept.provider, subject: kept.subject });
-    return tied ? 'tied' : 'the id already reaches an account';
+    if (!(await new LinkedIdentities().tie(account.id, { provider: kept.provider, subject: kept.subject }))) {
+      return 'the id already reaches an account';
+    }
+
+    void new SignInAddedEmails().tell(account.id, kept.provider);
+    return 'tied';
   }
 
   /**
