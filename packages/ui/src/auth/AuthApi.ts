@@ -1,6 +1,8 @@
 import {
+  PASSKEY_LOGIN_ENDINGS,
   PasskeyAssertion,
   PasskeyCreationOptions,
+  PasskeyLoginEnding,
   PasskeyRegistration,
   PasskeyRequestOptions,
   UserSignup,
@@ -29,15 +31,34 @@ export type SignInSecondStepAnswer =
   | { status: 'restart'; line: string };
 
 /**
- * What one answer of the sign-in door says, as its one reader reads it (`AuthApi.doorSays`):
+ * What the door of a log-in by a passkey alone answered a begin: the options the device's sheet takes,
+ * or none, with the door's own sentence when its answer carries one.
+ */
+export type PasskeyLoginBegin = { options: PasskeyRequestOptions } | { options?: undefined; line?: string };
+
+/**
+ * What that door answered the device's answer:
+ * - `open`: the session is open;
+ * - `ended`: no session, and an ending by its name, from the door's own closed list;
+ * - `neither`: anything else, with the door's own sentence when the answer carries one.
+ */
+export type PasskeyLoginFinish =
+  | { status: 'open' }
+  | { status: 'ended'; ending: PasskeyLoginEnding }
+  | { status: 'neither'; line?: string };
+
+/**
+ * What one answer of a sign-in door says, as its one reader reads it (`AuthApi.doorSays`):
  * - `open` — the session is open;
  * - `step` — a passkey step the page can run, with the door's line when one came beside it;
- * - `neither` — anything else, with the door's line when the answer carries one.
+ * - `neither` — anything else, with the door's line when the answer carries one, and the answer
+ *   itself (`answered`) when it is a 200 whose body is a plain object: its asker reads there what it
+ *   knows of its own door (the options a begin answers, an ending's name).
  */
 type SignInDoorAnswer =
   | { says: 'open' }
   | { says: 'step'; secondStep: SignInSecondStep; line?: string }
-  | { says: 'neither'; line?: string };
+  | { says: 'neither'; line?: string; answered?: Record<string, unknown> };
 
 /**
  * What a sign-up form without an invite sends for the product's check: its hidden field (`website`, which no
@@ -141,6 +162,39 @@ export class AuthApi {
    */
   async answerAddPasskey(registration: PasskeyRegistration, signal?: AbortSignal): Promise<SignInSecondStepAnswer> {
     return await this.answerSecondStep({ addPasskey: registration }, signal);
+  }
+
+  /**
+   * Begin a log-in by a passkey alone, from a person's tap: asks that log-in's own door for the options
+   * the device's sheet takes. Its body is an empty object, sent as JSON as every body of a sign-in
+   * door is. Resolves with the options only where the answer carries them as an object, and else with
+   * the door's own sentence when it sent one. A begin's answer is never an open session, whatever it
+   * holds.
+   */
+  async beginPasskeyLogin(): Promise<PasskeyLoginBegin> {
+    const answer = await this.doorSays(await this.post({}, undefined, routes.passkeyLogin));
+    const options = answer.says === 'neither' ? this.plainObjectOf(answer.answered?.options) : undefined;
+    if (options) {
+      return { options: options as unknown as PasskeyRequestOptions };
+    }
+
+    return { line: answer.says === 'open' ? undefined : answer.line };
+  }
+
+  /**
+   * Finish a log-in by a passkey alone: hands that door what the device's sheet answered, under its
+   * name. The session is open on the door's own empty answer and on nothing else; a name of the door's
+   * own closed list (`PASSKEY_LOGIN_ENDINGS`) is that ending; and everything else is neither, with the
+   * door's own sentence when it sent one.
+   */
+  async finishPasskeyLogin(passkey: PasskeyAssertion): Promise<PasskeyLoginFinish> {
+    const answer = await this.doorSays(await this.post({ passkey }, undefined, routes.passkeyLogin));
+    if (answer.says === 'open') {
+      return { status: 'open' };
+    }
+
+    const ending = answer.says === 'neither' ? this.endingOf(answer.answered, PASSKEY_LOGIN_ENDINGS) : undefined;
+    return ending ? { status: 'ended', ending } : { status: 'neither', line: answer.line };
   }
 
   /**
@@ -270,15 +324,19 @@ export class AuthApi {
   }
 
   /**
-   * The ONE reader of what an answer of the sign-in door says — the password step's and the
-   * passkey step's alike, so "the session is open" has one meaning in this class. It is read
-   * closed: the session is open on a 200 whose body is the door's own empty answer, `{}`, and on
-   * nothing else; a 200 that carries a step the page can run is that step; and everything else is
-   * neither — an answer that is not a 200, whatever its body; a body that is no JSON (a proxy's
-   * page); nothing, a list, text; a step of a kind this page cannot run; an answer with anything
-   * else in it. `line` is the door's own sentence when the answer carries one. What an answer with
-   * none reads as is its asker's to say, in words of its own: nothing met while reading the answer
+   * The ONE reader of what an answer of a sign-in door says — the password step's, the passkey
+   * step's and the log-in by a passkey alone alike, so "the session is open" has one meaning in this
+   * class. It is read closed: the session is open on a 200 whose body is the door's own empty answer,
+   * `{}`, and on nothing else; a 200 that carries a step the page can run is that step; and everything
+   * else is neither — an answer that is not a 200, whatever its body; a body that is no JSON (a
+   * proxy's page); nothing, a list, text; a step of a kind this page cannot run; an answer with
+   * anything else in it. `line` is the door's own sentence when the answer carries one. What an answer
+   * with none reads as is its asker's to say, in words of its own: nothing met while reading the answer
    * is thrown from here, so no exception's words reach the person.
+   *
+   * The body is read here once, so a 200 that is neither and whose body is a plain object is handed
+   * on to its asker as it came (`answered`): each asker reads there what it knows of its own door,
+   * and none of them reads it as an open session.
    */
   private async doorSays(response: Response): Promise<SignInDoorAnswer> {
     let answer: any;
@@ -296,12 +354,33 @@ export class AuthApi {
       return { says: 'step', secondStep, line };
     }
 
-    return this.isEmptyAnswer(answer) ? { says: 'open' } : { says: 'neither', line };
+    return this.isEmptyAnswer(answer)
+      ? { says: 'open' }
+      : { says: 'neither', line, answered: this.plainObjectOf(answer) };
   }
 
   /** Whether `answer` is the door's own empty answer, `{}` — the one shape that says the session is open. */
   private isEmptyAnswer(answer: unknown): boolean {
     return typeof answer === 'object' && answer !== null && !Array.isArray(answer) && Object.keys(answer).length === 0;
+  }
+
+  /** `value` as a plain object, when it is one: not nothing, not a list, not text. */
+  private plainObjectOf(value: unknown): Record<string, unknown> | undefined {
+    return typeof value === 'object' && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : undefined;
+  }
+
+  /**
+   * The ending a door's answer names, held to that door's own closed list: a name outside the list
+   * is no ending. The one reader of an ending's name, for every door that answers one.
+   */
+  private endingOf<Ending extends string>(
+    answered: Record<string, unknown> | undefined,
+    endings: readonly Ending[]
+  ): Ending | undefined {
+    const named = answered?.ending;
+    return endings.find((ending) => ending === named);
   }
 
   /** The passkey step an answer of the door carries, when it carries one in the step's shape. */
@@ -311,10 +390,13 @@ export class AuthApi {
     return known && typeof step.options === 'object' && step.options !== null ? step : undefined;
   }
 
-  /** One request at the sign-in door; `signal`, when given, cancels it. */
-  private async post(body: object, signal?: AbortSignal): Promise<Response> {
-    return await this.send(routes.login.path, {
-      method: routes.login.method,
+  /**
+   * One request at a sign-in door, its body sent as JSON: the log-in's own door unless `door` names
+   * another. `signal`, when given, cancels it.
+   */
+  private async post(body: object, signal?: AbortSignal, door = routes.login): Promise<Response> {
+    return await this.send(door.path, {
+      method: door.method,
       body: JSON.stringify(body),
       redirect: 'follow',
       headers: { 'Content-Type': 'application/json' },

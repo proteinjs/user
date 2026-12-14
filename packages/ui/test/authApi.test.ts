@@ -1,5 +1,5 @@
 import { AuthApi } from '../src/auth/AuthApi';
-import { routes } from '@proteinjs/user';
+import { PASSKEY_LOGIN_ENDINGS, routes } from '@proteinjs/user';
 
 function mockFetch(response: { status?: number; statusText?: string; body?: any; notJson?: boolean }) {
   const fetchMock = jest.fn().mockResolvedValue({
@@ -220,6 +220,78 @@ describe('AuthApi — the passkey step of a sign-in', () => {
     doorAnswers({});
     await expect(new AuthApi().answerPasskey(assertion)).resolves.toEqual({ status: 'done' });
   });
+
+  it("a log-in by a passkey alone posts twice to its own door, as JSON with the same-origin cookies: an empty object to begin, then the sheet's answer under its name; a begin hands on options only where the answer carries them as an object, and is never an open session; the session is open on the door's own empty answer and on nothing else, a name of the door's own list is that ending, and a name outside it is none", async () => {
+    // The two posts, as the door reads them.
+    let fetchMock = mockFetch({ body: { options: STEP.options } });
+    await expect(new AuthApi().beginPasskeyLogin()).resolves.toEqual({ options: STEP.options });
+    const [begin] = fetchMock.mock.calls;
+    fetchMock = mockFetch({ body: {} });
+    await expect(new AuthApi().finishPasskeyLogin(assertion)).resolves.toEqual({ status: 'open' });
+    const [finish] = fetchMock.mock.calls;
+    expect(
+      [begin, finish].map(([path, init]) => [
+        path,
+        init.method,
+        init.credentials,
+        init.headers['Content-Type'],
+        JSON.parse(init.body),
+      ])
+    ).toEqual([
+      [routes.passkeyLogin.path, routes.passkeyLogin.method, 'same-origin', 'application/json', {}],
+      [routes.passkeyLogin.path, routes.passkeyLogin.method, 'same-origin', 'application/json', { passkey: assertion }],
+    ]);
+
+    // A begin hands on options only as an object: the door's empty answer, options in any other form, every
+    // stranger and an answer that is not a 200 hand on none. None of them is an open session: a begin has no such answer.
+    const noOptions: unknown[] = [
+      {},
+      { options: 'text' },
+      { options: [STEP.options] },
+      { options: null },
+      ...STRANGERS,
+    ];
+    for (const answered of noOptions) {
+      doorAnswers(answered);
+      expect([answered, await new AuthApi().beginPasskeyLogin()]).toEqual([answered, { line: undefined }]);
+    }
+    mockFetch({ status: 404, statusText: 'Not Found', body: { options: STEP.options } });
+    await expect(new AuthApi().beginPasskeyLogin()).resolves.toEqual({ line: undefined });
+    // The door's own sentence at a begin is handed on as it came.
+    doorAnswers({ error: 'the door’s line at a begin' });
+    await expect(new AuthApi().beginPasskeyLogin()).resolves.toEqual({ line: 'the door’s line at a begin' });
+
+    // The finish opens the app on the door's own empty answer and on nothing else.
+    for (const stranger of STRANGERS) {
+      doorAnswers(stranger);
+      expect([stranger, await new AuthApi().finishPasskeyLogin(assertion)]).toEqual([
+        stranger,
+        { status: 'neither', line: undefined },
+      ]);
+    }
+    mockFetch({ status: 502, statusText: 'Bad Gateway', body: {} });
+    await expect(new AuthApi().finishPasskeyLogin(assertion)).resolves.toEqual({ status: 'neither', line: undefined });
+
+    // A name of the door's own list is that ending. A name outside the list is none, and so is a name of the
+    // list on an answer that is not a 200.
+    for (const ending of PASSKEY_LOGIN_ENDINGS) {
+      doorAnswers({ ending });
+      await expect(new AuthApi().finishPasskeyLogin(assertion)).resolves.toEqual({ status: 'ended', ending });
+    }
+    const outside: unknown[] = ['a-name-outside-the-list', '', 'constructor', 7, null, [PASSKEY_LOGIN_ENDINGS[0]]];
+    for (const ending of outside) {
+      doorAnswers({ ending });
+      expect([ending, (await new AuthApi().finishPasskeyLogin(assertion)).status]).toEqual([ending, 'neither']);
+    }
+    mockFetch({ status: 500, statusText: 'Internal Server Error', body: { ending: PASSKEY_LOGIN_ENDINGS[0] } });
+    await expect(new AuthApi().finishPasskeyLogin(assertion)).resolves.toEqual({ status: 'neither', line: undefined });
+    // The door's own sentence at the finish is handed on as it came.
+    doorAnswers({ error: 'the door’s line, alone' });
+    await expect(new AuthApi().finishPasskeyLogin(assertion)).resolves.toEqual({
+      status: 'neither',
+      line: 'the door’s line, alone',
+    });
+  });
 });
 
 describe("AuthApi — a refusal's own line is what the form is told", () => {
@@ -367,5 +439,11 @@ describe('AuthApi — a 429 from in front of the door reads as the throttle answ
   it('the password reset', async () => {
     mockFetch({ status: 429, statusText: '', notJson: true });
     await expect(new AuthApi().executePasswordReset('tok', 'a fresh password')).rejects.toThrow(TOO_MANY);
+  });
+
+  it('a log-in by a passkey alone, at its begin and at its finish', async () => {
+    mockFetch({ status: 429, statusText: '', notJson: true });
+    await expect(new AuthApi().beginPasskeyLogin()).rejects.toThrow(TOO_MANY);
+    await expect(new AuthApi().finishPasskeyLogin({ id: 'a-credential' } as never)).rejects.toThrow(TOO_MANY);
   });
 });
