@@ -292,7 +292,7 @@ describe('auth pages', () => {
     }
   });
 
-  it("the passkey prompt draws the marks a product registered, in the product's order, above the title, and the line under the title names the device in the product's two words; where the product says the device's own unlock does not answer the title is another one; with none registered it draws no mark, keeps no row for one, shows that other title and says this device", () => {
+  it("the passkey prompt draws the marks a product registered, in the product's order, above the title, and the line under the title names the device in the product's two words; where the product says the device's own unlock does not answer the title is another one; where the product hands a title of its own the title is that title; with none registered it draws no mark, keeps no row for one, shows that other title and says this device", () => {
     // Marks of the test's own making: the library holds no product's drawing.
     const mark = (name: string) => () => <svg data-product-mark={name} />;
     const face = mark('face');
@@ -338,6 +338,18 @@ describe('auth pages', () => {
     expect(page.underTitle).toContain('this tablet');
     const plain = page.title;
 
+    // The product hands a title of its own, in words of the test's own making: the title is that title.
+    registered = {
+      ...registered,
+      deviceUnlock: () => ({
+        marks: [finger],
+        device: 'this tablet',
+        unlockAnswers: true,
+        named: { title: 'Words the product handed for the title', logIn: 'Words the product handed for the row' },
+      }),
+    };
+    expect(drawn().title).toBe('Words the product handed for the title');
+
     // None registered: no mark and no row kept for one, the same title, and the library's own two words.
     registered = undefined;
     page = drawn();
@@ -347,7 +359,7 @@ describe('auth pages', () => {
     expect(page.underTitle).toContain('this device');
   });
 
-  it("the log-in page shows the row that logs a person in with a passkey alone at its first paint, where the page says passkeys are on for every account, the browser has passkeys and the product's word is not no; the row carries the mark a product registered, and its words alone where none did; where the product's word is no, or the page says off, no row, no divider and nothing of the slot stands", () => {
+  it("the log-in page shows the row that logs a person in with a passkey alone at its first paint, where the page says passkeys are on for every account, the browser has passkeys and the product's word is not no; the row carries the mark a product registered, and its words alone where none did; where a product hands words of its own for the row the row carries them; where the product's word is no, or the page says off, no row, no divider and nothing of the slot stands", () => {
     const Login = loginPage.component;
     /** What the server wrote into the page at load, with or without the fact that passkeys are on for every account. */
     const pageSaysPasskeys = (on: boolean) => {
@@ -385,6 +397,19 @@ describe('auth pages', () => {
       registered = { ...PRODUCT, passkeyMark: () => <svg data-product-key='' /> };
       passkeyWord = { canStartHere: () => true };
       expect(slot()).toEqual({ stands: true, rows: 1, mark: true, words: true, submits: 1 });
+
+      // The product hands words of its own for the row, of the test's own making: the row carries them.
+      registered = {
+        ...registered,
+        deviceUnlock: () => ({
+          marks: [],
+          device: 'this tablet',
+          unlockAnswers: true,
+          named: { title: 'Words the product handed for the title', logIn: 'Words the product handed for the row' },
+        }),
+      };
+      const row = render(<Login urlParams={{}} />).match(/data-signin-way="passkey"[^>]*>([\s\S]*?)<\/button>/)?.[1];
+      expect(row?.replace(/<[^>]+>/g, '')).toContain('Words the product handed for the row');
 
       // The product's word is no, where the page says on and the browser itself has passkeys: nothing of the slot.
       passkeyWord = { canStartHere: () => false };
