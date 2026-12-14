@@ -86,7 +86,10 @@ export abstract class SignInProvider {
   /**
    * The company's address for a try, whole: the code flow alone, this site's client, the one
    * return address, the scopes, the carried value, the nonce, the S256 challenge of the try's
-   * code verifier, and the form the answer is to come back in.
+   * code verifier, the form the answer is to come back in, and the ask for the company's account
+   * chooser. The chooser is asked for at every try, of every company: the person picks, on the
+   * company's own page, the account they come back with, also when they are signed in to only
+   * one account there. It is a fixed part of the address, and no caller chooses it for one try.
    */
   authorizationAddress(attempt: SignInTry): string {
     const address = new URL(this.endpoints.authorization);
@@ -100,6 +103,7 @@ export abstract class SignInProvider {
       ['code_challenge', SignInProvider.challengeOf(attempt.codeVerifier)],
       ['code_challenge_method', 'S256'],
       ['response_mode', this.answerForm],
+      ['prompt', 'select_account'],
     ];
     for (const [name, value] of asked) {
       address.searchParams.set(name, value);

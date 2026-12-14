@@ -442,7 +442,7 @@ describe('signing in with a company: its description and the check of its signed
     });
   });
 
-  it("the address a description builds for a try asks for a code alone, carries the try's values and the challenge of its verifier, and asks a posted form only of a company that answers by one", () => {
+  it("the address a description builds for a try asks for a code alone, carries the try's values and the challenge of its verifier, asks every company for its account chooser, and asks a posted form only of a company that answers by one", () => {
     const attempt = {
       clientId: CLIENT.id,
       returnAddress: RETURNED.returnAddress,
@@ -471,6 +471,7 @@ describe('signing in with a company: its description and the check of its signed
       nonce: attempt.nonce,
       code_challenge: challenge,
       code_challenge_method: 'S256',
+      prompt: 'select_account',
     };
 
     for (const provider of [new GoogleSignInProvider(), new MicrosoftSignInProvider(), atGoogle, atMicrosoft]) {
