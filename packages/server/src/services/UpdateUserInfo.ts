@@ -19,6 +19,7 @@ import { Session } from '@proteinjs/server-api';
 import { AccountSessions } from '../authentication/AccountSessions';
 import { PasswordHasher } from '../authentication/PasswordHasher';
 import { PasswordRules } from '../authentication/PasswordRules';
+import { LinkedIdentities } from '../authentication/providers/LinkedIdentities';
 
 export class UpdateUserInfo implements UpdateUserInfoService {
   /**
@@ -63,7 +64,9 @@ export class UpdateUserInfo implements UpdateUserInfoService {
    * refusal is one of `PasswordPolicy`'s sentences, the one the form shows. A current password
    * that is no text at all matches nothing (`PasswordHasher.verify`). After the write, every OTHER
    * session of the account ends (`AccountSessions`): a device holding a session opened under the
-   * old password signs out; the device that made the change keeps its session.
+   * old password signs out; the device that made the change keeps its session. Right after, every
+   * tie of the account to a sign-in at a company is removed (`LinkedIdentities.removeAllOf`): a
+   * removal that fails is thrown, so the change is not answered as done.
    */
   async updatePassword(currentPassword: string, newPassword: string): Promise<UpdatePasswordResponse> {
     const refusal = new PasswordRules().check(newPassword);
@@ -118,6 +121,7 @@ export class UpdateUserInfo implements UpdateUserInfoService {
     // The credential the other sessions were opened with is gone; so are they. This request's
     // own session (the express session id the request rides) stays.
     await new AccountSessions().endOthers(user.email, Session.getData()?.sessionId);
+    await new LinkedIdentities().removeAllOf(user.id);
 
     return {
       updated: true,
