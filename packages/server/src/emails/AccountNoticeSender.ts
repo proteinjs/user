@@ -14,9 +14,7 @@ export type AccountNoticeOptions = Parameters<EmailSender['sendEmail']>[0];
 
 /** One notice to tell an account of: what its lines say of it, and its message. */
 export type AccountNotice = {
-  /**
-   * What the notice's lines call it, as its own class names it: "<name> failed to send".
-   */
+  /** What the notice's lines call it, as its own class names it: "<name> failed to send". */
   name: string;
   /** What its lines say of it beside the account: what happened, and nothing personal. */
   about: Record<string, unknown>;
