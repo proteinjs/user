@@ -4,11 +4,20 @@ import { getDbAsSystem } from '@proteinjs/db';
 import { SourceRecordSyncRunner } from '@proteinjs/db/source';
 import { EmailSender, MailSink } from '@proteinjs/email-server';
 import { SourceRepository } from '@proteinjs/reflection';
-import { MachineAccount, RoleCatalogEntry, UserRepo, guestUser, tables } from '@proteinjs/user';
+import {
+  KEPT_FOR_LOG_IN_SHOWN_HEADER,
+  MachineAccount,
+  RoleCatalogEntry,
+  UserRepo,
+  guestUser,
+  tables,
+} from '@proteinjs/user';
 import { RequestDigests } from '@proteinjs/util-node';
 import { authenticate } from '../src/authentication/authenticate';
+import { AuthChallenges } from '../src/authentication/passkeys/AuthChallenges';
 import { WebAuthnVerifier } from '../src/authentication/passkeys/WebAuthnVerifier';
 import { IdTokenVerifier } from '../src/authentication/providers/IdTokenVerifier';
+import { KeptForLogIn } from '../src/authentication/providers/KeptForLogIn';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { PasswordResetToken } from '../src/authentication/PasswordResetToken';
 import { UserStatusTableWatcher } from '../src/authentication/UserStatusTableWatcher';
@@ -51,6 +60,8 @@ const testEnv = new UserServerTestEnvironment();
  * - a log-in by a passkey alone: a refused try, before and after its answer verified;
  * - a sign-in at a company: a try that reached an account and was refused, one that reached none,
  *   a company's error, a start and an answer with no try, and a failure inside the callback;
+ * - what a sign-in at a company kept for one log-in, at that log-in: tied, and tied to nothing; the
+ *   same capture holds no id at a company and nothing of the cookie's value either;
  * - a password handed as the confirmation of an add or a removal of a passkey: the same capture
  *   holds nothing of the password either, neither itself, nor the form a row keeps, nor its size;
  * - the dev doors: a missing test account created, the first-admin grant, a session established;
@@ -667,6 +678,71 @@ describe('no e-mail address reaches the server log', () => {
       PlayedSignInCompany.stop();
       objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [];
     }
+  });
+
+  it(`what a sign-in at a company kept for one log-in, at that log-in: an id that is tied is one line that says so, with the account's digest and the company's key; that line, and each line of what was kept and tied nothing, holds no address, no id at a company and nothing of the cookie's value`, async () => {
+    const address = 'logs-kept-for-log-in@test.local';
+    await getDbAsSystem().insert(tables.User, {
+      name: 'Kept For Log In',
+      email: address,
+      password: sha256Hex('correct-password'),
+      emailVerified: true,
+      roles: [],
+    });
+    // What two answers of a company proved, each kept with the address the company shared.
+    const idAtTheCompany = 'logs-kept-id-at-the-company';
+    const challenges = new AuthChallenges();
+    const shown = await challenges.mintKeptForLogIn({
+      provider: 'google',
+      subject: `${idAtTheCompany}-1`,
+      email: 'logs-kept-shared-1@test.local',
+    });
+    const unshown = await challenges.mintKeptForLogIn({
+      provider: 'microsoft',
+      subject: `${idAtTheCompany}-2`,
+      email: 'logs-kept-shared-2@test.local',
+    });
+    /** One log-in from a browser that presents `kept`, from the page that showed it or from one that did not. */
+    const logIn = async (kept: string, headers: Record<string, string>): Promise<any> => {
+      let sent: any;
+      const response: any = {
+        status: () => response,
+        send: (answer: unknown) => {
+          sent = answer;
+        },
+        cookie: () => undefined,
+        clearCookie: () => undefined,
+      };
+      const { request } = await createPassportRequest({
+        body: { email: 'Logs-Kept-For-Log-In@test.local', password: 'correct-password' },
+        headers,
+        cookies: { [KeptForLogIn.COOKIE]: kept },
+        socket: { remoteAddress: '198.18.20.3' },
+        app: { get: () => false },
+      });
+      await login.onRequest(request, response);
+      return sent;
+    };
+
+    const log = await LogCapture.during(async () => {
+      // Tied; then presented again, with nothing left to claim; then from a page that did not show it.
+      expect(await logIn(shown.token, { [KEPT_FOR_LOG_IN_SHOWN_HEADER]: '1' })).toEqual({});
+      expect(await logIn(shown.token, { [KEPT_FOR_LOG_IN_SHOWN_HEADER]: '1' })).toEqual({});
+      expect(await logIn(unshown.token, {})).toEqual({});
+    });
+
+    const tied = log.linesContaining('Company sign-in tied');
+    expect(tied.lines).toHaveLength(1);
+    expect(tied.text).toContain(digests.account(address));
+    expect(tied.text).toContain('google');
+    const untied = log.linesContaining('Company sign-in not tied');
+    expect(untied.lines).toHaveLength(2);
+    expect(untied.lines[1]).toContain(digests.account(address));
+    expect(untied.lines[1]).toContain('microsoft');
+    expect(log.addresses).toEqual([]);
+    expect(log.text).not.toContain(idAtTheCompany);
+    log.expectFreeOf(shown.token);
+    log.expectFreeOf(unshown.token);
   });
 
   it('a password handed as the confirmation of an add or a removal reaches no line: taken, not the account’s, at the limit and refused unread, the log holds neither the password, nor the form its row keeps, nor its size; each refusal is one line that names the account by its digest and a fixed reason', async () => {
