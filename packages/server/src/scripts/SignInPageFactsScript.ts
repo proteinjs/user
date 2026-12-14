@@ -15,6 +15,10 @@ import { getDefaultInviteConfigFactory } from '../services/Signup';
  * request's own; the account's row is read only for a session that carries an address and answered as
  * nobody, so a signed-in person's page costs no read.
  *
+ * And, only where the product has passkeys on for every account (`SignInMethods`: its registered
+ * answer, asked here on the server), that it has: the log-in page may then show its button for a
+ * log-in by a passkey alone. It is the product's answer alone and says nothing of any account.
+ *
  * And, only where the product has the passkey prompt on (`SignInMethods`: its registered answer, asked
  * here on the server), that the log-in page may ask a person who has just logged in to add a passkey.
  * It is the product's answer alone and says nothing of any account.
@@ -32,6 +36,9 @@ export class SignInPageFactsScript implements ServerRenderedScript {
     const waiting = await new EmailConfirmation().waitingAccount();
     if (waiting) {
       facts.awaitingEmailConfirmation = { sentTo: waiting.email };
+    }
+    if (await new SignInMethods().passkeysForEveryone()) {
+      facts.passkeysForEveryone = true;
     }
     if (await new SignInMethods().passkeyPromptAfterLogin()) {
       facts.passkeyPromptAfterLogin = true;

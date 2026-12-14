@@ -8,7 +8,8 @@ declare let proteinjs: any;
  * their first render and never after a call. A page that carries no fact reads as closed: the server
  * decides in any case, and a closed page only shows a way to ask for an invite. The same facts say when
  * the session's account waits for its email address to be confirmed, and where the link was sent;
- * whether the product has the passkey prompt on; and which companies a person can sign in with here.
+ * whether the product has passkeys on for every account; whether it has the passkey prompt on; and
+ * which companies a person can sign in with here.
  */
 export class SignInPageFacts {
   /** True when the page says an account can be made without an invite. */
@@ -29,6 +30,17 @@ export class SignInPageFacts {
         : undefined;
     const sentTo = !!awaiting && typeof awaiting === 'object' ? (awaiting as { sentTo?: unknown }).sentTo : undefined;
     return typeof sentTo === 'string' && sentTo.length > 0 ? { sentTo } : undefined;
+  }
+
+  /**
+   * True when the page says the product has passkeys on for every account: the log-in page may show
+   * its button for a log-in by a passkey alone. A page that carries no such fact reads as off.
+   */
+  static passkeysForEveryone(): boolean {
+    const facts = SignInPageFacts.carried();
+    return (
+      !!facts && typeof facts === 'object' && (facts as { passkeysForEveryone?: unknown }).passkeysForEveryone === true
+    );
   }
 
   /**
