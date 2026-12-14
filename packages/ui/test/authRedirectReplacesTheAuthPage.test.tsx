@@ -32,6 +32,11 @@
  * and is due is asked to add a passkey in the form's place, and whatever comes of it — Not now, a
  * passkey made, a failure, the prompt's own time — ends where the log-in lands. The passkey service
  * is a stand-in at the package boundary, as the device's sheet is.
+ *
+ * THE ROW UNDER THE FORM'S BUTTON logs a person in with a passkey alone, with nothing typed, and
+ * lands where the form's own log-in lands. Its try and the form's are one page's tries: one at a
+ * time, and what the page says above its fields is the last thing said, which goes when another try
+ * begins.
  */
 import React from 'react';
 import { createRoot, Root } from 'react-dom/client';
@@ -58,10 +63,12 @@ const emailConfirmationState = jest.fn<Promise<EmailConfirmationStateResponse>, 
 
 /**
  * The device's passkey sheet, as the page reaches it: what each ceremony came to is set per case. It
- * also answers whether this device itself can make a passkey, and is told to end a sheet that is up.
+ * also answers whether a passkey can start here, at once, and whether this device itself can make a
+ * passkey, and is told to end a sheet that is up.
  */
 const sheet = {
   supported: jest.fn<Promise<boolean>, []>(),
+  canStartHere: jest.fn<boolean, []>(),
   createsOnThisDevice: jest.fn<Promise<boolean>, []>(),
   authenticate: jest.fn<Promise<unknown>, [unknown]>(),
   register: jest.fn<Promise<unknown>, [unknown]>(),
@@ -864,6 +871,239 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       await settle();
       expect(sheet.register).not.toHaveBeenCalled();
       expect(landed()).toEqual([]);
+    });
+  });
+
+  describe('the row under the form’s button logs a person in with a passkey alone, and the place above the fields says the last thing said', () => {
+    const OPTIONS = { challenge: 'a-log-in-challenge' };
+    const RETURN_TO = '/somewhere/42?tab=notes';
+    const ROW = '[data-signin-way="passkey"] button';
+    const row = () => container.querySelector(ROW) as HTMLButtonElement | null;
+    const logInButton = () => container.querySelector('button[type="submit"]') as HTMLButtonElement;
+    const tapTheRow = () => tap(ROW);
+    /** The lines under the form's two fields: how many stand. */
+    const fieldLines = () => container.querySelectorAll('.MuiFormHelperText-root').length;
+
+    /** The page says passkeys are on for every account, and a passkey can start here. */
+    function passkeysAreOn() {
+      (globalThis as any).proteinjs = {
+        [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: { signupOpen: true, passkeysForEveryone: true },
+      };
+      sheet.canStartHere.mockReturnValue(true);
+    }
+
+    /** A door that holds each answer until the case lets it go, and keeps every body it was sent. */
+    function doorHoldingItsAnswers() {
+      const sent: any[] = [];
+      const held: Array<(answer: object) => void> = [];
+      (global as any).fetch = jest.fn(async (_path: string, init: { body: string }) => {
+        sent.push(JSON.parse(init.body));
+        const answer = await new Promise<object>((resolve) => held.push(resolve));
+        return { status: 200, statusText: 'OK', json: async () => answer };
+      });
+      return { sent, answer: (request: number, answer: object) => held[request](answer) };
+    }
+
+    /** The log-in's door refuses a password, in words of its own, and the form is told. */
+    async function logInIsRefused(line: string) {
+      (global as any).fetch = jest.fn(async () => ({
+        status: 401,
+        statusText: 'Unauthorized',
+        json: async () => ({ error: line }),
+      }));
+      fillSilently(field('Email'), EMAIL);
+      fillSilently(field('Password'), PASSWORD);
+      await submit();
+      await settle();
+    }
+
+    it('a load of the page asks the door nothing; a tap on the row asks it to begin, raises the sheet with the options it answered, hands it what the sheet answered and lands where the form’s own log-in lands, replacing the page; while a try is out, the row’s or the form’s, the other takes no tap and begins nothing; a sheet that came to nothing sends nothing more and says nothing, and the row and the form are free again', async () => {
+      passkeysAreOn();
+      const door = doorHoldingItsAnswers();
+      sheet.authenticate.mockResolvedValue({ status: 'done', response: ASSERTION });
+      await renderPage(loginPage.component, `/login#${ReturnTo.PARAM}=${encodeURIComponent(RETURN_TO)}`);
+      await settle();
+
+      // The row stands, and the page's load asked the door nothing.
+      expect(row()).not.toBeNull();
+      expect(door.sent).toEqual([]);
+
+      await tapTheRow();
+      expect(door.sent).toEqual([{}]);
+      // While the row's try is out the row and Log in take no tap, and a submit of the form begins nothing.
+      expect([row()!.disabled, logInButton().disabled]).toEqual([true, true]);
+      fillSilently(field('Email'), EMAIL);
+      fillSilently(field('Password'), PASSWORD);
+      await act(async () => {
+        container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      await tapTheRow();
+      expect(door.sent).toEqual([{}]);
+      expect(sheet.authenticate).not.toHaveBeenCalled();
+
+      // The options the door answered raise the sheet, and what the sheet answered goes to the door.
+      door.answer(0, { options: OPTIONS });
+      await settle();
+      expect(sheet.authenticate.mock.calls).toEqual([[OPTIONS]]);
+      expect(door.sent).toEqual([{}, { passkey: ASSERTION }]);
+      expect(locationSpy.replace).not.toHaveBeenCalled();
+
+      // The door's own empty answer lands the person where the form's own log-in lands, replacing the page.
+      door.answer(1, {});
+      await settle();
+      expect(locationSpy.replace.mock.calls).toEqual([[RETURN_TO]]);
+      expect(locationSpy.hrefSets).toEqual([]);
+
+      // The other way round, on a page of its own: while the form's own submit is out the row takes no tap.
+      await aFreshPage();
+      const formsDoor = doorHoldingItsAnswers();
+      await renderPage(loginPage.component, '/login');
+      fillSilently(field('Email'), EMAIL);
+      fillSilently(field('Password'), PASSWORD);
+      await submit();
+      expect(row()!.disabled).toBe(true);
+      await tapTheRow();
+      expect(formsDoor.sent).toEqual([{ email: EMAIL, password: PASSWORD }]);
+      formsDoor.answer(0, { error: 'the door’s refusal' });
+      await settle();
+      expect([row()!.disabled, logInButton().disabled]).toEqual([false, false]);
+
+      // A sheet that came to nothing: nothing more is sent, nothing is said, and both are free again.
+      await aFreshPage();
+      const sent = mockDoor({ options: OPTIONS });
+      sheet.authenticate.mockResolvedValue({ status: 'cancelled' });
+      await renderPage(loginPage.component, '/login');
+      await tapTheRow();
+      expect(sent).toEqual([{}]);
+      expect(page()).toMatchObject({ fields: ['email', 'password'], seat: null, line: null });
+      expect([row()!.disabled, logInButton().disabled]).toEqual([false, false]);
+      expect(locationSpy.replace).not.toHaveBeenCalled();
+    });
+
+    it('an ending shows as one sentence in the place above the fields, with the form and the row still under it: a passkey that no account holds says the product’s own sentence where a product handed one, and what a try that did not finish says where none did; the door’s own sentence shows as it was sent; a try that got no answer says what one that did not finish says; and where the device says at the tap that no passkey can run here, the row stands no more while the page stands, and nothing is said', async () => {
+      passkeysAreOn();
+      sheet.authenticate.mockResolvedValue({ status: 'done', response: ASSERTION });
+      /** A tap on the row, on a page of its own whose door answers each request in turn: what then stands on the page. */
+      const tapEndsOn = async (...answers: object[]) => {
+        await aFreshPage();
+        mockDoor(...answers);
+        await renderPage(loginPage.component, '/login');
+        await tapTheRow();
+        return page();
+      };
+
+      // A try that did not finish: one sentence above the fields and none in the form's own line, with
+      // the form and the row under it, both free.
+      const didNotFinish = await tapEndsOn({ options: OPTIONS }, { ending: 'did-not-finish' });
+      expect(didNotFinish).toMatchObject({ fields: ['email', 'password'], line: null });
+      expect(didNotFinish.seat).toBeTruthy();
+      const seat = container.querySelector('[role="status"]')!;
+      const under = (element: Element) =>
+        (seat.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+      expect([under(field('Email')), under(logInButton()), under(row()!)]).toEqual([true, true, true]);
+      expect([row()!.disabled, logInButton().disabled]).toEqual([false, false]);
+      expect(locationSpy.replace).not.toHaveBeenCalled();
+
+      // A passkey that no account holds, where no product handed a sentence for it: what a try that did not finish says.
+      expect((await tapEndsOn({ options: OPTIONS }, { ending: 'unknown-passkey' })).seat).toBe(didNotFinish.seat);
+
+      // Where a product handed its own sentence for that ending: the product's, and the library's own for the other.
+      const THE_PRODUCTS = 'The product’s own sentence for a passkey that no account holds.';
+      product = { endingSentence: (ending: string) => (ending === 'unknown-passkey' ? THE_PRODUCTS : undefined) };
+      expect((await tapEndsOn({ options: OPTIONS }, { ending: 'unknown-passkey' })).seat).toBe(THE_PRODUCTS);
+      expect((await tapEndsOn({ options: OPTIONS }, { ending: 'did-not-finish' })).seat).toBe(didNotFinish.seat);
+
+      // The door's own sentence shows as it was sent, at the finish and at the begin.
+      expect((await tapEndsOn({ options: OPTIONS }, { error: 'the door’s own sentence' })).seat).toBe(
+        'the door’s own sentence'
+      );
+      expect((await tapEndsOn({ error: 'the door’s sentence at the begin' })).seat).toBe(
+        'the door’s sentence at the begin'
+      );
+      expect(sheet.authenticate).not.toHaveBeenCalled();
+
+      // A try that got no answer says what one that did not finish says.
+      await aFreshPage();
+      (global as any).fetch = jest.fn(async () => {
+        throw new TypeError('Failed to fetch');
+      });
+      await renderPage(loginPage.component, '/login');
+      await tapTheRow();
+      expect(page()).toMatchObject({ fields: ['email', 'password'], seat: didNotFinish.seat, line: null });
+
+      // The device says at the tap that no passkey can run here: the row stands no more, and nothing is said.
+      await aFreshPage();
+      mockDoor({ options: OPTIONS });
+      sheet.authenticate.mockResolvedValue({ status: 'unavailable' });
+      await renderPage(loginPage.component, '/login');
+      expect(row()).not.toBeNull();
+      await tapTheRow();
+      expect(container.querySelector('[data-signin-slot]')).toBeNull();
+      expect(page()).toMatchObject({ fields: ['email', 'password'], seat: null, line: null });
+      expect(logInButton().disabled).toBe(false);
+      // While the page stands: a later try, by the form, brings no row back.
+      await logInIsRefused('the door’s refusal');
+      expect(page().line).toBe('the door’s refusal');
+      expect(container.querySelector('[data-signin-slot]')).toBeNull();
+    });
+
+    it('a new try empties everything the page was saying, with passkeys on or off: an arrival’s sentence and the line a passkey step ended on go at a refused Log in, which leaves the form’s own line standing alone; and with the row, a tap takes the arrival’s sentence away, the sentence its try ended on goes at the next try, and a tap takes away the form’s own line and the lines under its two fields', async () => {
+      const Login = loginPage.component;
+      /** Log in, opened by an arrival that carries a sentence for the person. */
+      const arriveWith = async (message: string) => {
+        await act(async () => {
+          root.render(
+            <MemoryRouter initialEntries={[{ pathname: '/login', state: { message } }]}>
+              <Login urlParams={{}} />
+            </MemoryRouter>
+          );
+        });
+      };
+
+      // PASSKEYS OFF, as the page says unless a case turns them on: no row stands, and the rule holds all the same.
+      await arriveWith('an arrival’s sentence');
+      expect(row()).toBeNull();
+      expect(page()).toMatchObject({ seat: 'an arrival’s sentence', line: null });
+      await logInIsRefused('the door’s refusal');
+      expect(page()).toMatchObject({ seat: null, line: 'the door’s refusal' });
+
+      // The line a passkey step ended on goes at a refused Log in too.
+      await aFreshPage();
+      mockDoor({ secondStep: STEP }, { error: 'the door’s line for the end', restart: true });
+      sheet.authenticate.mockResolvedValue({ status: 'done', response: ASSERTION });
+      await signInWithPassword();
+      await tapTheStep();
+      expect(page()).toMatchObject({ fields: ['email', 'password'], seat: 'the door’s line for the end', line: null });
+      await logInIsRefused('the door’s refusal');
+      expect(page()).toMatchObject({ seat: null, line: 'the door’s refusal' });
+
+      // PASSKEYS ON. A tap on the row takes the arrival's sentence away at once, and its try's own ending then stands alone.
+      await aFreshPage();
+      passkeysAreOn();
+      const door = doorHoldingItsAnswers();
+      await arriveWith('an arrival’s sentence');
+      expect(page().seat).toBe('an arrival’s sentence');
+      await tapTheRow();
+      expect(page().seat).toBeNull();
+      door.answer(0, { error: 'the door’s own sentence' });
+      await settle();
+      expect(page()).toMatchObject({ seat: 'the door’s own sentence', line: null });
+
+      // That sentence goes at the next try, by the form's Log in: its refusal stands alone, under the fields.
+      await logInIsRefused('the door’s refusal');
+      expect(page()).toMatchObject({ seat: null, line: 'the door’s refusal' });
+
+      // The form's own line and the lines under its two fields go at a tap on the row.
+      fillSilently(field('Email'), '');
+      fillSilently(field('Password'), '');
+      await submit();
+      expect(page().line).toBe('the door’s refusal');
+      expect(fieldLines()).toBe(2);
+      const rowsDoor = doorHoldingItsAnswers();
+      await tapTheRow();
+      expect(rowsDoor.sent).toEqual([{}]);
+      expect(page()).toMatchObject({ seat: null, line: null });
+      expect(fieldLines()).toBe(0);
     });
   });
 

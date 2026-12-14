@@ -7,6 +7,7 @@ import { AuthApi, SignInSecondStep } from './AuthApi';
 import { AuthFormFields } from './AuthFormFields';
 import { AuthFieldErrors, AuthValidation } from './AuthValidation';
 import { SignInPageFacts } from './SignInPageFacts';
+import { SignInProviderButtons, SignInTries } from './SignInProviderButtons';
 
 type LoginField = 'email' | 'password';
 
@@ -32,15 +33,23 @@ type LoginField = 'email' | 'password';
  * the page, which draws its prompt in the form's place; the destination is loaded once the prompt is
  * over. A page that shows no prompt says so with `null`, and its log-in makes no call beyond the door's.
  * Every page that renders the form says which it is: the property is not optional.
+ *
+ * `tries` is what a page that hosts the slot of other ways to log in holds of its tries
+ * (`useSignInTries`): the form draws the slot under its button (`SignInProviderButtons`), tells the page
+ * when its own submit begins, so that whatever the page was saying goes, and takes no submit while a
+ * row's try is out. A page that hosts no slot says so with `null`, and its form is the two fields and
+ * the one button. Every page that renders the form says which it is: the property is not optional.
  */
 export function LoginForm({
   destination,
   onSecondStep,
   onPasskeyPrompt,
+  tries,
 }: {
   destination: string;
   onSecondStep: (secondStep: SignInSecondStep, address: string) => Promise<void>;
   onPasskeyPrompt: ((begun: PasskeyAddStep) => void) | null;
+  tries: SignInTries | null;
 }) {
   const [fieldErrors, setFieldErrors] = useState<AuthFieldErrors<LoginField>>({});
   const [error, setError] = useState<string | undefined>();
@@ -51,6 +60,11 @@ export function LoginForm({
 
   const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    // One page holds one try: while a row of the slot is at work the form takes no submit.
+    if (tries?.out) {
+      return;
+    }
+
     // The fields' values as they are NOW, read from the form — a password manager or autofill
     // that wrote a field without an input event is only in the DOM (AuthFormFields).
     const form = event.currentTarget;
@@ -63,6 +77,8 @@ export function LoginForm({
     }
 
     setError(undefined);
+    // A try begins: whatever the page was saying above the fields goes with the form's own line.
+    tries?.begin();
     setBusy(true);
     try {
       const secondStep = await new AuthApi().login(email.trim(), password);
@@ -110,7 +126,22 @@ export function LoginForm({
         disabled={busy}
       />
       <AuthFormError message={error} />
-      <AuthButton busy={busy}>Log in</AuthButton>
+      {/* While a row's try is out the button takes no tap and shows no busy mark: the row shows it. */}
+      <AuthButton busy={busy} disabled={!!tries?.out}>
+        Log in
+      </AuthButton>
+      {tries && (
+        <SignInProviderButtons
+          tries={tries}
+          destination={destination}
+          formOut={busy}
+          onTry={() => {
+            // A row's try takes away the form's own line and the lines under its two fields.
+            setError(undefined);
+            setFieldErrors({});
+          }}
+        />
+      )}
     </form>
   );
 }
