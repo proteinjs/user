@@ -67,7 +67,10 @@ const testEnv = new UserServerTestEnvironment();
  * no route yet: an id at a company reaches one account, and a tie for an id that already reaches
  * one writes nothing. And the row of a try at such a sign-in, through the challenge rows' one
  * owner: it takes one answer, is claimed once and only by both of its values, lasts ten minutes
- * at most, and neither it nor a passkey's step answers the other's row.
+ * at most, and neither it nor a passkey's step answers the other's row. And the row of what a
+ * company's answer proved of a person, kept for one log-in, through the same owner: it names no
+ * account, holds the company, the id and the address and nothing else, lasts ten minutes at most,
+ * is claimed once, and no other row's methods answer it, as its own answer no row of theirs.
  */
 
 const WRONG = 'User name or password incorrect';
@@ -1606,6 +1609,20 @@ const beginTry = async (tries: AuthChallenges, landing = '/login') => {
   return { ...minted, row: async () => await getDbAsSystem().get(tables.AuthChallenge, { id: row.id }) };
 };
 
+/**
+ * What a company's answer proved, kept for one log-in as its owner keeps it: what the mint hands
+ * on, and a read of the one row it wrote, of whatever kind, as that row stands.
+ */
+const keepForLogIn = async (challenges: AuthChallenges, proved: Parameters<AuthChallenges['mintKeptForLogIn']>[0]) => {
+  const known = (await getDbAsSystem().query(tables.AuthChallenge, {})).map((row) => row.id);
+  const minted = await challenges.mintKeptForLogIn(proved);
+  const [row, ...others] = (await getDbAsSystem().query(tables.AuthChallenge, {})).filter(
+    (made) => !known.includes(made.id)
+  );
+  expect(others).toEqual([]);
+  return { ...minted, row: async () => await getDbAsSystem().get(tables.AuthChallenge, { id: row.id }) };
+};
+
 /** Every timer of the process but its clock: what a case that holds the clock still leaves running. */
 const TIMERS_LEFT_RUNNING: NonNullable<FakeTimersConfig['doNotFake']> = [
   'hrtime',
@@ -1624,7 +1641,7 @@ const TIMERS_LEFT_RUNNING: NonNullable<FakeTimersConfig['doNotFake']> = [
   'clearTimeout',
 ];
 
-describe('a sign-in at a company: the rows it is tied by, and the row of a try', () => {
+describe('a sign-in at a company: the rows it is tied by, the row of a try, and the row of what is kept for one log-in', () => {
   it('one id at a company reaches one account: tying an id that already reaches an account to a second account leaves the first tie, writes nothing, and the id still reaches the first account', async () => {
     const nora = await testEnv.createUser({ name: 'Company Person', email: 'company-tie-nora@test.local' });
     const omar = await testEnv.createUser({ name: 'Company Person', email: 'company-tie-omar@test.local' });
@@ -1808,5 +1825,85 @@ describe('a sign-in at a company: the rows it is tied by, and the row of a try',
     expect(await tries.claimProviderTry(step.token, step.token)).toBeUndefined();
     expect(await stepRow()).toEqual(asMinted);
     expect(await tries.claimAnonymous(step.token, 'webauthn_login', 'passkey-login')).toBe('a-passkey-challenge');
+  });
+
+  it('what is kept of a company’s answer for one log-in is one row that names no account and holds the company, the id and the address and nothing else; it lasts ten minutes at most, read at its edge: a second before ten minutes it is still claimed, and a second past it is refused; it is claimed once; the passkey’s pairs and a try’s methods never answer it, and it never answers theirs', async () => {
+    const challenges = new AuthChallenges();
+    const proved = { provider: 'google' as const, subject: 'kept-person-1', email: 'kept-person-1@test.local' };
+    const noAddress = { provider: 'microsoft' as const, subject: 'kept-person-2' };
+
+    // Only the clock is held still, so the edge is read to the second; every timer runs as it does.
+    const start = Date.now();
+    jest.useFakeTimers({ now: start, doNotFake: TIMERS_LEFT_RUNNING });
+    try {
+      // What is handed may carry more than is kept: the row holds the company, the id and the
+      // address, and nothing else. It names no account, and the value handed on is not in it.
+      const handed = { ...proved, emailProven: true, landing: '/login' };
+      const early = await keepForLogIn(challenges, handed);
+      const asKept = await early.row();
+      expect(asKept.kind).toBe('kept_for_log_in');
+      expect(asKept.userId ?? null).toBeNull();
+      expect(asKept.consumedAt ?? null).toBeNull();
+      expect(asKept.payload).toStrictEqual(proved);
+      expect(JSON.stringify(asKept)).not.toContain(early.token);
+      expect(early.expiresAt.valueOf()).toBe(start + 600_000);
+      expect(asKept.expiresAt.valueOf()).toBe(start + 600_000);
+
+      // Where no address is handed the row holds the company and the id alone.
+      const late = await keepForLogIn(challenges, noAddress);
+      expect((await late.row()).payload).toStrictEqual(noAddress);
+
+      // A second before its ten minutes it is still claimed, and the claim is handed what the row
+      // holds. It is claimed once: a second claim is handed nothing.
+      jest.setSystemTime(start + 599_000);
+      expect(await challenges.claimKeptForLogIn(early.token)).toStrictEqual(proved);
+      expect((await early.row()).expiresAt.valueOf()).toBe(start + 600_000);
+      expect(await challenges.claimKeptForLogIn(early.token)).toBeUndefined();
+
+      // A second past them it is refused.
+      jest.setSystemTime(start + 601_000);
+      expect(await challenges.claimKeptForLogIn(late.token)).toBeUndefined();
+    } finally {
+      jest.useRealTimers();
+    }
+
+    // The passkey's pairs and a try's methods never answer what is kept: its value presented to
+    // them is handed nothing and leaves the row as it was, for its own claim.
+    const kept = await keepForLogIn(challenges, noAddress);
+    const asMinted = await kept.row();
+    const inSession = { userId: 'kept-no-account', sessionId: 'kept-no-session', purpose: 'confirm-add' as const };
+    expect(await challenges.claimAnonymous(kept.token, 'webauthn_login', 'passkey-login')).toBeUndefined();
+    expect(await challenges.claim(kept.token, 'webauthn_login', 'signin')).toBeUndefined();
+    expect(await challenges.claim(kept.token, 'webauthn_register', 'first')).toBeUndefined();
+    expect(await challenges.claimInSession(kept.token, 'webauthn_login', inSession)).toBeUndefined();
+    expect(await challenges.answerProviderTry(kept.token)).toBeUndefined();
+    expect(await challenges.keepProviderAnswer(kept.token, { proved: 'nothing' })).toBe(false);
+    expect(await challenges.claimProviderTry(kept.token, kept.token)).toBeUndefined();
+    expect(await kept.row()).toEqual(asMinted);
+    expect(await challenges.claimKeptForLogIn(kept.token)).toStrictEqual(noAddress);
+
+    // And its claim never answers a passkey step: the step's token presented to it takes nothing
+    // and leaves the step as it was, for its own pair to claim.
+    const known = (await anonymousSteps()).map((row) => row.id);
+    const step = await challenges.mintAnonymous('webauthn_login', 'passkey-login', 'a-passkey-challenge');
+    const stepRow = async () => (await anonymousSteps()).filter((row) => !known.includes(row.id));
+    const stepAsMinted = await stepRow();
+    expect(stepAsMinted).toHaveLength(1);
+    expect(await challenges.claimKeptForLogIn(step.token)).toBeUndefined();
+    expect(await stepRow()).toEqual(stepAsMinted);
+    expect(await challenges.claimAnonymous(step.token, 'webauthn_login', 'passkey-login')).toBe('a-passkey-challenge');
+
+    // Nor a try, before its answer or after: each of a try's three values presented to it takes
+    // nothing and leaves the try as it was, for its own claim.
+    const aTry = await beginTry(challenges);
+    const asBegun = await aTry.row();
+    expect(await challenges.claimKeptForLogIn(aTry.carried)).toBeUndefined();
+    expect(await challenges.claimKeptForLogIn(aTry.token)).toBeUndefined();
+    expect(await aTry.row()).toEqual(asBegun);
+    const answered = await challenges.answerProviderTry(aTry.carried);
+    const asAnswered = await aTry.row();
+    expect(await challenges.claimKeptForLogIn(answered!.second)).toBeUndefined();
+    expect(await aTry.row()).toEqual(asAnswered);
+    expect(await challenges.claimProviderTry(answered!.second, aTry.token)).toBeDefined();
   });
 });

@@ -101,6 +101,19 @@ export type AnsweredProviderTry = {
 /** A try a claim took: spent by the claim, whatever happens next. `kept` is absent where nothing was kept of an answer. */
 export type ClaimedProviderTry = { provider: SignInProviderKey; landing: string; kept?: object };
 
+/**
+ * The row's `payload` for what a company's answer proved of a person, kept for one log-in: what
+ * the row is minted with, and what its claim resolves to.
+ */
+export type KeptForLogInPayload = {
+  /** The company the answer came from. */
+  provider: SignInProviderKey;
+  /** The company's stable id for the person, as the library forms it for that company. */
+  subject: string;
+  /** The email address the company shared, as a label: handed, and kept, only where the company proves it. */
+  email?: string;
+};
+
 /** Who a challenge made inside a session is for: the account, the session it was made in, and the purpose. */
 export type SessionChallengeHolder = { userId: string; sessionId: string; purpose: SessionChallengePurpose };
 
@@ -157,6 +170,14 @@ export type ClaimedSessionChallenge = SessionChallengeMemo & { challenge: string
  * value, and it answers only where the try's token is presented with it: a claim without that
  * token, or with another try's, has spent the row and is answered nothing. None of the pairs above
  * answers a row of these two kinds, and these methods answer no row of theirs.
+ *
+ * WHAT A COMPANY'S ANSWER PROVED OF A PERSON, KEPT FOR ONE LOG-IN (`mintKeptForLogIn`), is a row
+ * that names no account, in a kind of its own. It holds the company, the company's id for the
+ * person and, only where the company proves it, the email address the company shared, as a label:
+ * no token of the company's, and nothing else of its answer. It is written under the digest of a
+ * value minted here, and it lives ten minutes from its minting; nothing later moves that time.
+ * `claimKeptForLogIn` is THE claim, by that value, so what was kept is handed out once. None of the
+ * methods above answers a row of this kind, and this pair answers no row of theirs.
  */
 export class AuthChallenges {
   /** The life of a challenge made inside a session, from its minting. */
@@ -165,9 +186,13 @@ export class AuthChallenges {
   private static readonly ANONYMOUS_LIFE_MINUTES = 5;
   /** The life of a try at signing in with a company, from its start. */
   private static readonly PROVIDER_TRY_LIFE_MINUTES = 10;
+  /** The life of what a company's answer proved, kept for one log-in, from its minting. */
+  private static readonly KEPT_FOR_LOG_IN_LIFE_MINUTES = 10;
   /** The kind of a try at signing in with a company until its answer is taken, and the kind it is of after. */
   private static readonly PROVIDER_TRY_BEGUN: AuthChallengeKind = 'provider_sign_in';
   private static readonly PROVIDER_TRY_ANSWERED: AuthChallengeKind = 'provider_sign_in_answered';
+  /** The kind of what a company's answer proved, kept for one log-in. */
+  private static readonly KEPT_FOR_LOG_IN: AuthChallengeKind = 'kept_for_log_in';
 
   /** Mint a challenge; resolves to its token — the only time the token exists on the server. */
   async mint(challenge: AuthChallengeMint): Promise<string> {
@@ -399,6 +424,40 @@ export class AuthChallenges {
     }
 
     return { provider: payload.provider, landing: payload.landing, kept: payload.kept };
+  }
+
+  /**
+   * Keep, for one log-in, what a company's answer proved of a person: one row that names no
+   * account, in a kind of its own, written under the digest of a value minted here. The row holds
+   * the company, the company's id for the person and, where `kept` carries one, the email address
+   * the company shared, and nothing else that `kept` carries. It lives ten minutes from here, and
+   * nothing later moves that time. Resolves to the value (its token, the only time it exists on
+   * the server) and to the moment the row lapses.
+   */
+  async mintKeptForLogIn(kept: KeptForLogInPayload): Promise<{ token: string; expiresAt: Moment }> {
+    const payload: KeptForLogInPayload = { provider: kept.provider, subject: kept.subject };
+    if (kept.email) {
+      payload.email = kept.email;
+    }
+    const expiresAt = moment().add(AuthChallenges.KEPT_FOR_LOG_IN_LIFE_MINUTES, 'minutes');
+    const token = MailedTokenValue.mint();
+    await getDbAsSystem().insert(tables.AuthChallenge, {
+      kind: AuthChallenges.KEPT_FOR_LOG_IN,
+      tokenHash: MailedTokenValue.digest(token),
+      payload,
+      expiresAt,
+    });
+    return { token, expiresAt };
+  }
+
+  /**
+   * Claim what was kept for one log-in: by its value through THE claim (`take`), in its own kind.
+   * Resolves to what the row holds, or undefined when there is nothing to claim: everything `take`
+   * refuses, a second claim among them.
+   */
+  async claimKeptForLogIn(presented: unknown): Promise<KeptForLogInPayload | undefined> {
+    const row = await this.take(presented, AuthChallenges.KEPT_FOR_LOG_IN);
+    return row?.payload as KeptForLogInPayload | undefined;
   }
 
   /**

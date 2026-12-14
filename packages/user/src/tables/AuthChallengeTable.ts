@@ -2,15 +2,16 @@ import { DateTimeColumn, ObjectColumn, Record, StringColumn, Table, withRecordCo
 import { Moment } from 'moment';
 
 /**
- * What a challenge is for: a passkey's registration, a passkey's sign-in assertion, or a try at
+ * What a challenge is for: a passkey's registration, a passkey's sign-in assertion, a try at
  * signing in with a company, which is of one kind until the company's answer is taken and of the
- * other after.
+ * other after, or what a company's answer proved of a person, kept for one log-in.
  */
 export const AUTH_CHALLENGE_KINDS = [
   'webauthn_register',
   'webauthn_login',
   'provider_sign_in',
   'provider_sign_in_answered',
+  'kept_for_log_in',
 ] as const;
 export type AuthChallengeKind = (typeof AUTH_CHALLENGE_KINDS)[number];
 
