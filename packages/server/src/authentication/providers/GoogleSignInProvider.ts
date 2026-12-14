@@ -7,6 +7,8 @@ import { SignedAnswerClaims, SignInProvider, SignInProviderEndpoints } from './S
  * - that it answers a server's sign-in in the address, the two spellings of its issuer, and that
  *   `sub` is its lasting id for a person, at most 255 characters and never used again
  *   (https://developers.google.com/identity/openid-connect/openid-connect);
+ * - that `prompt=select_account`, which every description's address carries, has Google ask the
+ *   person to choose an account (https://developers.google.com/identity/openid-connect/openid-connect);
  * - the word of a person who declined (https://developers.google.com/identity/protocols/oauth2/web-server);
  * - when Google stands behind an email
  *   (https://developers.google.com/identity/gsi/web/guides/verify-google-id-token).
