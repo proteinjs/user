@@ -15,9 +15,9 @@
     "heading": "## Sign-in — a passkey is offered right after a log-in with a password",
     "text": "- **A passkey is offered after a log-in.** Where the product has the prompt on, a person who logs in with a password, holds no passkey and is on a device that can make one is asked to add one before the app opens, with no password typed again.\n- **The log-in page sends a signed-in person where its address says.** A signed-in person who loads the log-in page lands on the address the page was given, not on the root.",
     "smoke": [
-      "- NOT RUN: With the prompt on, log in with a password to an account that holds no passkey, on a phone that can make one: the prompt stands in the form's place, Create a passkey raises the phone's sheet at once, and you land where the log-in lands with the passkey in the account's list.",
+      "- NOT RUN: With the prompt on, log in with a password to an account that holds no passkey, on a phone that can make one: the prompt stands in the form's place, Continue raises the phone's sheet at once, and you land where the log-in lands with the passkey in the account's list.",
       "- NOT RUN: Do the same and press Not now: you land where the log-in lands, and the account holds no passkey.",
-      "- NOT RUN: Do the same, close the phone's sheet and press Create a passkey again: no line shows after the closed sheet, and the sheet comes up again.",
+      "- NOT RUN: Do the same, close the phone's sheet and press Continue again: no line shows after the closed sheet, and the sheet comes up again.",
       "- NOT RUN: With the prompt off, log in with a password: you land as before and no prompt shows."
     ]
   },

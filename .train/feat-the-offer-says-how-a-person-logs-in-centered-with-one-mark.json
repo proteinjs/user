@@ -1,0 +1,26 @@
+{
+  "branch": "feat/the-offer-says-how-a-person-logs-in-centered-with-one-mark",
+  "packages": [
+    "ui"
+  ],
+  "suites": [
+    "packages/ui/test/authFormsReadTheirFields.test.tsx",
+    "packages/ui/test/authPages.test.tsx",
+    "packages/ui/test/authRedirectReplacesTheAuthPage.test.tsx",
+    "packages/ui/test/forgotPasswordAnswer.test.tsx",
+    "packages/ui/test/loginHonoursReturnTo.test.tsx",
+    "packages/ui/test/loginMessageSeat.test.tsx",
+    "packages/ui/test/passwordResetAutofill.test.tsx",
+    "packages/ui/test/signupAutofill.test.tsx"
+  ],
+  "removes": [],
+  "section": {
+    "heading": "## Sign-in — the offer of a faster log-in says how a person logs in, centered",
+    "text": "- **The offer after a log-in says how a person logs in.** Where the product has the prompt on, the screen stands centered under the product's mark, its heading reads Log in faster with your face, fingerprint, or PIN, and once it worked it reads You’re all set with nothing left to press.",
+    "smoke": [
+      "- NOT RUN: With the prompt on, log in with a password on a phone to an account that holds no passkey: one mark stands in the middle, the heading reads Log in faster with your face, fingerprint, or PIN, and the button reads Continue.",
+      "- NOT RUN: Press Continue and answer the phone's sheet: the heading reads You’re all set, nothing is left to press, and the app opens by itself."
+    ]
+  },
+  "notes": "The look and the words of the prompt that offers a faster log-in right after a log-in, and nothing a button does. What it changes in user-ui: AuthLayout takes one more optional property, centered: where a page hands it, the column sets its text to the middle and the row of marks stands in the middle of the column, and with none handed no style differs, so every other page stands where it stood. PasskeyPrompt's heading says that it is centered, for every state, also where the offer is over. Its title where the product says the device's own unlock answers is one plain line that no longer takes the device's two words, and the line under the title still names the device in them. Its main button reads Continue and carries its words alone: the prompt no longer reads AuthPageProduct.passkeyMark, and the member stays as it is. After no reply the main button, under the same name, reads Try again. Once the passkey was made the title reads You’re all set and no button stands until the destination loads. The lines of the two states where the offer is over read That isn’t available here. and That didn’t work. You can try again the next time you log in. The main button keeps the name create-passkey in every state where it stands, and the other button keeps continue. Login hands the layout the heading's centered. The two steps of an account that must use a passkey hand none and stand on the left edge as before, and SignInPasskeyStep changes in a comment alone. The manifest of feat/the-log-in-page-offers-a-passkey-after-a-log-in changes in the two steps that named the main button by its former words. Cases: the one case that draws the prompt at rest is re-worded to what the prompt now draws, and one case joins the log-in page's prompt cases, that once a passkey was made nothing is left to press. Suites: the eight the change reaches from the branch it stands over. A product chooses its marks: the library draws whatever marks it is handed. Needs first: join/sign-in-the-passkey-pages-and-part-2-of-1213, which it stands over (5d738ebf). Held: nothing published."
+}
