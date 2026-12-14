@@ -12,19 +12,19 @@ export type PasswordHashMode = 'human' | 'machine';
 /**
  * The one owner of credential hashing. Every path that writes or checks the user table's
  * `password` column goes through this class: authenticate (login), Signup.createAccount,
- * executePasswordReset, UpdateUserInfo.updatePassword, AccountDeletion re-auth, and
- * MachineCredentials minting.
+ * executePasswordReset, UpdateUserInfo.updatePassword, AccountDeletion re-auth,
+ * MachineCredentials minting, and the conversion of legacy rows (ConvertLegacyPasswords).
  *
  * Exactly three self-describing at-rest formats:
  * - argon2id encoded (`$argon2id$v=19$m=...,t=...,p=...$<salt>$<hash>`) — human passwords.
  *   The per-user random salt and the cost parameters live inside the encoded string.
- * - sha256 hex (64 chars, never starts with `$`) — the legacy human format (pre-KDF rows,
- *   upgraded in place on next login via verify-then-rehash) AND the permanent machine format
- *   (see `PasswordHashMode`).
  * - a legacy human value converted in place (`$sha256` followed by the argon2id encoding of the
- *   row's sha256 hex) — what a legacy row becomes when it is brought to the current cost with no
- *   password at hand. It is read here: the presented password's sha256 hex is verified against
- *   the encoding. Like a legacy row it is upgraded to plain argon2id on the person's next login.
+ *   row's sha256 hex) — what a pre-KDF human row holds once it is brought to the current cost with
+ *   no password at hand (`convertLegacy`). The presented password's sha256 hex is verified against
+ *   the encoding. The row keeps this format until the person next sets a password.
+ * - sha256 hex (64 chars, never starts with `$`) — the permanent machine format (see
+ *   `PasswordHashMode`), compared for a machine's row alone (`modeOf`). On a person's row it is
+ *   the pre-KDF value the conversion brings to the format above, and it matches no password.
  */
 export class PasswordHasher {
   /**
@@ -45,6 +45,9 @@ export class PasswordHasher {
   /** The mark of a legacy value converted in place: it stands before the argon2id encoding of the row's sha256 hex. */
   private static readonly CONVERTED_MARK = '$sha256';
 
+  /** The shape of a legacy human value: a sha256 hex, as the pre-KDF rows were written. */
+  private static readonly LEGACY_VALUE = /^[0-9a-f]{64}$/;
+
   /** The stand-in `verifyAgainstNothing` verifies against: a random secret's hash at the current cost, minted once per process. */
   private static standIn: Promise<string> | undefined;
 
@@ -57,13 +60,21 @@ export class PasswordHasher {
   }
 
   /**
-   * Format-discriminating verify. `storedHash` absent means the row has no credential yet
-   * (a machine row before its first mint) — no password matches it. A presented password that is
-   * no text at all (a JSON number, an object, nothing — whatever a request carried) matches
-   * nothing either: it is refused here, on every road that checks a credential, never handed to
-   * argon2 or the digest, which throw on it.
+   * Format-discriminating verify, told whose row the value is from (`modeOf`). `storedHash` absent
+   * means the row has no credential yet (a machine row before its first mint) — no password matches
+   * it. A presented password that is no text at all (a JSON number, an object, nothing — whatever a
+   * request carried) matches nothing either: it is refused here, on every road that checks a
+   * credential, never handed to argon2 or the digest, which throw on it.
+   *
+   * The sha256 hex format is a machine's, and is compared for a machine's row alone. On a person's
+   * row a value in neither KDF format matches no password, and that refusal spends what any human
+   * refusal spends (`verifyAgainstNothing`).
    */
-  async verify(storedHash: string | null | undefined, password: unknown): Promise<boolean> {
+  async verify(
+    storedHash: string | null | undefined,
+    password: unknown,
+    mode: PasswordHashMode = 'human'
+  ): Promise<boolean> {
     if (!storedHash || typeof password !== 'string') {
       return false;
     }
@@ -74,8 +85,11 @@ export class PasswordHasher {
     if (this.isConverted(storedHash)) {
       return await argon2.verify(storedHash.slice(PasswordHasher.CONVERTED_MARK.length), this.sha256Hex(password));
     }
+    if (mode === 'machine') {
+      return this.constantTimeEqual(storedHash, this.sha256Hex(password));
+    }
 
-    return this.constantTimeEqual(storedHash, this.sha256Hex(password));
+    return await this.verifyAgainstNothing(password);
   }
 
   /**
@@ -98,26 +112,26 @@ export class PasswordHasher {
   }
 
   /**
-   * True when a verified credential should be re-written in the current format: legacy sha256, or
-   * a legacy value converted in place, under `human` mode. Machine rows never rehash — sha256 IS
-   * their current format.
+   * Whose credential a row holds: a machine's when the row is a machine account (the explicit
+   * `machine` marker) or the boot sync's own (`isLoadedFromSource`), a person's otherwise. Every
+   * check of a row's password asks this, and so does the conversion of legacy rows, so the two
+   * always agree about a row.
    */
-  needsRehash(storedHash: string, mode: PasswordHashMode = 'human'): boolean {
-    if (mode === 'machine') {
-      return false;
-    }
-
-    return !storedHash.startsWith(PasswordHasher.ARGON2ID_PREFIX);
+  modeOf(account: { machine?: boolean | null; isLoadedFromSource?: boolean | null }): PasswordHashMode {
+    return account.machine === true || account.isLoadedFromSource === true ? 'machine' : 'human';
   }
 
   /**
-   * True when verifying a human row spends no key stretching: the bare legacy sha256, verified in
-   * microseconds. The login pays the stand-in beside such a row (`verifyAgainstNothing`), so its
-   * refusal takes as long as any other. A converted legacy value is verified at the current cost
-   * already, and a machine row's time is not evened out.
+   * What a legacy human value (a pre-KDF row's sha256 hex) becomes when it is brought to the
+   * current cost with no password at hand: the mark, then the argon2id encoding of the value
+   * itself. Any other stored value has nothing to convert and resolves to undefined.
    */
-  verifiesUnstretched(storedHash: string, mode: PasswordHashMode = 'human'): boolean {
-    return this.needsRehash(storedHash, mode) && !this.isConverted(storedHash);
+  async convertLegacy(storedHash: string | null | undefined): Promise<string | undefined> {
+    if (!storedHash || !PasswordHasher.LEGACY_VALUE.test(storedHash)) {
+      return undefined;
+    }
+
+    return `${PasswordHasher.CONVERTED_MARK}${await argon2.hash(storedHash, PasswordHasher.ARGON2_OPTIONS)}`;
   }
 
   /** Whether a stored value is a legacy value converted in place: the mark, then an argon2id encoding. */

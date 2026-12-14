@@ -77,9 +77,10 @@ export class UpdateUserInfo implements UpdateUserInfoService {
     const db = getDbAsSystem();
     const userId = new UserRepo().getUser().id;
 
-    // verify current password (format-discriminating: legacy sha256 rows verify too)
+    // verify current password (format-discriminating, as whose row it is asks: `PasswordHasher.modeOf`)
     const user = await db.get(tables.User, { id: userId });
-    if (!(await new PasswordHasher().verify(user.password, currentPassword))) {
+    const hasher = new PasswordHasher();
+    if (!(await hasher.verify(user.password, currentPassword, hasher.modeOf(user)))) {
       return {
         updated: false,
         error: `Invalid password`,

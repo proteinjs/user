@@ -157,10 +157,10 @@ export class AccountDeletion implements AccountDeletionService {
       throw new Error('Account deletion requires a signed-in account.');
     }
 
-    // Fetch by email only and verify in code (both stored formats). No rehash here — this
-    // method's contract is "throws with nothing written"; legacy rows migrate at login.
+    // Fetch by email only and verify in code, as whose row it is asks (`PasswordHasher.modeOf`).
     const user = await getDbAsSystem().get(tables.User, { email: sessionUser.email.toLowerCase() });
-    if (!user || !(await new PasswordHasher().verify(user.password, password))) {
+    const hasher = new PasswordHasher();
+    if (!user || !(await hasher.verify(user.password, password, hasher.modeOf(user)))) {
       throw new Error('Password incorrect');
     }
 

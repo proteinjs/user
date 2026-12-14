@@ -1,5 +1,4 @@
 import moment from 'moment';
-import { sha256Hex } from './sha256Hex';
 import { getDbAsSystem } from '@proteinjs/db';
 import { SourceRecordSyncRunner } from '@proteinjs/db/source';
 import { EmailSender, MailSink } from '@proteinjs/email-server';
@@ -369,7 +368,7 @@ describe('no e-mail address reaches the server log', () => {
     await getDbAsSystem().insert(tables.User, {
       name: 'Deactivated',
       email: 'logs-deactivated@test.local',
-      password: sha256Hex('correct-password'),
+      password: await new PasswordHasher().hash('correct-password'),
       emailVerified: true,
       roles: [],
       status: 'deactivated',
@@ -396,7 +395,7 @@ describe('no e-mail address reaches the server log', () => {
     await getDbAsSystem().insert(tables.User, {
       name: 'Passkey Admin',
       email: 'logs-passkey-admin@test.local',
-      password: sha256Hex('correct-password'),
+      password: await new PasswordHasher().hash('correct-password'),
       emailVerified: true,
       roles: ['admin'],
     });
@@ -458,7 +457,7 @@ describe('no e-mail address reaches the server log', () => {
     const holder = await getDbAsSystem().insert(tables.User, {
       name: 'Passkey Login Deactivated',
       email: 'logs-passkey-login-deactivated@test.local',
-      password: sha256Hex('correct-password'),
+      password: await new PasswordHasher().hash('correct-password'),
       emailVerified: true,
       roles: [],
       status: 'deactivated',
@@ -535,7 +534,7 @@ describe('no e-mail address reaches the server log', () => {
     await getDbAsSystem().insert(tables.User, {
       name: 'Company Deactivated',
       email: 'logs-company-deactivated@field.example',
-      password: sha256Hex('correct-password'),
+      password: await new PasswordHasher().hash('correct-password'),
       emailVerified: true,
       roles: [],
       status: 'deactivated',
@@ -686,7 +685,7 @@ describe('no e-mail address reaches the server log', () => {
     await getDbAsSystem().insert(tables.User, {
       name: 'Kept For Log In',
       email: address,
-      password: sha256Hex('correct-password'),
+      password: await new PasswordHasher().hash('correct-password'),
       emailVerified: true,
       roles: [],
     });
@@ -778,7 +777,7 @@ describe('no e-mail address reaches the server log', () => {
       await getDbAsSystem().insert(tables.User, {
         name: 'Password Proof',
         email,
-        password: sha256Hex(password),
+        password: await new PasswordHasher().hash(password),
         emailVerified: true,
         roles,
       });
