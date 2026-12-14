@@ -8,6 +8,26 @@ export const routes: { [name: string]: { path: string; method: 'get' | 'post' | 
    * log-in's own sentence). It answers 404 where the product has not turned passkeys on for everyone.
    */
   passkeyLogin: { path: '/user/passkey-login', method: 'post' },
+  /**
+   * Signs a person in with a company (user-server src/routes/providerSignIn.ts). One path, two
+   * bodies: `{ provider, landing }` begins — the company's key and the address of the page the
+   * person is on — and answers `{ address }`, the company's own page for the browser to go to, or
+   * `{}` for a browser that is already signed in; an empty body finishes, once the company has
+   * sent the browser back, and answers `{}` once the session is open or `{ ending }` (a name from
+   * a closed list, which the page puts into words). Either body may be answered `{ error }` (the
+   * log-in's own sentence). It answers 404 where the product has turned no company on.
+   */
+  providerSignIn: { path: '/user/provider-sign-in', method: 'post' },
+  /**
+   * Where a company sends a browser back with its answer to a sign-in (user-server
+   * src/routes/providerCallback.ts): by POST for a company that answers with a posted form, and by
+   * GET at the same path (`providerCallbackByQuery`) for one that answers in the address. It opens
+   * no session and answers with no page of its own: the browser is sent on, to the page the
+   * sign-in began on with `PROVIDER_RETURN_MARK` in its query, or to the log-in page.
+   */
+  providerCallback: { path: '/user/provider-callback', method: 'post' },
+  /** `providerCallback`, for a company that answers in the address: the same path, by GET. */
+  providerCallbackByQuery: { path: '/user/provider-callback', method: 'get' },
   signup: { path: '/user/signup', method: 'post' },
   initiatePasswordReset: { path: '/user/initiate-password-reset', method: 'post' },
   executePasswordReset: { path: '/user/execute-password-reset', method: 'post' },
@@ -38,6 +58,14 @@ export const routes: { [name: string]: { path: string; method: 'get' | 'post' | 
  * - 'invalid': unknown, malformed, already used, or replaced by a newer link.
  */
 export type VerifyEmailState = 'confirmed' | 'logInFirst' | 'expired' | 'invalid';
+
+/**
+ * The mark of a return from a company: one key of the query, with no value, that
+ * `routes.providerCallback` adds to the address of the page it sends a browser back to. It tells
+ * that page there is a sign-in to finish (`routes.providerSignIn`, the empty body), and holds
+ * nothing. The page takes it off its address before it finishes.
+ */
+export const PROVIDER_RETURN_MARK = 'provider-return';
 
 /**
  * Avatar-photo URL contract (server route: user-server src/routes/avatar.ts): the path is stable
