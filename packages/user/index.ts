@@ -39,6 +39,8 @@ export * from './src/tables/UserTable';
 export * from './src/tables/SessionTable';
 export * from './src/tables/tables';
 export * from './src/routes';
+// The rule that keeps a return address on this site: one home, read by a page and by the server.
+export * from './src/ReturnPath';
 export * from './src/signInPageFacts';
 export * from './src/cacheKeys';
 export * from './src/permissions';
