@@ -4,20 +4,23 @@ import { Db, getDbAsSystem } from '@proteinjs/db';
 import { MailSink } from '@proteinjs/email-server';
 import { SourceRepository } from '@proteinjs/reflection';
 import { Route } from '@proteinjs/server-api';
-import { User, UserAuth, UserRepo, guestUser, routes, tables } from '@proteinjs/user';
+import { KEPT_FOR_LOG_IN_SHOWN_HEADER, User, UserAuth, UserRepo, guestUser, routes, tables } from '@proteinjs/user';
 import { login } from '../src/routes/login';
 import { passkeyLogin } from '../src/routes/passkeyLogin';
 import { SignInCompletion } from '../src/authentication/SignInCompletion';
 import { BlankCredentials } from '../src/authentication/BlankCredentials';
 import { DefaultAdminCredentials } from '../src/authentication/DefaultAdminCredentials';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
+import { PasswordSession } from '../src/authentication/PasswordSession';
 import { AuthChallenges } from '../src/authentication/passkeys/AuthChallenges';
 import { SignInSecondStep } from '../src/authentication/passkeys/SignInSecondStep';
 import { UserPasskeys } from '../src/authentication/passkeys/UserPasskeys';
 import { WebAuthnVerifier } from '../src/authentication/passkeys/WebAuthnVerifier';
+import { KeptForLogIn } from '../src/authentication/providers/KeptForLogIn';
 import { LinkedIdentities } from '../src/authentication/providers/LinkedIdentities';
 import { PasskeyEmails } from '../src/emails/PasskeyEmails';
 import { AccountDeletion } from '../src/services/AccountDeletion';
+import { productAsksForConfirmation } from './emailConfirmationHarness';
 import { createPassportRequest } from './passportSessionHarness';
 import { SoftwareAuthenticator } from './SoftwareAuthenticator';
 import { UserServerTestEnvironment } from './UserServerTestEnvironment';
@@ -1865,6 +1868,282 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
     await expect(ties.removeAllOf('')).rejects.toThrow();
     await expect(ties.removeAllOf(undefined as unknown as string)).rejects.toThrow();
     expect(await tiesAsTheyStand()).toEqual(held);
+  });
+
+  /**
+   * What a sign-in at a company kept for one log-in, at that log-in: through the two routes a person
+   * logs in at and the one end both end in, with a relying party declared and passkeys on for every
+   * account. Each case keeps the row itself, through its owner, and puts its value into the
+   * browser's cookies under the cookie's own name, so no case needs a route that sets the cookie.
+   * A log-in made where its page showed what was kept carries the page's header.
+   */
+  describe('what was kept for one log-in, at that log-in', () => {
+    const ties = new LinkedIdentities();
+    const challenges = new AuthChallenges();
+    /** What a log-in page sends with a log-in made where it showed what was kept. */
+    const SHOWN = { [KEPT_FOR_LOG_IN_SHOWN_HEADER]: '1' };
+
+    /**
+     * What a company's answer proved of a person, kept as its owner keeps it: the id it would tie,
+     * the cookies of the browser that presents it, and whether a claim has spent it.
+     */
+    const kept = async (proved: Parameters<AuthChallenges['mintKeptForLogIn']>[0]) => {
+      const minted = await keepForLogIn(challenges, proved);
+      return {
+        identity: { provider: proved.provider, subject: proved.subject },
+        jar: { [KeptForLogIn.COOKIE]: minted.token } as CookieJar,
+        spent: async () => Boolean((await minted.row()).consumedAt),
+      };
+    };
+
+    /** A log-in with the account's password from the browser that holds `jar`. */
+    const logIn = async (ip: string, email: string, jar: CookieJar, headers: Record<string, string> = {}) =>
+      await post(ip, { email, password: RIGHT_PASSWORD }, jar, headers);
+
+    /** A whole log-in by a passkey from the browser that holds `jar`: the tap, then the device's answer. */
+    const logInByPasskey = async (
+      ip: string,
+      authenticator: SoftwareAuthenticator,
+      user: Pick<User, 'id'>,
+      jar: CookieJar,
+      headers: Record<string, string> = {}
+    ) => {
+      const { options } = await tap(ip, jar);
+      const passkey = authenticator.assert(options, { ...ORIGIN, userHandle: handleOf(user) });
+      return await post(ip, { passkey }, jar, headers, passkeyLogin);
+    };
+
+    /**
+     * A log-in whose session does not open, though its password was judged the account's: once the
+     * session is made the account no longer holds that password, so the session is ended there.
+     */
+    const logInThatDoesNotOpen = async (ip: string, email: string, jar: CookieJar) => {
+      const stillHolds = jest
+        .spyOn(PasswordSession.prototype as unknown as { accountStillHolds(): Promise<boolean> }, 'accountStillHolds')
+        .mockResolvedValueOnce(false);
+      try {
+        return await logIn(ip, email, jar, SHOWN);
+      } finally {
+        stillHolds.mockRestore();
+      }
+    };
+
+    /** A passkey a case gives an account mails that account, and nothing waits for the mail: the cases' end does. */
+    let passkeyTellings: jest.SpyInstance<Promise<void>, Parameters<PasskeyEmails['tell']>>;
+
+    beforeAll(() => {
+      declareRelyingParty();
+      sendMailToTheSink();
+      turnPasskeysOnForEveryone();
+      objectCache()[AUTHENTICATED_USER_REPO_KEY] = [new UserRepo()];
+      nobodySignedIn();
+      passkeyTellings = jest.spyOn(PasskeyEmails.prototype, 'tell');
+    });
+    afterAll(async () => {
+      await Promise.all(passkeyTellings.mock.results.map((telling) => telling.value));
+      passkeyTellings.mockRestore();
+      nobodySignedIn();
+      delete objectCache()[AUTHENTICATED_USER_REPO_KEY];
+      (UserAuth as unknown as { userRepo?: unknown }).userRepo = undefined;
+      turnPasskeysOffForEveryone();
+      declareNoRelyingParty();
+      restoreMail();
+    });
+
+    it('a log-in made where its page showed what was kept ties the company’s id to the account whose session it opens, at the password’s route and at the passkey’s, whatever email address the company shared and however the address was typed; a log-in whose session does not open ties nothing', async () => {
+      const nora = await createAccount('kept-tied-nora@test.local');
+      const ines = await createAccount('kept-tied-ines@test.local');
+      const omar = await createAccount('kept-tied-omar@test.local');
+      const omarsPhone = await holdPasskey(omar);
+
+      // The password's route. The company shared the address of another account, and the person
+      // types their own in another letter case than its row holds: the id is tied to the account
+      // the session is opened for, and what was kept is spent.
+      const first = await kept({ provider: 'google', subject: 'kept-tied-person-1', email: ines.email });
+      const byPassword = await logIn('198.19.210.1', 'Kept-Tied-Nora@Test.Local', first.jar, SHOWN);
+      expect(byPassword.sent).toEqual({});
+      expect(byPassword.signedInAs).toBe(nora.email);
+      expect(await ties.accountOf(first.identity)).toBe(nora.id);
+      expect(await first.spent()).toBe(true);
+
+      // The passkey's route, where the company shared no address.
+      const second = await kept({ provider: 'microsoft', subject: 'kept-tied-person-2' });
+      const byPasskey = await logInByPasskey('198.19.210.2', omarsPhone, omar, second.jar, SHOWN);
+      expect(byPasskey.sent).toEqual({});
+      expect(byPasskey.signedInAs).toBe(omar.email);
+      expect(await ties.accountOf(second.identity)).toBe(omar.id);
+      expect(await second.spent()).toBe(true);
+
+      // A log-in whose session does not open ties nothing, though its password was the account's.
+      const third = await kept({ provider: 'google', subject: 'kept-tied-person-3', email: nora.email });
+      const unopened = await logInThatDoesNotOpen('198.19.210.3', nora.email, third.jar);
+      expect(unopened.sent).toEqual({ error: WRONG });
+      expect(unopened.signedInAs).toBeUndefined();
+      expect(await ties.accountOf(third.identity)).toBeUndefined();
+
+      // Each id reaches the account its log-in opened, and no other tie was written for them.
+      expect((await tiesAsTheyStand()).filter((tie) => tie.subject.startsWith('kept-tied-person-'))).toHaveLength(2);
+    });
+
+    it('nothing is tied by a log-in that fails, which leaves what was kept as it was for the log-in that follows; nor by a sign-in that proved the account another way than its password or its passkey, though it presents what was kept; nor by a log-in whose page did not show what was kept, which spends it; and a tie that cannot be written leaves the session open and the log-in answered as open', async () => {
+      const nora = await createAccount('kept-untied-nora@test.local');
+
+      // A wrong password, and the right one where the session does not open: no session, nothing
+      // tied, and what was kept is as it was.
+      const first = await kept({ provider: 'google', subject: 'kept-untied-person-1' });
+      const wrong = await post('198.19.211.1', { email: nora.email, password: 'not the password' }, first.jar, SHOWN);
+      expect(wrong.sent).toEqual({ error: WRONG });
+      expect(wrong.signedInAs).toBeUndefined();
+      const unopened = await logInThatDoesNotOpen('198.19.211.1', nora.email, first.jar);
+      expect(unopened.sent).toEqual({ error: WRONG });
+      expect(unopened.signedInAs).toBeUndefined();
+      expect(await ties.accountOf(first.identity)).toBeUndefined();
+      expect(await first.spent()).toBe(false);
+
+      // A sign-in that proved the account another way ends at the same end, and its session opens.
+      // It presents what was kept, with the page's header, and joins nothing and spends nothing.
+      const elsewhere = await createPassportRequest({
+        cookies: { ...first.jar },
+        headers: SHOWN,
+        socket: { remoteAddress: '198.19.211.2' },
+      });
+      expect(await new SignInCompletion().signIn(elsewhere.request, await accountRow(nora))).toBeUndefined();
+      expect(elsewhere.request.session.passport).toEqual({ user: nora.email });
+      expect(await ties.accountOf(first.identity)).toBeUndefined();
+      expect(await first.spent()).toBe(false);
+
+      // The log-in that follows ties it: what was kept was left as it was.
+      const followed = await logIn('198.19.211.1', nora.email, first.jar, SHOWN);
+      expect(followed.signedInAs).toBe(nora.email);
+      expect(await ties.accountOf(first.identity)).toBe(nora.id);
+
+      // A log-in whose page did not show what was kept: its session opens, what was kept is spent
+      // and nothing is tied, at that log-in or at one that follows it from a page that shows it.
+      const second = await kept({ provider: 'google', subject: 'kept-untied-person-2' });
+      const unshown = await logIn('198.19.211.3', nora.email, second.jar);
+      expect(unshown.sent).toEqual({});
+      expect(unshown.signedInAs).toBe(nora.email);
+      expect(await second.spent()).toBe(true);
+      const late = await logIn('198.19.211.3', nora.email, second.jar, SHOWN);
+      expect(late.signedInAs).toBe(nora.email);
+      expect(await ties.accountOf(second.identity)).toBeUndefined();
+
+      // A tie that cannot be written: the session is open by then and stands, the log-in is
+      // answered as open, and nothing is tied.
+      const third = await kept({ provider: 'microsoft', subject: 'kept-untied-person-3' });
+      const insert = Db.prototype.insert;
+      const tieFails = jest.spyOn(Db.prototype, 'insert').mockImplementation(function (this: any, table, ...rest) {
+        return table.name === tables.LinkedIdentity.name
+          ? Promise.reject(new Error('the tie could not be written'))
+          : insert.call(this, table, ...rest);
+      });
+      const unwritten: Attempt[] = [];
+      try {
+        unwritten.push(await logIn('198.19.211.4', nora.email, third.jar, SHOWN));
+      } finally {
+        tieFails.mockRestore();
+      }
+      expect(unwritten[0].sent).toEqual({});
+      expect(unwritten[0].signedInAs).toBe(nora.email);
+      expect(await third.spent()).toBe(true);
+      expect(await ties.accountOf(third.identity)).toBeUndefined();
+    });
+
+    it('an account that must use a passkey, a declared machine account, an account held back until it confirms its address and the built-in default admin are never tied: the log-in opens as it always does, the id reaches no account, and what was kept is spent, so a log-in to an ordinary account that follows ties nothing', async () => {
+      const ordinary = await createAccount('kept-never-ordinary@test.local');
+      /** After a log-in that is never tied: the id reaches no account, what was kept is spent, and the ordinary log-in that follows with it ties nothing. */
+      const neverTied = async (what: Awaited<ReturnType<typeof kept>>, ip: string) => {
+        expect(await ties.accountOf(what.identity)).toBeUndefined();
+        expect(await what.spent()).toBe(true);
+        const followed = await logIn(ip, ordinary.email, what.jar, SHOWN);
+        expect(followed.signedInAs).toBe(ordinary.email);
+        expect(await ties.accountOf(what.identity)).toBeUndefined();
+      };
+
+      // An account that must use a passkey, logged in by that passkey alone.
+      const admin = await createAccount('kept-never-admin@test.local', ['admin']);
+      const adminsKey = await holdPasskey(admin);
+      const alone = await kept({ provider: 'google', subject: 'kept-never-person-1', email: admin.email });
+      const byPasskey = await logInByPasskey('198.19.212.1', adminsKey, admin, alone.jar, SHOWN);
+      expect(byPasskey.sent).toEqual({});
+      expect(byPasskey.signedInAs).toBe(admin.email);
+      await neverTied(alone, '198.19.212.2');
+
+      // The same account, logged in by its password and its passkey after it.
+      const afterPassword = await kept({ provider: 'google', subject: 'kept-never-person-2', email: admin.email });
+      const step = await logIn('198.19.212.3', admin.email, afterPassword.jar, SHOWN);
+      expect(step.sent.secondStep?.kind).toBe('passkey');
+      expect(await afterPassword.spent()).toBe(false);
+      const answered = await post(
+        '198.19.212.3',
+        { passkey: adminsKey.assert(step.sent.secondStep.options, ORIGIN) },
+        afterPassword.jar,
+        SHOWN
+      );
+      expect(answered.sent).toEqual({});
+      expect(answered.signedInAs).toBe(admin.email);
+      await neverTied(afterPassword, '198.19.212.4');
+
+      // A declared machine account, signed in with its secret.
+      const secret = 'a-generated-machine-secret';
+      await getDbAsSystem().insert(tables.User, {
+        name: 'Declared machine',
+        email: 'kept-never-machine@test.local',
+        password: createHash('sha256').update(secret).digest('hex'),
+        emailVerified: true,
+        roles: [],
+        isLoadedFromSource: true,
+        machine: true,
+      });
+      const forMachine = await kept({ provider: 'microsoft', subject: 'kept-never-person-3' });
+      const machine = await post(
+        '198.19.212.5',
+        { email: 'kept-never-machine@test.local', password: secret },
+        forMachine.jar,
+        SHOWN
+      );
+      expect(machine.sent).toEqual({});
+      expect(machine.signedInAs).toBe('kept-never-machine@test.local');
+      await neverTied(forMachine, '198.19.212.6');
+
+      // An account that is held back until its address is confirmed, where the product asks for that.
+      const waiting = await createAccount('kept-never-waiting@test.local');
+      await getDbAsSystem().update(tables.User, { id: waiting.id, emailVerified: false, emailConfirmationAsked: true });
+      const forWaiting = await kept({ provider: 'google', subject: 'kept-never-person-4', email: waiting.email });
+      productAsksForConfirmation(true);
+      try {
+        const held = await logIn('198.19.212.7', waiting.email, forWaiting.jar, SHOWN);
+        expect(held.sent).toEqual({});
+        expect(held.signedInAs).toBe(waiting.email);
+        await neverTied(forWaiting, '198.19.212.8');
+      } finally {
+        productAsksForConfirmation(false);
+      }
+
+      // The built-in default admin, which has no account row, also where a row holds its address.
+      const address = 'kept-never-default-admin@test.local';
+      const credentials = DefaultAdminCredentials as unknown as {
+        CREDENTIALS?: { username: string; password: string };
+      };
+      credentials.CREDENTIALS = { username: address, password: 'a-bootstrap-password' };
+      declareNoRelyingParty();
+      try {
+        await createAccount(address);
+        const forBuiltIn = await kept({ provider: 'microsoft', subject: 'kept-never-person-5' });
+        const builtIn = await post(
+          '198.19.212.9',
+          { email: 'Kept-Never-Default-Admin@Test.Local', password: 'a-bootstrap-password' },
+          forBuiltIn.jar,
+          SHOWN
+        );
+        expect(builtIn.sent).toEqual({});
+        expect(builtIn.signedInAs).toBe(address);
+        await neverTied(forBuiltIn, '198.19.212.10');
+      } finally {
+        declareRelyingParty();
+        credentials.CREDENTIALS = undefined;
+      }
+    });
   });
 
   it('a try takes one answer and no second: a second answer for the same try is refused and changes nothing the row keeps', async () => {
