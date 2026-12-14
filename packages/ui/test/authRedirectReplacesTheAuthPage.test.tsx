@@ -37,6 +37,13 @@
  * lands where the form's own log-in lands. Its try and the form's are one page's tries: one at a
  * time, and what the page says above its fields is the last thing said, which goes when another try
  * begins.
+ *
+ * A ROW FOR EACH COMPANY stands above that row. Its tap asks the door for the company's own page and
+ * the browser goes there; the company sends the browser back to the page the tap was made on, and
+ * that page finishes the sign-in before it shows anything of its form. A sign-in that opened the
+ * session lands where a log-in lands. One that reached no account, and that a log-in can follow,
+ * leaves a line above the fields that names the company, and a log-in made at that line says so to
+ * its door. The door is a stand-in here too: no company's page is opened.
  */
 import React from 'react';
 import { createRoot, Root } from 'react-dom/client';
@@ -44,10 +51,19 @@ import { act } from 'react-dom/test-utils';
 import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
 import { SourceRepository } from '@proteinjs/reflection';
 import type { Page } from '@proteinjs/ui';
-import { routes, SIGN_IN_PAGE_FACTS_SCRIPT_KEY, uiRoutes, UserAuth } from '@proteinjs/user';
+import {
+  KEPT_FOR_LOG_IN_SHOWN_HEADER,
+  routes,
+  SIGN_IN_PAGE_FACTS_SCRIPT_KEY,
+  SIGN_IN_PROVIDER_NAMES,
+  uiRoutes,
+  UserAuth,
+} from '@proteinjs/user';
 import type { EmailConfirmationStateResponse, InitializeSignupResponse } from '@proteinjs/user';
 import { AuthenticatedPageContainer } from '../src/AuthenticatedPageContainer';
+import { AuthApi } from '../src/auth/AuthApi';
 import { ReturnTo } from '../src/auth/ReturnTo';
+import { SignInEndings } from '../src/auth/SignInEndings';
 import { CONFIRM_EMAIL_WORDS, confirmEmailPage } from '../src/pages/ConfirmEmail';
 import { loginPage } from '../src/pages/Login';
 import { signupPage } from '../src/pages/Signup';
@@ -1104,6 +1120,451 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       expect(rowsDoor.sent).toEqual([{}]);
       expect(page()).toMatchObject({ seat: null, line: null });
       expect(fieldLines()).toBe(0);
+    });
+
+    describe('a row for each company a person can sign in with here, and the return from a company’s page', () => {
+      const COMPANYS_PAGE = 'https://accounts.a-company.example/authorize?client_id=this-site&state=a-carried-value';
+      const SHARED = 'dana@a-company.example';
+      /** Log in, opened at an address that names where a sign-in should land and carries a query of its own. */
+      const LOG_IN = `/login?from=a-mail#${ReturnTo.PARAM}=${encodeURIComponent(RETURN_TO)}`;
+      /** That address as a company's return finds it: the door's mark stands in its query. */
+      const BACK_FROM_A_COMPANY = `/login?from=a-mail&provider-return#${ReturnTo.PARAM}=${encodeURIComponent(RETURN_TO)}`;
+      /** What the library says of a try that did not finish, as its one home says it where no product is registered. */
+      const DID_NOT_FINISH = new SignInEndings().sentence(SignInEndings.DID_NOT_FINISH);
+
+      const companysRow = (company: string) =>
+        container.querySelector(`[data-signin-way="${company}"] button`) as HTMLButtonElement | null;
+      const tapTheCompanysRow = (company: string) => tap(`[data-signin-way="${company}"] button`);
+      /** The rows of the slot, by their names, in the order they stand. */
+      const rows = () =>
+        Array.from(container.querySelectorAll('[data-signin-way]')).map((way) => way.getAttribute('data-signin-way'));
+      /** Whether each thing a person could press to begin a try takes no tap: every row, and Log in. */
+      const waiting = () =>
+        [...Array.from(container.querySelectorAll<HTMLButtonElement>('[data-signin-way] button')), logInButton()].map(
+          (button) => button.disabled
+        );
+      /** The address as the browser holds it. */
+      const theAddress = () => `${realLocation.pathname}${realLocation.search}${realLocation.hash}`;
+
+      /** The page says both companies are on, a product hands a mark for each, and, where asked, passkeys are on too. */
+      function companiesAreOn(also: { passkeys?: boolean; endingSentence?: unknown } = {}) {
+        (globalThis as any).proteinjs = {
+          [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: {
+            signupOpen: true,
+            signInProviders: ['google', 'microsoft'],
+            ...(also.passkeys ? { passkeysForEveryone: true } : {}),
+          },
+        };
+        sheet.canStartHere.mockReturnValue(true);
+        product = { signInProviderMark: () => () => <svg data-a-mark='' />, endingSentence: also.endingSentence };
+      }
+
+      /** What one request at a door was: where it went, what it carried, and what the browser's address was as it left. */
+      type Request = { path: string; body: any; saysWhatWasKeptWasShown: boolean; from: string };
+      /** What a door answers one request: a body on a 200 or on another status, a page that is no JSON, or nothing at all. */
+      type Answer = { body: object; status?: number } | { status: number } | 'no answer';
+
+      /** A door that answers each request in turn (the last answer again after that) and keeps every request. */
+      function door(...answers: Answer[]) {
+        const requests: Request[] = [];
+        (global as any).fetch = jest.fn(
+          async (path: string, init: { body: string; headers: Record<string, string> }) => {
+            requests.push({
+              path,
+              body: JSON.parse(init.body),
+              saysWhatWasKeptWasShown: KEPT_FOR_LOG_IN_SHOWN_HEADER in init.headers,
+              from: theAddress(),
+            });
+            const answer = answers[Math.min(requests.length, answers.length) - 1];
+            if (answer === 'no answer') {
+              throw new TypeError('Failed to fetch');
+            }
+            return {
+              status: answer.status ?? 200,
+              statusText: '',
+              json: async () => {
+                if (!('body' in answer)) {
+                  throw new SyntaxError('Unexpected token < in JSON');
+                }
+                return answer.body;
+              },
+            };
+          }
+        );
+        return requests;
+      }
+
+      /** A page of its own that a company sent the browser back to, whose door answers each request in turn. */
+      async function backFromACompany(...answers: Answer[]) {
+        await aFreshPage();
+        locationSpy.assign.mockClear();
+        const requests = door(...answers);
+        await renderPage(loginPage.component, BACK_FROM_A_COMPANY);
+        await settle();
+        return requests;
+      }
+
+      /** A log-in by the form, with whatever the door answers it next. */
+      async function logIn() {
+        fillSilently(field('Email'), EMAIL);
+        fillSilently(field('Password'), PASSWORD);
+        await submit();
+        await settle();
+      }
+
+      beforeEach(() => {
+        // The stand-in for the browser's address answers its path, its query and its fragment as the
+        // browser holds them, so a page reads the address a case opened it at and what it made of it.
+        for (const part of ['pathname', 'search', 'hash'] as const) {
+          Object.defineProperty(locationSpy, part, { configurable: true, get: () => realLocation[part] });
+        }
+      });
+
+      it('a tap on a company’s row asks the door with the company’s key and the address of the page, and nothing else; every row and Log in wait meanwhile, and the browser goes to the address the door answered, with this page left in history; on the door’s own empty answer the landing is loaded anew; a start that ends on the page says its one sentence above the fields, and every row is free again', async () => {
+        companiesAreOn({ passkeys: true });
+        const held = doorHoldingItsAnswers();
+        await renderPage(loginPage.component, LOG_IN);
+        await settle();
+
+        // Each company's row stands above the passkey's, in the library's order, and the load asked the door nothing.
+        expect(rows()).toEqual(['google', 'microsoft', 'passkey']);
+        expect(held.sent).toEqual([]);
+
+        await tapTheCompanysRow('microsoft');
+        // The door of a sign-in with a company is handed the company's key and the page's address as the browser holds it.
+        expect((global as any).fetch.mock.calls.map(([path]: [string]) => path)).toEqual([routes.providerSignIn.path]);
+        expect(held.sent).toEqual([{ provider: 'microsoft', landing: LOG_IN }]);
+        // While the start is out every row and Log in take no tap, and neither another row nor the form begins anything.
+        expect(waiting()).toEqual([true, true, true, true]);
+        await tapTheCompanysRow('google');
+        await tapTheRow();
+        fillSilently(field('Email'), EMAIL);
+        fillSilently(field('Password'), PASSWORD);
+        await act(async () => {
+          container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        });
+        expect(held.sent).toHaveLength(1);
+
+        // The browser goes to the address the door answered, as it was answered. This page is not replaced,
+        // and its rows wait until the browser has left it.
+        held.answer(0, { address: COMPANYS_PAGE });
+        await settle();
+        expect([...locationSpy.assign.mock.calls.map(([address]) => address), ...locationSpy.hrefSets]).toEqual([
+          COMPANYS_PAGE,
+        ]);
+        expect(locationSpy.replace).not.toHaveBeenCalled();
+        expect(waiting()).toEqual([true, true, true, true]);
+
+        // The door's own empty answer, which a browser that is signed in already gets: the landing is loaded anew.
+        await aFreshPage();
+        locationSpy.assign.mockClear();
+        door({ body: {} });
+        await renderPage(loginPage.component, LOG_IN);
+        await tapTheCompanysRow('google');
+        expect(locationSpy.replace.mock.calls).toEqual([[RETURN_TO]]);
+        expect([...locationSpy.assign.mock.calls, ...locationSpy.hrefSets]).toEqual([]);
+
+        // A start that ends on the page: the door's own sentence as it was sent, the limit in front of the door in the
+        // throttle's words, and for a request that got no answer what a try that did not finish says. Every row is free.
+        const startEndsOn = async (answer: Answer) => {
+          await aFreshPage();
+          door(answer);
+          await renderPage(loginPage.component, LOG_IN);
+          await tapTheCompanysRow('google');
+          expect(waiting()).toEqual([false, false, false, false]);
+          expect([...locationSpy.assign.mock.calls, ...locationSpy.hrefSets]).toEqual([]);
+          expect(locationSpy.replace).not.toHaveBeenCalled();
+          return page();
+        };
+        expect(await startEndsOn({ body: { error: 'the door’s own sentence' } })).toMatchObject({
+          fields: ['email', 'password'],
+          seat: 'the door’s own sentence',
+          line: null,
+        });
+        expect((await startEndsOn({ status: 429 })).seat).toBe(AuthApi.TOO_MANY_ATTEMPTS);
+        expect((await startEndsOn('no answer')).seat).toBe(DID_NOT_FINISH);
+        expect((await startEndsOn({ body: { address: 7 } })).seat).toBe(DID_NOT_FINISH);
+      });
+
+      it('a page a company sent the browser back to takes the mark off its address before it asks the door, asks it once with nothing in the body, and shows its title and none of its form until the door has answered; an open session lands where the page’s address names, replacing the page; a reload shows the plain page and asks the door nothing, and so does a page mounted anew once the mark is off; and a signed-in person is sent on with nothing asked', async () => {
+        companiesAreOn({ passkeys: true });
+        const requests: Request[] = [];
+        const held: Array<(answer: object) => void> = [];
+        (global as any).fetch = jest.fn(
+          async (path: string, init: { body: string; headers: Record<string, string> }) => {
+            requests.push({
+              path,
+              body: JSON.parse(init.body),
+              saysWhatWasKeptWasShown: KEPT_FOR_LOG_IN_SHOWN_HEADER in init.headers,
+              from: theAddress(),
+            });
+            const answer = await new Promise<object>((resolve) => held.push(resolve));
+            return { status: 200, statusText: 'OK', json: async () => answer };
+          }
+        );
+        // Whatever of a form, a row or a message place is painted, however briefly, is seen.
+        const painted: string[] = [];
+        const see = (records: MutationRecord[]) =>
+          records.forEach((record) =>
+            record.addedNodes.forEach((node) => {
+              const SEEN = 'form, input, button, [data-signin-slot], [role="status"]';
+              if (node instanceof Element && (node.matches(SEEN) || node.querySelector(SEEN))) {
+                painted.push(node.tagName);
+              }
+            })
+          );
+        const watcher = new MutationObserver(see);
+        watcher.observe(container, { childList: true, subtree: true });
+
+        await renderPage(loginPage.component, BACK_FROM_A_COMPANY);
+        await settle();
+
+        // The mark is off the address, and nothing else of the address changed. The door was asked once, at its own
+        // path, with nothing in the body, and the mark was off before it was asked.
+        expect(theAddress()).toBe(LOG_IN);
+        expect(requests).toEqual([
+          { path: routes.providerSignIn.path, body: {}, saysWhatWasKeptWasShown: false, from: LOG_IN },
+        ]);
+        // Until the door answers: the page's title, and no form, no field, no row and no word above them.
+        see(watcher.takeRecords());
+        expect(painted).toEqual([]);
+        expect(container.querySelector('h1')).not.toBeNull();
+        expect(container.querySelectorAll('form, input, button, a, [data-signin-slot], [role="status"]')).toHaveLength(
+          0
+        );
+
+        // The session is open: the landing the page's address names is loaded anew, replacing the page, and
+        // the page still shows none of its form.
+        held[0]({});
+        await settle();
+        expect(locationSpy.replace.mock.calls).toEqual([[RETURN_TO]]);
+        expect([...locationSpy.assign.mock.calls, ...locationSpy.hrefSets]).toEqual([]);
+        see(watcher.takeRecords());
+        watcher.disconnect();
+        expect(painted).toEqual([]);
+        expect(requests).toHaveLength(1);
+
+        // A reload, which opens the address as the browser now holds it: the plain page, and the door is asked nothing.
+        const reloaded = theAddress();
+        await aFreshPage();
+        const asked = door({ body: {} });
+        await renderPage(loginPage.component, reloaded);
+        await settle();
+        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: null, line: null });
+        expect(rows()).toEqual(['google', 'microsoft', 'passkey']);
+        expect(asked).toEqual([]);
+
+        // A page that is mounted anew while its router still holds the address it was opened at, mark and all,
+        // once the mark is off the address the browser holds: the door is asked nothing, and the form stands.
+        await aFreshPage();
+        const askedAnew = door({ body: {} });
+        const Login = loginPage.component;
+        await act(async () => {
+          root.render(
+            <MemoryRouter initialEntries={[BACK_FROM_A_COMPANY]}>
+              <Login urlParams={{}} />
+            </MemoryRouter>
+          );
+        });
+        await settle();
+        expect(theAddress()).toBe(LOG_IN);
+        expect(askedAnew).toEqual([]);
+        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: null, line: null });
+
+        // A signed-in person who is sent back here is sent on as on any day: nothing is asked and no form is painted.
+        await aFreshPage();
+        jest.spyOn(UserAuth, 'isLoggedIn').mockReturnValue(true);
+        const askedSignedIn = door({ body: {} });
+        await renderPage(loginPage.component, BACK_FROM_A_COMPANY);
+        await settle();
+        expect(askedSignedIn).toEqual([]);
+        expect(container.querySelector('form')).toBeNull();
+      });
+
+      it('what a return ended on stands in the place above the fields with the form and every row under it: where a log-in can follow, a line that names the company, with the email address the company shared where the door carried one, which stays through a log-in that is refused and goes when the person begins another try at a company; at any other ending that ending’s own sentence, in the product’s words where it handed them, which goes at the next try; and nothing where the person declined. A log-in made while the line stands says so to its door, by the form’s button or by the passkey row, and no other request does', async () => {
+        const THE_PRODUCTS = (ending: string, company?: string) =>
+          ending === 'no-email'
+            ? `The product’s own sentence for a company that shared no address: ${company}.`
+            : undefined;
+        companiesAreOn({ passkeys: true, endingSentence: THE_PRODUCTS });
+        sheet.authenticate.mockResolvedValue({ status: 'done', response: ASSERTION });
+        const REFUSAL: Answer = { status: 401, body: { error: 'the door’s refusal' } };
+        /** The requests that logged a person in or tried to, each by its path and whether it said what was kept was shown. */
+        const logIns = (requests: Request[]) =>
+          requests
+            .filter((request) => request.path !== routes.providerSignIn.path)
+            .map((request) => [request.path, Object.keys(request.body).join(), request.saysWhatWasKeptWasShown]);
+
+        // AN ENDING THAT CARRIES THE ADDRESS THE COMPANY SHARED: the line names the company and that address, above
+        // the fields, with the form and every row under it.
+        let requests = await backFromACompany(
+          { body: { ending: 'no-account', provider: 'google', sharedEmail: SHARED } },
+          REFUSAL,
+          REFUSAL,
+          { body: { error: 'the door’s own sentence at a start' } },
+          REFUSAL
+        );
+        const line = page().seat!;
+        expect(line).toContain(SIGN_IN_PROVIDER_NAMES.google);
+        expect(line).toContain(SHARED);
+        expect(page()).toMatchObject({ fields: ['email', 'password'], line: null });
+        const seat = container.querySelector('[role="status"]')!;
+        const under = (element: Element) =>
+          (seat.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+        expect(
+          [field('Email'), logInButton(), companysRow('google')!, companysRow('microsoft')!, row()!].map(under)
+        ).toEqual([true, true, true, true, true]);
+        expect(waiting()).toEqual([false, false, false, false]);
+
+        // The line stays through a log-in that is refused, with the refusal in the form's own line, and each
+        // log-in made while it stands says so to the door.
+        await logIn();
+        expect(page()).toMatchObject({ seat: line, line: 'the door’s refusal' });
+        await logIn();
+        expect(page()).toMatchObject({ seat: line, line: 'the door’s refusal' });
+        expect(logIns(requests)).toEqual([
+          [routes.login.path, 'email,password', true],
+          [routes.login.path, 'email,password', true],
+        ]);
+
+        // It goes when the person begins another try at a company, and that try's own request says nothing of it.
+        // The sentence that try ended on stands alone, and the line does not come back when it goes in its turn:
+        // a log-in made after the line has gone says nothing of it either.
+        await tapTheCompanysRow('microsoft');
+        expect(page()).toMatchObject({ seat: 'the door’s own sentence at a start', line: null });
+        expect(requests[requests.length - 1]).toMatchObject({
+          path: routes.providerSignIn.path,
+          body: { provider: 'microsoft' },
+          saysWhatWasKeptWasShown: false,
+        });
+        await logIn();
+        expect(page()).toMatchObject({ seat: null, line: 'the door’s refusal' });
+        expect(logIns(requests).slice(2)).toEqual([[routes.login.path, 'email,password', false]]);
+
+        // The passkey row at the line: the request that logs the person in says so, and the one that begins does not.
+        requests = await backFromACompany(
+          { body: { ending: 'not-joined', provider: 'microsoft', sharedEmail: SHARED } },
+          { body: { options: OPTIONS } },
+          { body: {} }
+        );
+        expect(page().seat).toContain(SIGN_IN_PROVIDER_NAMES.microsoft);
+        expect(page().seat).toContain(SHARED);
+        await tapTheRow();
+        expect(logIns(requests)).toEqual([
+          [routes.passkeyLogin.path, '', false],
+          [routes.passkeyLogin.path, 'passkey', true],
+        ]);
+        expect(locationSpy.replace.mock.calls).toEqual([[RETURN_TO]]);
+
+        // Only while the line is what the place draws: where the passkey row's try ended on a sentence of its own,
+        // that sentence stands in the line's place, and a log-in made then says nothing to its door of what was kept.
+        requests = await backFromACompany(
+          { body: { ending: 'no-account', provider: 'google', sharedEmail: SHARED } },
+          { body: { error: 'the passkey door’s own sentence' } },
+          REFUSAL
+        );
+        await tapTheRow();
+        expect(page()).toMatchObject({ seat: 'the passkey door’s own sentence', line: null });
+        await logIn();
+        expect(logIns(requests)).toEqual([
+          [routes.passkeyLogin.path, '', false],
+          [routes.login.path, 'email,password', false],
+        ]);
+
+        // THE ENDING WHOSE ADDRESS THE COMPANY DOES NOT PROVE carries none: the line names the company alone, and
+        // a log-in at it says so to the door all the same.
+        requests = await backFromACompany({ body: { ending: 'email-not-proven', provider: 'google' } }, REFUSAL);
+        expect(page().seat).toContain(SIGN_IN_PROVIDER_NAMES.google);
+        expect(page().seat).not.toContain('@');
+        expect(page().seat).not.toBe(DID_NOT_FINISH);
+        await logIn();
+        expect(logIns(requests)).toEqual([[routes.login.path, 'email,password', true]]);
+
+        // ANY OTHER ENDING says its own sentence, and a log-in after it says nothing to the door of what was kept.
+        // Where the company shared no address: the product's sentence, which was handed the company's key.
+        requests = await backFromACompany({ body: { ending: 'no-email', provider: 'microsoft' } }, REFUSAL);
+        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: THE_PRODUCTS('no-email', 'microsoft') });
+        expect(rows()).toEqual(['google', 'microsoft', 'passkey']);
+        // That sentence goes at the next try, by the form's own button, and its refusal stands alone.
+        await logIn();
+        expect(page()).toMatchObject({ seat: null, line: 'the door’s refusal' });
+        expect(logIns(requests)).toEqual([[routes.login.path, 'email,password', false]]);
+
+        // An account that must use a passkey: the library's own sentence, which names the company.
+        requests = await backFromACompany({ body: { ending: 'password-first', provider: 'google' } }, REFUSAL);
+        const mustUseAPasskey = page().seat!;
+        expect(mustUseAPasskey).toContain(SIGN_IN_PROVIDER_NAMES.google);
+        expect([DID_NOT_FINISH, line]).not.toContain(mustUseAPasskey);
+        await logIn();
+        expect(logIns(requests)).toEqual([[routes.login.path, 'email,password', false]]);
+
+        // A return the door finds no sign-in for names no company, and says what a try that did not finish says;
+        // so does an ending nobody has a sentence for. The door's own sentence shows as it was sent.
+        await backFromACompany({ body: { ending: 'did-not-finish' } });
+        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: DID_NOT_FINISH });
+        await backFromACompany({ body: { ending: 'no-account', provider: 'google' } });
+        expect(page().seat).toBe(DID_NOT_FINISH);
+        await backFromACompany({ body: { error: 'the door’s own sentence' } });
+        expect(page().seat).toBe('the door’s own sentence');
+
+        // The person declined on the company's own page: the form with every row, and nothing said.
+        await backFromACompany({ body: { ending: 'cancelled', provider: 'google' } });
+        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: null, line: null });
+        expect(rows()).toEqual(['google', 'microsoft', 'passkey']);
+        expect(waiting()).toEqual([false, false, false, false]);
+      });
+
+      it('a finish the door does not answer shows the form with every row and what a try that did not finish says; so does an answer that is no JSON; and the limit in front of the door shows the throttle’s words', async () => {
+        companiesAreOn();
+        for (const [answer, says] of [
+          ['no answer', DID_NOT_FINISH],
+          [{ status: 502 }, DID_NOT_FINISH],
+          [{ status: 429 }, AuthApi.TOO_MANY_ATTEMPTS],
+        ] as [Answer, string][]) {
+          const requests = await backFromACompany(answer);
+          expect([answer, page()]).toEqual([
+            answer,
+            expect.objectContaining({ fields: ['email', 'password'], seat: says, line: null }),
+          ]);
+          expect(rows()).toEqual(['google', 'microsoft']);
+          expect(waiting()).toEqual([false, false, false]);
+          // The door was asked once, and the mark is off the address all the same.
+          expect(requests).toHaveLength(1);
+          expect(theAddress()).toBe(LOG_IN);
+          expect(locationSpy.replace).not.toHaveBeenCalled();
+        }
+      });
+
+      it('a page the browser brings back from the company’s page as it stood has every row free again', async () => {
+        companiesAreOn({ passkeys: true });
+        const held = doorHoldingItsAnswers();
+        await renderPage(loginPage.component, LOG_IN);
+        expect(rows()).toEqual(['google', 'microsoft', 'passkey']);
+        await tapTheCompanysRow('google');
+        const shown = (persisted: boolean) =>
+          act(async () => {
+            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }));
+          });
+
+        // A page that is shown as it loads, with a try out, keeps its rows waiting.
+        await shown(false);
+        expect(waiting()).toEqual([true, true, true, true]);
+
+        // The browser left for the company's page with the row at work, and brought the page back as it stood.
+        held.answer(0, { address: COMPANYS_PAGE });
+        await settle();
+        expect(waiting()).toEqual([true, true, true, true]);
+        await shown(true);
+        expect(waiting()).toEqual([false, false, false, false]);
+        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: null, line: null });
+
+        // And a new tap begins a new try.
+        await tapTheCompanysRow('microsoft');
+        expect(held.sent).toEqual([
+          { provider: 'google', landing: LOG_IN },
+          { provider: 'microsoft', landing: LOG_IN },
+        ]);
+      });
     });
   });
 
