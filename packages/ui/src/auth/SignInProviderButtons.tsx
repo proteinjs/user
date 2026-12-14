@@ -9,7 +9,8 @@ import { SignInPageFacts } from './SignInPageFacts';
 
 /**
  * The slot's own words: the divider's; each company's own words for its button, by the company's
- * key; and the passkey row's, which is one line for every device and every visitor.
+ * key; and the passkey row's, which is one line for every device and every visitor where the product
+ * handed no words of its own for the row (`DeviceUnlock.named`).
  */
 const WORDS: { or: string; company: Record<SignInProviderKey, string>; passkey: string } = {
   or: 'or',
@@ -174,7 +175,9 @@ export function useSignInTries(page: {
  * what a sign-in with a company kept for one log-in (`keptForLogInShown`), the try says so to its door.
  *
  * The passkey row carries the product's mark for the word passkey where a product handed one
- * (`AuthPageProduct.passkeyMark`), and its words alone where none did.
+ * (`AuthPageProduct.passkeyMark`), and its words alone where none did. Its words are the product's own
+ * where the device's unlock it read at the first render handed some (`DeviceUnlock.named`), and the
+ * library's otherwise.
  */
 export const SignInProviderButtons: React.FC<{
   tries: SignInTries;
@@ -198,11 +201,13 @@ export const SignInProviderButtons: React.FC<{
     }
     return rows;
   });
-  const [passkey] = useState<{ stands: boolean; mark?: ComponentType }>(() =>
-    SignInPageFacts.passkeysForEveryone() && new PasskeyCeremonies().canStartHere()
-      ? { stands: true, mark: AuthPageProducts.registered()?.passkeyMark }
-      : { stands: false }
-  );
+  const [passkey] = useState<{ stands: boolean; mark?: ComponentType; words: string }>(() => {
+    if (!(SignInPageFacts.passkeysForEveryone() && new PasskeyCeremonies().canStartHere())) {
+      return { stands: false, words: WORDS.passkey };
+    }
+    const product = AuthPageProducts.registered();
+    return { stands: true, mark: product?.passkeyMark, words: product?.deviceUnlock?.().named?.logIn ?? WORDS.passkey };
+  });
   const column = useRef<HTMLDivElement | null>(null);
   /** The row that is owed the keyboard's focus, by its name: after its try ended on the page, once it can be pressed again. */
   const focusOwed = useRef<string | undefined>();
@@ -259,7 +264,7 @@ export const SignInProviderButtons: React.FC<{
   }
 
   // Where more than one row stands, each keeps the room of the words of them all.
-  const words = [...companies.map(({ key }) => WORDS.company[key]), ...(passkeyStands ? [WORDS.passkey] : [])];
+  const words = [...companies.map(({ key }) => WORDS.company[key]), ...(passkeyStands ? [passkey.words] : [])];
   const wordsRoom = words.length > 1 ? words : undefined;
 
   return (
@@ -301,7 +306,7 @@ export const SignInProviderButtons: React.FC<{
               disabled={formOut || !!tries.out}
               onClick={onPasskey}
             >
-              {WORDS.passkey}
+              {passkey.words}
             </AuthButton>
           </Box>
         )}

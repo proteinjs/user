@@ -104,7 +104,8 @@ const ROWS: Record<PasskeyPromptState, PromptRow> = {
  *
  * The marks and the two words that name the device are the product's (`AuthPageProduct`), read
  * once, when the prompt is made: a page makes one prompt while it renders and draws every state
- * through it. Where no product handed anything the prompt draws no mark, keeps no room for one,
+ * through it. Where the product handed a title of its own, the offer's title is that title. Where no
+ * product handed anything the prompt draws no mark, keeps no room for one,
  * says "this device" and shows the title that names no way of unlocking. Its buttons carry their
  * words alone.
  */
@@ -158,11 +159,12 @@ export class PasskeyPrompt {
   }
 
   /**
-   * The offer's title: the one that says how a person logs in where the product says the device's own
-   * unlock answers, and the one that names no way of unlocking where it cannot be sure.
+   * The offer's title: the product's own where it handed one (`DeviceUnlock.named`); otherwise the one
+   * that says how a person logs in where the product says the device's own unlock answers, and the one
+   * that names no way of unlocking where it cannot be sure.
    */
   private offerTitle(): string {
-    return this.device.unlockAnswers ? WORDS.unlockTitle : WORDS.plainTitle;
+    return this.device.named?.title ?? (this.device.unlockAnswers ? WORDS.unlockTitle : WORDS.plainTitle);
   }
 
   /**

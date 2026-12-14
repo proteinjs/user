@@ -44,7 +44,8 @@ export interface AuthPageProduct extends Loadable {
    */
   passkeyMark?: ComponentType;
   /**
-   * How the device a person is on unlocks, as the product reads it. A page asks once, while it renders.
+   * How the device a person is on unlocks, as the product reads it. The log-in page asks twice: once
+   * while it first renders, for its passkey row, and once when it makes the prompt.
    * With none registered a page draws no mark, says "this device" and promises no unlock.
    */
   deviceUnlock?: () => DeviceUnlock;
@@ -74,7 +75,8 @@ export interface AuthPageProduct extends Loadable {
 
 /**
  * How one device unlocks, in a product's own marks and words. It is a reading of what the browser says
- * of itself: it chooses the marks, two words and whether a title may promise the unlock, and nothing else.
+ * of itself: it chooses the marks, two words, whether a title may promise the unlock and, where it knows
+ * the unlock's name, two whole sentences of its own, and nothing else.
  */
 export interface DeviceUnlock {
   /**
@@ -86,6 +88,12 @@ export interface DeviceUnlock {
   device: string;
   /** Whether a title may say that the device's own unlock answers. Where the product cannot be sure, no. */
   unlockAnswers: boolean;
+  /**
+   * The product's own whole sentences, where it knows the name of the device's own unlock: the title of
+   * the offer of a faster log-in, and the words of the log-in page's passkey row. With none handed,
+   * every word is the library's own.
+   */
+  named?: { title: string; logIn: string };
 }
 
 /**
