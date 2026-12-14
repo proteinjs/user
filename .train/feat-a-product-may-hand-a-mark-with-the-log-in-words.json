@@ -1,0 +1,16 @@
+{
+  "branch": "feat/a-product-may-hand-a-mark-with-the-log-in-words",
+  "packages": [
+    "ui"
+  ],
+  "suites": [
+    "packages/ui/test/authFormsReadTheirFields.test.tsx",
+    "packages/ui/test/authPages.test.tsx",
+    "packages/ui/test/authRedirectReplacesTheAuthPage.test.tsx",
+    "packages/ui/test/loginHonoursReturnTo.test.tsx",
+    "packages/ui/test/loginMessageSeat.test.tsx",
+    "packages/ui/test/signupAutofill.test.tsx"
+  ],
+  "removes": [],
+  "notes": "One optional opening for a product's own mark beside its own words, with no product handing one yet. It carries no section: with none handed the log-in page's passkey row draws the passkey mark as before, so a person meets nothing new. What it adds to user-ui: DeviceUnlock.named.logInMark, an optional mark the log-in page's passkey row draws before the product's own words for that row, in place of AuthPageProduct.passkeyMark. SignInProviderButtons reads the product's device unlock once at its first render, as before, and takes the mark from the same reading as the words. The notes of DeviceUnlock and the row say so. No sentence of the library changes. Case: one arm joins the authPages case that owns the passkey row's words and mark, with a mark of the test's own making; red at the branch it stands over and bitten by putting the passkey mark first. Suites: the six the house's walker reaches from the change against the tip it stands over. Needs first: join/sign-in-the-passkey-pages-and-part-2-of-1213 (39b0944a), which it stands over. Held: nothing published."
+}
