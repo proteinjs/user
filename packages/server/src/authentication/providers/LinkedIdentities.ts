@@ -15,6 +15,9 @@ export type CompanyIdentity = Pick<LinkedIdentity, 'provider' | 'subject'>;
  * ONE ID AT A COMPANY REACHES ONE ACCOUNT, by the table's own key: a tie for an id that already
  * reaches an account, this one or another, writes nothing, and the id reaches the account it did.
  * An account may hold several ties, two ids at one company among them.
+ *
+ * AN ACCOUNT'S TIES ARE REMOVED TOGETHER (`removeAllOf`), by the account alone, in ONE place
+ * (`ofAccount`): every id that reached the account reaches none after, and may be tied again.
  */
 export class LinkedIdentities {
   /** The id of the account that `identity` reaches, or undefined when it reaches none. */
@@ -47,6 +50,15 @@ export class LinkedIdentities {
     return true;
   }
 
+  /**
+   * Remove every tie of the account `userId`, at every company. Resolves to the number removed:
+   * none where the account holds no tie. No other account's tie is touched. Any failure is the
+   * caller's to see, as any failure is.
+   */
+  async removeAllOf(userId: string): Promise<number> {
+    return await getDbAsSystem().delete(tables.LinkedIdentity, this.ofAccount(userId));
+  }
+
   /** The row of ONE id at one company: the condition every read of the table starts from. */
   private ofIdentity(identity: CompanyIdentity) {
     const { provider, subject } = this.named(identity);
@@ -54,6 +66,20 @@ export class LinkedIdentities {
       .getQueryBuilder<LinkedIdentity>(tables.LinkedIdentity)
       .condition({ field: 'provider', operator: '=', value: provider })
       .condition({ field: 'subject', operator: '=', value: subject });
+  }
+
+  /**
+   * The rows of ONE account: the condition the removal starts from. An account id that is not a
+   * text, or is an empty one, is refused before it becomes a filter, as `named` refuses an id.
+   */
+  private ofAccount(userId: string) {
+    if (typeof userId !== 'string' || userId.length === 0) {
+      throw new Error('A removal of ties names the account it is for: no account id was given');
+    }
+
+    return new QueryBuilderFactory()
+      .getQueryBuilder<LinkedIdentity>(tables.LinkedIdentity)
+      .condition({ field: 'scope', operator: '=', value: userId });
   }
 
   /**

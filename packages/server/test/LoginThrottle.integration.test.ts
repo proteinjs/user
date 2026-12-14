@@ -1843,6 +1843,54 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
     expect(await tiesAsTheyStand()).toEqual(held);
   });
 
+  it('removing an account’s ties removes every tie of that account and none of another account’s: each id then reaches no account, and can be tied again', async () => {
+    const nora = await testEnv.createUser({ name: 'Company Person', email: 'company-untie-nora@test.local' });
+    const omar = await testEnv.createUser({ name: 'Company Person', email: 'company-untie-omar@test.local' });
+    const ties = new LinkedIdentities();
+    const noras = [
+      { provider: 'google', subject: 'company-untie-nora-1' },
+      { provider: 'google', subject: 'company-untie-nora-2' },
+      { provider: 'microsoft', subject: 'company-untie-nora-3' },
+    ];
+    const omars = [
+      { provider: 'google', subject: 'company-untie-omar-1' },
+      { provider: 'microsoft', subject: 'company-untie-omar-2' },
+    ];
+    for (const identity of noras) {
+      expect(await ties.tie(nora.id, identity)).toBe(true);
+    }
+    for (const identity of omars) {
+      expect(await ties.tie(omar.id, identity)).toBe(true);
+    }
+    const everyOtherTie = (await tiesAsTheyStand()).filter((tie) => tie.account !== nora.id);
+
+    // Every tie of the account goes, at each company, and every other tie is as it was.
+    expect(await ties.removeAllOf(nora.id)).toBe(noras.length);
+    expect(await tiesAsTheyStand()).toEqual(everyOtherTie);
+    for (const identity of noras) {
+      expect(await ties.accountOf(identity)).toBeUndefined();
+    }
+    for (const identity of omars) {
+      expect(await ties.accountOf(identity)).toBe(omar.id);
+    }
+
+    // An account that holds no tie: nothing is removed.
+    expect(await ties.removeAllOf(nora.id)).toBe(0);
+    expect(await tiesAsTheyStand()).toEqual(everyOtherTie);
+
+    // An id that was taken off can be tied again, to the account it reached or to another.
+    expect(await ties.tie(omar.id, noras[0])).toBe(true);
+    expect(await ties.tie(nora.id, noras[1])).toBe(true);
+    expect(await ties.accountOf(noras[0])).toBe(omar.id);
+    expect(await ties.accountOf(noras[1])).toBe(nora.id);
+
+    // An account id that is no text names no account: nothing is removed for it.
+    const held = await tiesAsTheyStand();
+    await expect(ties.removeAllOf('')).rejects.toThrow();
+    await expect(ties.removeAllOf(undefined as unknown as string)).rejects.toThrow();
+    expect(await tiesAsTheyStand()).toEqual(held);
+  });
+
   it('a try takes one answer and no second: a second answer for the same try is refused and changes nothing the row keeps', async () => {
     const tries = new AuthChallenges();
     const begun = await beginTry(tries, '/login?from=a-page');

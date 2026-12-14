@@ -27,6 +27,7 @@ import { DefaultAdminCredentials } from '../src/authentication/DefaultAdminCrede
 import { EmailVerificationToken } from '../src/authentication/EmailVerificationToken';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { PasswordResetToken } from '../src/authentication/PasswordResetToken';
+import { LinkedIdentities } from '../src/authentication/providers/LinkedIdentities';
 import { PasskeyEmails } from '../src/emails/PasskeyEmails';
 import { SocketIOSessionWatcher } from '../src/authentication/SocketIOSessionWatcher';
 import { executePasswordReset } from '../src/routes/executePasswordReset';
@@ -47,8 +48,9 @@ const testEnv = new UserServerTestEnvironment();
  * cells now that the user table has no generic write door: a name, an address, the verified
  * flag — each change with its `user_account_event` audit row in the same transaction, a change
  * to what the row already holds writing nothing. An address change un-verifies the address,
- * clears the pending verification token and ends the account's sessions. Outcomes against the
- * emulator: the rows written, never the calls made.
+ * clears the pending verification token, ends the account's sessions and takes off every sign-in
+ * at a company that was joined to the account. Outcomes against the emulator: the rows written,
+ * never the calls made.
  *
  * The service door itself (`{ permission: 'users' }`) is resolved by ServiceAuth — covered in
  * @proteinjs/service — so these tests call the implementation directly and pin the metadata.
@@ -108,7 +110,7 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
     await expect(service().setName(target.id, '   ')).rejects.toThrow(/name/i);
   });
 
-  it(`setEmail lowercases the address, un-verifies it, clears the pending verification token, ends the account's sessions (not another's) and writes one audit row with no value`, async () => {
+  it(`setEmail lowercases the address, un-verifies it, clears the pending verification token, ends the account's sessions and takes off the sign-ins at a company joined to it (not another's) and writes one audit row with no value; a removal that cannot be written is thrown`, async () => {
     const target = await testEnv.createUser({ name: 'Mover', email: 'mover@test.local' });
     const bystander = await testEnv.createUser({ name: 'Bystander', email: 'bystander@test.local' });
     await new EmailVerificationToken().mint(target);
@@ -116,6 +118,11 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
     await db.insert(tables.Session, sessionRow('mover-phone', target));
     await db.insert(tables.Session, sessionRow('mover-laptop', target));
     await db.insert(tables.Session, sessionRow('bystander-phone', bystander));
+    const ties = new LinkedIdentities();
+    const joined = { provider: 'google', subject: 'mover-person' };
+    const bystanders = { provider: 'google', subject: 'bystander-person' };
+    await ties.tie(target.id, joined);
+    await ties.tie(bystander.id, bystanders);
 
     await service().setEmail(target.id, ' Moved.Address@Test.local ');
 
@@ -129,10 +136,29 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
     expect(
       (await db.query(tables.Session, { userEmail: bystander.email })).map((session) => session.sessionId)
     ).toEqual(['bystander-phone']);
+    expect(await ties.accountOf(joined)).toBeUndefined();
+    expect(await ties.accountOf(bystanders)).toBe(bystander.id);
 
     // The same address again: nothing written, no second row.
     await service().setEmail(target.id, 'moved.address@test.local');
     expect(await events(target.id)).toHaveLength(1);
+
+    // A removal that cannot be written is thrown, never answered as done: the tie stands.
+    await ties.tie(target.id, joined);
+    const remove = Db.prototype.delete;
+    const removalFails = jest.spyOn(Db.prototype, 'delete').mockImplementation(function (this: any, table, ...rest) {
+      return table.name === tables.LinkedIdentity.name
+        ? Promise.reject(new Error('the ties could not be removed'))
+        : remove.call(this, table, ...rest);
+    });
+    try {
+      await expect(service().setEmail(target.id, 'moved.again@test.local')).rejects.toThrow(
+        'the ties could not be removed'
+      );
+    } finally {
+      removalFails.mockRestore();
+    }
+    expect(await ties.accountOf(joined)).toBe(target.id);
   });
 
   it(`setEmail refuses a malformed address, an address another account holds — a row's, or the built-in default admin's, which holds its address with no row — and a machine account: nothing written`, async () => {
