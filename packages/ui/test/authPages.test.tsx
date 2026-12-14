@@ -48,11 +48,19 @@ const PRODUCT: AuthPageProduct = {
 };
 
 let registered: AuthPageProduct | undefined;
+/** A product's word on whether a passkey can start where its pages run, where a case registers one. */
+let passkeyWord: { canStartHere: () => boolean } | undefined;
 
 beforeEach(() => {
   registered = undefined;
+  passkeyWord = undefined;
   jest.spyOn(SourceRepository, 'get').mockReturnValue({
-    object: (type: string) => (type === '@proteinjs/user-ui/AuthPageProduct' ? registered : undefined),
+    object: (type: string) =>
+      type === '@proteinjs/user-ui/AuthPageProduct'
+        ? registered
+        : type === '@proteinjs/user/PasskeySupport'
+          ? passkeyWord
+          : undefined,
     objects: () => [],
   } as unknown as SourceRepository);
 });
@@ -331,5 +339,57 @@ describe('auth pages', () => {
     expect(page.html).not.toContain('data-auth-marks');
     expect(page.title).toBe(plain);
     expect(page.underTitle).toContain('this device');
+  });
+
+  it("the log-in page shows the row that logs a person in with a passkey alone at its first paint, where the page says passkeys are on for every account, the browser has passkeys and the product's word is not no; the row carries the mark a product registered, and its words alone where none did; where the product's word is no, or the page says off, no row, no divider and nothing of the slot stands", () => {
+    const Login = loginPage.component;
+    /** What the server wrote into the page at load, with or without the fact that passkeys are on for every account. */
+    const pageSaysPasskeys = (on: boolean) => {
+      (globalThis as any).proteinjs = {
+        [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: { signupOpen: true, ...(on ? { passkeysForEveryone: true } : {}) },
+      };
+    };
+    /** What stands of the slot under the form's button, read from the page as it first paints. */
+    const slot = () => {
+      const html = render(<Login urlParams={{}} />);
+      const row = html.match(/data-signin-way="passkey"[^>]*>([\s\S]*?)<\/button>/)?.[1];
+      const words = (part: string) => part.replace(/<[^>]+>/g, '').trim().length > 0;
+      const markAt = row?.indexOf('data-product-key') ?? -1;
+      return {
+        stands: html.includes('data-signin-slot'),
+        rows: (html.match(/data-signin-way=/g) ?? []).length,
+        // The mark stands in the row, with the row's words after it.
+        mark: row === undefined ? null : markAt > -1 && words(row.slice(row.indexOf('>', markAt) + 1)),
+        words: words(row ?? ''),
+        // Enter in a field submits the form's own button, never a row.
+        submits: (html.match(/type="submit"/g) ?? []).length,
+      };
+    };
+    const NOTHING = { stands: false, rows: 0, mark: null, words: false, submits: 1 };
+    // The browser has passkeys: the one thing the library's word reads of it.
+    const browser = globalThis as { PublicKeyCredential?: unknown };
+    const had = browser.PublicKeyCredential;
+    browser.PublicKeyCredential = function PublicKeyCredential() {};
+    try {
+      // On, with no product's word and no mark: the row stands, with its words alone.
+      pageSaysPasskeys(true);
+      expect(slot()).toEqual({ stands: true, rows: 1, mark: false, words: true, submits: 1 });
+
+      // A product registered its mark, and its word is yes: the row carries the mark.
+      registered = { ...PRODUCT, passkeyMark: () => <svg data-product-key='' /> };
+      passkeyWord = { canStartHere: () => true };
+      expect(slot()).toEqual({ stands: true, rows: 1, mark: true, words: true, submits: 1 });
+
+      // The product's word is no, where the page says on and the browser itself has passkeys: nothing of the slot.
+      passkeyWord = { canStartHere: () => false };
+      expect(slot()).toEqual(NOTHING);
+
+      // The page says off, where the browser has passkeys and the product's word is yes: nothing of the slot.
+      passkeyWord = { canStartHere: () => true };
+      pageSaysPasskeys(false);
+      expect(slot()).toEqual(NOTHING);
+    } finally {
+      browser.PublicKeyCredential = had;
+    }
   });
 });
