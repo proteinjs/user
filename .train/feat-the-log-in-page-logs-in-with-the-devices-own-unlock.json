@@ -1,0 +1,34 @@
+{
+  "branch": "feat/the-log-in-page-logs-in-with-the-devices-own-unlock",
+  "packages": [
+    "server",
+    "ui",
+    "user"
+  ],
+  "suites": [
+    "packages/server/test/EmailVerification.test.ts",
+    "packages/server/test/SignupInvite.test.ts",
+    "packages/ui/test/authApi.test.ts",
+    "packages/ui/test/authFormsReadTheirFields.test.tsx",
+    "packages/ui/test/authPages.test.tsx",
+    "packages/ui/test/authRedirectReplacesTheAuthPage.test.tsx",
+    "packages/ui/test/forgotPasswordAnswer.test.tsx",
+    "packages/ui/test/loginHonoursReturnTo.test.tsx",
+    "packages/ui/test/loginMessageSeat.test.tsx",
+    "packages/ui/test/pageAuth.test.ts",
+    "packages/ui/test/passwordResetAutofill.test.tsx",
+    "packages/ui/test/signupAutofill.test.tsx"
+  ],
+  "removes": [],
+  "section": {
+    "heading": "## Sign-in — the log-in page logs a person in with the device's own unlock",
+    "text": "- **A button on the log-in page logs a person in with nothing typed.** Where the product has it on and the browser can do it, the log-in page shows one more button under Log in, whose tap raises the device's own sheet, so that a face, a fingerprint or the device's PIN logs the person in.\n- **What the log-in page says above its fields goes at the next try.** A sentence above the fields, such as why a person was signed out, now goes when they try to log in again, with the new button on or off, so a refusal stands alone.",
+    "smoke": [
+      "- NOT RUN: With passkeys on for every account, open the log-in page in a browser that can use one: under Log in stand the word or and one outlined button that reads Use face, fingerprint, or PIN.",
+      "- NOT RUN: Tap that button with an account that holds a passkey on this device and answer the device's sheet: you land where a log-in with a password lands, with nothing typed.",
+      "- NOT RUN: Tap it and close the device's sheet: nothing is said, and both buttons can be pressed again.",
+      "- NOT RUN: With passkeys off for every account, open the log-in page: no divider and no such button stand."
+    ]
+  },
+  "notes": "The log-in page's own button for a log-in by a passkey alone, over the door built for it. What it changes. In user: the sign-in pages' fact gains one member, passkeysForEveryone, present only where it is on. In user-server: the fact's writer asks the registered answer (SignInMethods.passkeysForEveryone) and writes the member only where it is on; nothing else of a server changes, and no route, door, table or limit is touched. In user-ui: SignInPageFacts reads the member, and a page that carries none reads as off. AuthButton gains three optional things and stays one button: an outlined form (the theme's paper ground, the reading ink, a 1px stroke that is the theme's divider on a dark page), a seat for a mark before its words, and disabled, which takes no tap and shows no busy mark; with none asked it is what it was. A new part, SignInProviderButtons, is the slot under the log-in form's button: a divider and a column of rows, today one row, with a place for more rows above it. The row stands on two things read once while the part first renders, the page's fact and then PasskeyCeremonies.canStartHere, so it stands at the first paint or not at all, and with no row the part draws nothing. Its words are the library's own, Use face, fingerprint, or PIN, and it carries the product's mark for the word passkey where one is registered. A tap runs one try (PasskeyLoginAttempt): the door is asked to begin, the device's sheet is raised with the options it answered, the door is handed what the sheet answered, and the door's own empty answer loads the form's destination anew, replacing the page. One page holds one try: while a row's try is out the form takes no submit and its button no tap, and while the form's submit is out the row takes no tap. A sheet that came to nothing says nothing. Where the device says at the tap that no passkey can run here, the row stands no more while the page stands. AuthApi gains beginPasskeyLogin and finishPasskeyLogin, both posted as JSON to the passkey log-in's own path; its one reader of a door's answer hands a 200 that is a plain object and neither an open session nor a step on to its asker, and still says alone when the session is open; an ending's name is held to the door's own closed list. SignInEndings is the one home of what an ending says: the product's sentence where it handed one (AuthPageProduct.endingSentence, a new optional member that takes the ending's name), else the library's own. useSignInTries is the one owner of what the log-in page last said: the arrival's sentence, the line a passkey step ended on and a try's ending are each written into it, and every try's start, by the form or by a row, empties all of it. LoginForm takes one more property, not optional: the page's tries, or null from a page that hosts no slot. Login hosts the slot. ConfirmEmail says that it hosts none. OUTSIDE THE NEW FACT, one thing changes on the log-in page: a sentence above the fields (an arrival's, or the line a passkey step ended on) goes when the person submits the form again. Cases: one in authPages, three in authRedirectReplacesTheAuthPage, one and one row of the limit in authApi, one in SignupInvite, each red at the base's source and bitten. Suites: the twelve the change reaches from the branch it stands over. Needs first: join/sign-in-the-passkey-pages-and-part-2-of-1213, which it stands over (9809faab). Held: nothing published."
+}
