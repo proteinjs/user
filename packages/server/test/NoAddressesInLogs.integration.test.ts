@@ -808,7 +808,16 @@ describe('no e-mail address reaches the server log', () => {
       expect([password.length, wrong.length]).toEqual([67, 71]);
       log.expectFreeOf(password);
       log.expectFreeOf(wrong);
-      expect(log.linesContaining('Passkey').text).not.toMatch(sizes);
+      // The sizes are looked for in every line that names the passkey, the first line of a failure
+      // with its own words included, and a stack's frame lines are passed over, as the capture
+      // holds them: a frame names a place in a file, and a size can stand in a line's words or
+      // fields and never in a frame.
+      const colours = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
+      const underTheRule = log
+        .linesContaining('Passkey')
+        .text.split('\n')
+        .filter((line) => !/^\s+at /.test(line.replace(colours, '')));
+      expect(underTheRule.join('\n')).not.toMatch(sizes);
       const refusals = log.linesContaining('Passkey confirmation refused');
       expect(refusals.lines).toHaveLength(12);
       expect(refusals.linesContaining(digests.account(person.email)).lines).toHaveLength(11);
