@@ -3,8 +3,8 @@ import { Typography } from '@mui/material';
 
 /**
  * The one line above a log-in form's fields: a plain sentence for the person arriving (why they were
- * just signed out), or the line a passkey step ended on. With no sentence nothing is drawn, and no room
- * is kept for one.
+ * just signed out), the line a passkey step ended on, or the sentence a try at logging in ended on.
+ * With no sentence nothing is drawn, and no room is kept for one.
  */
 export const AuthMessageLine: React.FC<{ message: string | undefined }> = ({ message }) =>
   message ? (

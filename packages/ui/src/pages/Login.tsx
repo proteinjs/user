@@ -10,6 +10,7 @@ import { LoginForm } from '../auth/LoginForm';
 import { PasskeyPrompt } from '../auth/PasskeyPrompt';
 import { SignInPageFacts } from '../auth/SignInPageFacts';
 import { SignInPasskeyStep, usePasskeyStep } from '../auth/SignInPasskeyStep';
+import { useSignInTries } from '../auth/SignInProviderButtons';
 import { AuthPageProducts } from '../auth/AuthPageProduct';
 import { AuthQuietLink } from '../auth/AuthQuietLink';
 import { ReturnTo } from '../auth/ReturnTo';
@@ -59,14 +60,25 @@ function newAccountLine(): { words: string; href: string } | undefined {
  * under its own marks, title and sentence (`PasskeyPrompt`, drawn through `SignInPasskeyStep`), and it
  * always ends on the landing, loaded anew. The session is open while the prompt stands, so a reload
  * of this page then goes to the landing too.
+ *
+ * Under the form's button the page hosts the slot of other ways to log in (`SignInProviderButtons`,
+ * drawn by the form): where the product has passkeys on for every account and one can start here, one
+ * row that logs a person in with a passkey alone, landing where the password would have. The place
+ * above the fields says one sentence, the last thing said on this page, and it goes when the person
+ * begins another try, by the form's button or by a row (`useSignInTries`).
  */
 const LoginComponent: React.FC = () => {
   const passkey = usePasskeyStep();
   // Read on a line of its own, on every render, and chosen between afterwards: a hook is never
   // called on one side of a choice.
   const location = useLocation();
-  const arrival = arrivalMessage(location.state);
-  const message = passkey.returnedWith ?? arrival;
+  // The one owner of what the page last said: the arrival's sentence, the line a passkey step ended
+  // on and the sentence a row's try ended on are each written into it, and a try's start empties it.
+  const tries = useSignInTries({
+    arrival: arrivalMessage(location.state),
+    stepLine: passkey.returnedWith,
+    emptyStepLine: passkey.leave,
+  });
   const accountLine = newAccountLine();
   // Where a successful sign-in lands: the same-origin path the URL's fragment asked for, else home.
   // The links below to forgot password and the line on how to get an account leave it behind on
@@ -109,13 +121,15 @@ const LoginComponent: React.FC = () => {
         <title>Log in</title>
       </Helmet>
       <AuthLayout title='Log in'>
-        <AuthMessageLine message={message} />
+        <AuthMessageLine message={tries.said} />
         {/* The landing, loaded anew under the session the log-in made (LoginForm). This page shows the
-            passkey prompt: where a person is to be asked, the form hands over the add it began. */}
+            passkey prompt: where a person is to be asked, the form hands over the add it began. And it
+            hosts the slot of other ways to log in, under the form's button. */}
         <LoginForm
           destination={landing}
           onSecondStep={passkey.open}
           onPasskeyPrompt={(begun) => passkey.prompt(begun, new PasskeyPrompt('Log in'))}
+          tries={tries}
         />
         <Box sx={{ display: 'flex', justifyContent: 'center', mt: 3 }}>
           <AuthQuietLink href={`/${uiRoutes.auth.forgotPassword}`}>Forgot password?</AuthQuietLink>
