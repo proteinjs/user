@@ -63,6 +63,9 @@ const testEnv = new UserServerTestEnvironment();
  * - a log-in by a passkey alone: a refused try, before and after its answer verified;
  * - a sign-in at a company: a try that reached an account and was refused, one that reached none,
  *   a company's error, a start and an answer with no try, and a failure inside the callback;
+ * - a sign-in at a company that makes an account: one made at once, one made by the door's third
+ *   body, a sign-up the product's check refuses or drops, a rule that rejects in words that name the
+ *   address, and a third body with nothing kept;
  * - a sign-in at a company that is to confirm an act of a signed-in person: a start that is not
  *   begun, a finish that hands nothing, a company that did not take its tokens back, and a
  *   confirmation that is not taken; the same capture holds nothing of the confirmation, of a token
@@ -604,12 +607,12 @@ describe('no e-mail address reaches the server log', () => {
             google.person('logs-company-person-1', { email: 'Logs-Company-Deactivated@Field.Example', proven: true })
           )
         ).toEqual({ error: expect.any(String) });
-        // The answer verified and reached no account.
+        // The answer verified and reached no account, where one may be made: the page asks first.
         expect(
           await tried(
             google.person('logs-company-person-2', { email: 'logs-company-nobody@field.example', proven: true })
           )
-        ).toMatchObject({ ending: 'no-account' });
+        ).toMatchObject({ ending: 'can-create-account' });
         // The company answered with an error: a word the route lists, with a sentence beside it, and a word it does not list.
         expect(
           await tried(google.person('logs-company-person-3'), ({ state }) => ({
@@ -684,6 +687,135 @@ describe('no e-mail address reaches the server log', () => {
     } finally {
       PlayedSignInCompany.stop();
       objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [];
+    }
+  });
+
+  it(`a sign-in at a company that makes an account: the account that is made is named by its digest, each sign-up that is not let through and each third body that finds nothing kept is one "Sign-in refused" line with a reason of the route's own, a making that fails inside is one error line of the same kind, and no line carries an address, an id at the company, a value of the try or of what was kept, or a word that was thrown`, async () => {
+    // The check of a signed answer keeps each company's keys for the life of the process, and this
+    // case plays the company with a key of its own: the keys kept from an earlier case are let go.
+    (IdTokenVerifier as unknown as { KEY_SETS: Map<string, unknown> }).KEY_SETS.clear();
+    const google = new PlayedSignInCompany('google');
+    await PlayedSignInCompany.play(google);
+    const cache = objectCache();
+    const inviteRule = cache['@proteinjs/user-server/DefaultInviteConfigFactory'];
+    cache['@proteinjs/user-server/EnabledSignInMethods'] = [PlayedSignInCompany.on(google)];
+    // The product's check refuses one address and drops another; its invite rule rejects a third, in words that name it.
+    cache['@proteinjs/user-server/DefaultSignupGuard'] = [
+      {
+        check: (facts: { email: string }) =>
+          facts.email.includes('refused')
+            ? { verdict: 'refuse', sentence: 'The sentence of the check of the suite.' }
+            : { verdict: facts.email.includes('dropped') ? 'drop' : 'allow' },
+      },
+    ];
+    cache['@proteinjs/user-server/DefaultInviteConfigFactory'] = [
+      {
+        getConfig: () => ({ isInviteOnly: false }),
+        getConfigFor: (email: string) => {
+          if (email.includes('raised')) {
+            throw new Error(`raised for ${email}`);
+          }
+          return { isInviteOnly: false };
+        },
+      },
+    ];
+    testEnv.actAs(guestUser as never);
+    /** Every value of a try, or of what was kept, that a browser, a company or a row holds: none of them may reach a line. */
+    const values: string[] = [];
+    /** One request of a browser that holds `jar`: its cookies ride the request and follow what the response sets and clears. */
+    const ask = async (
+      route: { onRequest: (request: never, response: never) => Promise<void> },
+      jar: Record<string, string>,
+      body: unknown,
+      query: Record<string, unknown> = {}
+    ): Promise<any> => {
+      let sent: any;
+      const response: any = {
+        status: () => response,
+        set: () => response,
+        end: () => undefined,
+        send: (answer: unknown) => {
+          sent = answer;
+        },
+        cookie: (name: string, value: string) => {
+          jar[name] = value;
+          values.push(value);
+        },
+        clearCookie: (name: string) => {
+          delete jar[name];
+        },
+      };
+      const { request } = await createPassportRequest({
+        body,
+        query,
+        headers: {},
+        cookies: { ...jar },
+        socket: { remoteAddress: '198.18.20.9' },
+        app: { get: () => false },
+      });
+      await route.onRequest(request as never, response as never);
+      return sent;
+    };
+    /** One try that began on the page at `landing`, from its start to its finish, for a person whose company proves `email`. */
+    const tried = async (person: string, email: string, landing: string, jar: Record<string, string> = {}) => {
+      const begun = await ask(providerSignIn, jar, { provider: 'google', landing });
+      const answer = await google.sendsBack(begun.address, google.person(person, { email, proven: true }));
+      values.push(answer.state, answer.code);
+      await ask(providerCallbackByQuery, jar, undefined, answer);
+      return await ask(providerSignIn, jar, {});
+    };
+
+    try {
+      const log = await LogCapture.during(async () => {
+        // An account is made at once for a try that began on the sign-up page.
+        expect(await tried('logs-made-person-1', 'Logs-Made-1@Field.Example', '/signup')).toEqual({});
+        // Asked first on the log-in page, and made by the third body.
+        const jar: Record<string, string> = {};
+        expect(await tried('logs-made-person-2', 'logs-made-2@field.example', '/login', jar)).toMatchObject({
+          ending: 'can-create-account',
+        });
+        expect(await ask(providerSignIn, jar, { create: true })).toEqual({});
+        // A sign-up the check refuses, one it drops, and one whose rule rejects in words that name the address.
+        expect(await tried('logs-made-person-3', 'logs-made-refused@field.example', '/signup')).toEqual({
+          error: expect.any(String),
+        });
+        expect(await tried('logs-made-person-4', 'logs-made-dropped@field.example', '/signup')).toMatchObject({
+          ending: 'did-not-finish',
+        });
+        expect(await tried('logs-made-person-5', 'logs-made-raised@field.example', '/signup')).toMatchObject({
+          ending: 'no-account',
+        });
+        // A third body from a browser that holds nothing that was kept.
+        expect(await ask(providerSignIn, {}, { create: true })).toEqual({ ending: 'did-not-finish' });
+      });
+
+      // The two accounts that were made: each is one line that names it by its digest.
+      for (const address of ['logs-made-1@field.example', 'logs-made-2@field.example']) {
+        expect(await getDbAsSystem().get(tables.User, { email: address })).toBeDefined();
+        expect(log.linesContaining('Created user').linesContaining(digests.account(address)).lines).toHaveLength(1);
+      }
+      // The try that was asked first, the refusal, the drop, and the third body with nothing kept.
+      const plain = (text: string) => text.replace(new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g'), '');
+      const refusals = log.linesContaining('Sign-in refused').lines.map(plain);
+      expect(refusals).toHaveLength(4);
+      expect(refusals.every((line) => /reason: '[^']+'/.test(line))).toBe(true);
+      const failures = log.linesContaining('Sign-in failed').lines.map(plain);
+      expect(failures).toHaveLength(1);
+      expect(failures[0]).toMatch(/reason: '[^']+'/);
+
+      expect(log.addresses).toEqual([]);
+      for (const never of ['logs-made-person', 'raised for', 'logs-made-refused', 'logs-made-dropped']) {
+        expect(log.text).not.toContain(never);
+      }
+      expect(values.length).toBeGreaterThan(15);
+      for (const value of values) {
+        log.expectFreeOf(value);
+      }
+    } finally {
+      PlayedSignInCompany.stop();
+      cache['@proteinjs/user-server/EnabledSignInMethods'] = [];
+      cache['@proteinjs/user-server/DefaultSignupGuard'] = [];
+      cache['@proteinjs/user-server/DefaultInviteConfigFactory'] = inviteRule;
     }
   });
 

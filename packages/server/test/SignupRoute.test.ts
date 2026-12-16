@@ -60,6 +60,8 @@ import { EmailVerificationToken } from '../src/authentication/EmailVerificationT
 import { MailedTokenValue } from '../src/authentication/MailedTokenValue';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { PasswordSession } from '../src/authentication/PasswordSession';
+import { UserPasskeys } from '../src/authentication/passkeys/UserPasskeys';
+import { LinkedIdentities } from '../src/authentication/providers/LinkedIdentities';
 import { signup } from '../src/routes/signup';
 import { EMAIL_VERIFICATION_RESEND_GAP_MINUTES, Signup } from '../src/services/Signup';
 import { UserPresence } from '../src/services/UserPresence';
@@ -173,6 +175,28 @@ const admitsACallForSignedInPeople = (): boolean =>
 const CONFIRMATION_MAIL_TEXT = new RegExp(
   `^Confirm: ${CONFIRMATION_MAIL.linkBase.replace(/[.]/g, '\\.')}${uiRoutes.account.verifyEmail}\\?token=[0-9a-f]{64}$`
 );
+
+/** What an earlier try may have left on an account beside its password: a tie to a sign-in with a company, and a passkey. */
+const leaveATieAndAPasskey = async (userId: string) => {
+  expect(await new LinkedIdentities().tie(userId, { provider: 'google', subject: `left-on-${userId}` })).toBe(true);
+  await getDbAsSystem().insert(tables.UserPasskey, {
+    scope: userId,
+    credentialId: `left-on-${userId}`,
+    publicKey: 'bGVmdC1vbi1hbi1hY2NvdW50',
+    counter: 0,
+    transports: ['internal'],
+    aaguid: '00000000-0000-0000-0000-000000000000',
+    deviceType: 'singleDevice',
+    backedUp: false,
+    name: 'Passkey',
+  });
+};
+
+/** How many ties to a sign-in with a company, and how many passkeys, an account holds. */
+const tiesAndPasskeysOf = async (userId: string) => ({
+  ties: (await new LinkedIdentities().providersOf(userId)).length,
+  passkeys: (await getDbAsSystem().query(tables.UserPasskey, { scope: userId })).length,
+});
 
 /** Moves an account's last link back past the gap between two mails. */
 const ageLastLink = async (email: string) => {
@@ -681,10 +705,11 @@ describe('signup route — auto-login after signup', () => {
       expect(plain.text).toMatch(new RegExp(`${uiRoutes.account.verifyEmail}\\?token=[0-9a-f]{64}`));
     });
 
-    it('a sign-up for an address held by a waiting account starts it over: the new password logs in, the old does not, a session made before it is ended; a second one inside five minutes sends no second mail', async () => {
+    it('a sign-up for an address held by a waiting account starts it over: the new password logs in, the old does not, a session made before it is ended, and no tie to a sign-in with a company and no passkey of the earlier try stays on it; a second one inside five minutes sends no second mail; and where a removal fails the start-over fails, and the account is as it was', async () => {
       const db = getDbAsSystem();
       await invokeSignup({ email: 'start.over@test.local', password: 'pw-first-1' });
       const first = await getUserRow('start.over@test.local');
+      await leaveATieAndAPasskey(first!.id);
       // A session of the first sign-up, as the session store keeps one; and another account's.
       const expires = moment().add(1, 'day').toDate();
       await db.insert(tables.Session, {
@@ -713,6 +738,15 @@ describe('signup route — auto-login after signup', () => {
       expect(await authenticate('start.over@test.local', 'pw-first-1')).not.toBe(true);
       expect(await db.get(tables.Session, { sessionId: 'the-first-sign-ups-session' })).toBeUndefined();
       expect(await db.get(tables.Session, { sessionId: 'another-accounts-session' })).toBeDefined();
+      // The earlier try's tie and passkey are gone, and the removal of the passkey is on the account's trail, as its own act.
+      expect(await tiesAndPasskeysOf(first!.id)).toEqual({ ties: 0, passkeys: 0 });
+      expect(
+        (await db.query(tables.UserAccountEvent, { target: first!.id })).map((event) => [
+          event.actor,
+          event.field,
+          event.value,
+        ])
+      ).toEqual([[first!.id, 'passkeys', 'reset']]);
       // One link at each: the first sign-up's, and the start-over's, which replaces it.
       expect(sendEmail).toHaveBeenCalledTimes(2);
       expect(sendEmail.mock.calls[1][0]).toMatchObject({
@@ -732,6 +766,21 @@ describe('signup route — auto-login after signup', () => {
       expect((await getUserRow('start.over@test.local'))!.emailVerificationToken).toBe(
         startedOver!.emailVerificationToken
       );
+
+      // A removal that fails fails the start-over: no session is made, and the account is as it
+      // was, with its password, its tie and its passkey.
+      await leaveATieAndAPasskey(first!.id);
+      const asItWas = await getUserRow('start.over@test.local');
+      const removal = jest.spyOn(UserPasskeys.prototype, 'removeAllIn').mockRejectedValueOnce(new Error('not removed'));
+      const failed = await invokeSignup({ email: 'start.over@test.local', password: 'pw-fourth-4' }).finally(() =>
+        removal.mockRestore()
+      );
+
+      expect(failed.loggedInAs).toBeUndefined();
+      expect(failed.sessionEvents).toEqual([]);
+      expect(await getUserRow('start.over@test.local')).toEqual(asItWas);
+      expect(await authenticate('start.over@test.local', 'pw-third-3')).toBe(true);
+      expect(await tiesAndPasskeysOf(first!.id)).toEqual({ ties: 1, passkeys: 1 });
     });
 
     it('an insert that loses the race for a new address starts the waiting account over and mails no You already have an account', async () => {
@@ -836,10 +885,11 @@ describe('signup route — auto-login after signup', () => {
       expect(await authenticate('sent.twice@test.local', 'pw-same-1')).toBe(true);
     });
 
-    it("an address confirmed while a sign-up for it is still at work is answered as an account's address is: the account keeps its password and its sessions, and the sign-up ends with no session", async () => {
+    it("an address confirmed while a sign-up for it is still at work is answered as an account's address is: the account keeps its password, its sessions, its tie to a sign-in with a company and its passkey, and the sign-up ends with no session", async () => {
       const db = getDbAsSystem();
       await invokeSignup({ email: 'confirmed.meanwhile@test.local', password: 'pw-first-1' });
       const waiting = await getUserRow('confirmed.meanwhile@test.local');
+      await leaveATieAndAPasskey(waiting!.id);
       const token = /token=([0-9a-f]{64})$/.exec(sendEmail.mock.calls[0][0].text)![1];
       await db.insert(tables.Session, {
         sessionId: 'a-session-of-the-confirmed-account',
@@ -882,6 +932,7 @@ describe('signup route — auto-login after signup', () => {
         expect(await authenticate('confirmed.meanwhile@test.local', 'pw-first-1')).toBe(true);
         expect(await authenticate('confirmed.meanwhile@test.local', 'pw-second-2')).not.toBe(true);
         expect(await db.get(tables.Session, { sessionId: 'a-session-of-the-confirmed-account' })).toBeDefined();
+        expect(await tiesAndPasskeysOf(waiting!.id)).toEqual({ ties: 1, passkeys: 1 });
         expect(await authenticate('another.waiting@test.local', 'pw-other-9')).toBe(true);
         // The one mail is the one any address that has an account is sent.
         expect(sendEmail).toHaveBeenCalledTimes(1);

@@ -50,6 +50,9 @@ export type PasskeyEnrollment = { passkey: UserPasskey } | { refused: 'not-first
  * act that rolled back mails nothing, a mail that cannot be sent undoes nothing, and a mail
  * transport that hangs holds no act's answer. One act is not told: a reset the account's own act
  * brought with it (`removeAll` with `tell: false`), whose audit row is its whole record.
+ *
+ * A reset that is one part of a wider act joins that act's own transaction (`removeAllIn`): the rows
+ * and the audit row are written there, and the sessions that act ends are its own to end.
  */
 export class UserPasskeys {
   /** The transports of a roaming security key: a passkey that reports only these is named for what it is. */
@@ -186,17 +189,35 @@ export class UserPasskeys {
     actor: string,
     options: { tell: boolean } = { tell: true }
   ): Promise<number> {
-    const db = getDbAsSystem();
-    return await db.runTransaction(async () => {
-      const removed = await db.delete(tables.UserPasskey, this.ofAccount(account.id));
+    return await getDbAsSystem().runTransaction(async () => {
+      const removed = await this.removeAllIn(account, actor);
       if (removed === 0) {
         return 0;
       }
 
       await new AccountSessions().endAll(account.email);
-      await this.record('reset', actor, account.id, options.tell);
+      if (options.tell) {
+        await this.tellOnceCommitted(account.id, 'reset');
+      }
       return removed;
     });
+  }
+
+  /**
+   * The rows of a reset, FOR A CALLER WHOSE OWN TRANSACTION THESE WRITES JOIN and whose own act ends
+   * the account's sessions (a sign-up that starts a waiting account over, `Signup.createAccount`):
+   * every passkey of the account is deleted and, where one was, the audit row names the actor and the
+   * account. It opens no transaction, ends no session and starts no mail: each is its caller's.
+   * Resolves to the number of passkeys removed; an account that has none is left as it is, with no
+   * audit row. `removeAll` is this inside a transaction of its own, with the sessions' end and the
+   * mail of a reset.
+   */
+  async removeAllIn(account: PasskeyAccount, actor: string): Promise<number> {
+    const removed = await getDbAsSystem().delete(tables.UserPasskey, this.ofAccount(account.id));
+    if (removed > 0) {
+      await this.record('reset', actor, account.id, false);
+    }
+    return removed;
   }
 
   /**
@@ -246,13 +267,18 @@ export class UserPasskeys {
    * own act. With `tell` false the audit row is the whole record: no mail is started.
    */
   private async record(act: PasskeyChange, actor: string, target: string, tell = true): Promise<void> {
-    const db = getDbAsSystem();
-    await db.insert(tables.UserAccountEvent, { actor, target, field: 'passkeys', value: act });
-    if (!tell) {
-      return;
+    await getDbAsSystem().insert(tables.UserAccountEvent, { actor, target, field: 'passkeys', value: act });
+    if (tell) {
+      await this.tellOnceCommitted(target, act);
     }
+  }
 
-    await db.runAfterCommit(async () => {
+  /**
+   * Start the mail that tells the account `target` of an act on its passkeys, once the transaction
+   * the act is written in has committed, and never before: not awaited, and it never rejects.
+   */
+  private async tellOnceCommitted(target: string, act: PasskeyChange): Promise<void> {
+    await getDbAsSystem().runAfterCommit(async () => {
       void new PasskeyEmails().tell(target, act);
     });
   }

@@ -2,6 +2,8 @@ import { getDbAsSystem } from '@proteinjs/db';
 import { Loadable, SourceRepository } from '@proteinjs/reflection';
 import { Session } from '@proteinjs/server-api';
 import { tables, User, UserAuth } from '@proteinjs/user';
+import { DefaultAdminCredentials } from '../authentication/DefaultAdminCredentials';
+import { SecondFactorGate } from '../authentication/SecondFactorGate';
 
 /** What a product answers about confirming an account's email address. */
 export interface EmailConfirmationConfig {
@@ -28,12 +30,13 @@ export interface DefaultEmailConfirmationConfigFactory extends Loadable {
  *
  * IT IS ASKED OF AN ACCOUNT AS THE ACCOUNT IS MADE, AND OF NO OTHER. An account made unconfirmed where
  * the product asks (a sign-up without an invite) is written as asked (`asksOfNew`, the row's
- * `emailConfirmationAsked`), once, by the one place an account's row is made (`Signup.createAccount`).
+ * `emailConfirmationAsked`) by the one place an account's row is made (`Signup.createAccount`), which
+ * says the mark the same way where it starts a waiting account over.
  * Everything the confirmation changes reads that mark (`isAskedOf`): an account that carries none is
  * never held back, whatever its `emailVerified` says, and its link and its mails are what they are
  * where no product asks. That is every account made before the product asked, and every account made
- * confirmed (an invite's). So a product that begins to ask changes nothing for the accounts it has, and
- * writes nothing on them.
+ * confirmed (an invite's, or one a company proves the address of). So a product that begins to ask
+ * changes nothing for the accounts it has, and writes nothing on them.
  *
  * An account that is asked and whose address is not confirmed is held back: to the server its
  * session is nobody. That is applied in ONE place, the function that answers who a request is
@@ -43,6 +46,12 @@ export interface DefaultEmailConfirmationConfigFactory extends Loadable {
  * What such a session can still reach of its own account goes through `waitingAccount`, and through
  * nothing else: the page's fact (scripts/SignInPageFactsScript), the re-send and the question on coming
  * back (services/Signup). The link's route (routes/verifyEmail) reads the session's address the same way.
+ *
+ * WHETHER AN ACCOUNT WAITS is answered in one place too (`waits`): it is held back, and it is one a
+ * sign-up may start over. Its askers are the session's own read above, the one place an account's
+ * row is made, which starts such an account over (`Signup.createAccount`), and the door of a sign-in
+ * with a company, which meets an address at such an account as an address no account holds
+ * (`ProviderSignIn`). No other place tests it.
  */
 export class EmailConfirmation {
   /** Whether the product asks for the confirmation. */
@@ -75,6 +84,24 @@ export class EmailConfirmation {
   }
 
   /**
+   * Whether `account` waits: it is held back (`holdsBack`), and it is one a sign-up may start over.
+   * All of these hold:
+   * - it is held back;
+   * - it is not deactivated;
+   * - its address is not the built-in default admin's, which holds its address with no row
+   *   (`DefaultAdminCredentials`): a row that carries that address all the same is never started over;
+   * - it need not use a passkey, by the second factor's own rule (`SecondFactorGate.mustUse`).
+   */
+  waits(account: User): boolean {
+    return (
+      this.holdsBack(account) &&
+      account.status !== 'deactivated' &&
+      !DefaultAdminCredentials.is(account.email) &&
+      !new SecondFactorGate().mustUse(account)
+    );
+  }
+
+  /**
    * The address the request's session carries, in lower case as every session is bound
    * (authentication/establishSession), or undefined for a request with no session: a visitor.
    */
@@ -84,8 +111,8 @@ export class EmailConfirmation {
   }
 
   /**
-   * THE SESSION'S WAITING ACCOUNT, READ DIRECTLY: the row of the session's address when that account is
-   * held back and not deactivated, and nothing otherwise. Its session answers as nobody everywhere else,
+   * THE SESSION'S WAITING ACCOUNT, READ DIRECTLY: the row of the session's address when that account
+   * waits (`waits`), and nothing otherwise. Its session answers as nobody everywhere else,
    * so this is the one way its own row is reached; its readers are the three named above and no more.
    * Where no product asks for the confirmation nothing is read, the session included; a request that
    * answered as a signed-in account has no waiting account and costs no read.
@@ -101,7 +128,7 @@ export class EmailConfirmation {
     }
 
     const account = await getDbAsSystem().get(tables.User, { email: address });
-    return account && account.status !== 'deactivated' && this.holdsBack(account) ? account : undefined;
+    return account && this.waits(account) ? account : undefined;
   }
 
   // ── Helpers ────────────────────────────────────────────────────────────────
