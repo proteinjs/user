@@ -533,4 +533,35 @@ describe('auth pages', () => {
       expect([named, slot()]).toEqual([named, NOTHING]);
     }
   });
+
+  it("where the page's fact names every company and the product handed a mark for each, the rows stand at the first paint in the library's order, Apple first, then Google, then Microsoft, whatever order the fact names them in, each with its own mark before words that name its company", () => {
+    const Login = loginPage.component;
+    (globalThis as any).proteinjs = {
+      [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: { signupOpen: true, signInProviders: ['microsoft', 'google', 'apple'] },
+    };
+    // A mark of the test's own making for whichever company is asked for.
+    registered = { ...PRODUCT, signInProviderMark: (company) => () => <svg data-company-mark={company} /> };
+
+    const html = render(<Login urlParams={{}} />);
+    const rows: { way: string; mark: string | undefined; words: string }[] = [];
+    const row = /data-signin-way="([^"]*)"[^>]*>([\s\S]*?)<\/button>/g;
+    for (let match = row.exec(html); match; match = row.exec(html)) {
+      const wordsAt = match[2].indexOf('data-auth-button-words');
+      rows.push({
+        way: match[1],
+        // The mark the row carries before its own words.
+        mark: match[2].slice(0, wordsAt).match(/data-company-mark="([^"]*)"/)?.[1],
+        words: match[2].slice(wordsAt).match(/>([^<]*)</)?.[1] ?? '',
+      });
+    }
+
+    expect(rows.map(({ way, mark }) => [way, mark])).toEqual([
+      ['apple', 'apple'],
+      ['google', 'google'],
+      ['microsoft', 'microsoft'],
+    ]);
+    for (const { way, words } of rows) {
+      expect(words).toContain(SIGN_IN_PROVIDER_NAMES[way as SignInProviderKey]);
+    }
+  });
 });

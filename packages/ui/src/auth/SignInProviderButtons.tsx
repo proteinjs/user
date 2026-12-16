@@ -14,7 +14,7 @@ import { SignInPageFacts } from './SignInPageFacts';
  */
 const WORDS: { or: string; company: Record<SignInProviderKey, string>; passkey: string } = {
   or: 'or',
-  company: { google: 'Continue with Google', microsoft: 'Sign in with Microsoft' },
+  company: { apple: 'Continue with Apple', google: 'Continue with Google', microsoft: 'Sign in with Microsoft' },
   passkey: 'Use face, fingerprint, or PIN',
 };
 
@@ -156,7 +156,9 @@ export function useSignInTries(page: {
  *
  * So a row stands at the first paint or not at all. Where no row stands the part draws nothing and
  * keeps no room. Nothing is asked of a door before a tap. Where more than one row stands, the mark
- * and the words of each take the width of the widest, so the marks stand in one column.
+ * and the words of each take the width of the widest, so the marks stand in one column. Where the
+ * product named the size of a mark (`AuthPageProduct.signInProviderMarkSize`), every row keeps the
+ * room of the largest, so no row's words begin inside a mark and every first letter stays on one edge.
  *
  * A TRY. One page holds one try: while a row's try is out the row shows its busy mark, every other
  * row and the form's own button take no tap, and while the form's own submit is out (`formOut`)
@@ -191,13 +193,13 @@ export const SignInProviderButtons: React.FC<{
   /** A row's try begins: the form takes its own lines away, as the page takes away what it was saying. */
   onTry: () => void;
 }> = ({ tries, destination, formOut, keptForLogInShown, onTry }) => {
-  const [companies] = useState<{ key: SignInProviderKey; mark: ComponentType }[]>(() => {
+  const [companies] = useState<{ key: SignInProviderKey; mark: ComponentType; markSize?: number }[]>(() => {
     const product = AuthPageProducts.registered();
-    const rows: { key: SignInProviderKey; mark: ComponentType }[] = [];
+    const rows: { key: SignInProviderKey; mark: ComponentType; markSize?: number }[] = [];
     for (const key of SignInPageFacts.signInProviders()) {
       const mark = product?.signInProviderMark?.(key);
       if (mark) {
-        rows.push({ key, mark });
+        rows.push({ key, mark, markSize: product?.signInProviderMarkSize?.(key) });
       }
     }
     return rows;
@@ -268,6 +270,10 @@ export const SignInProviderButtons: React.FC<{
   // Where more than one row stands, each keeps the room of the words of them all.
   const words = [...companies.map(({ key }) => WORDS.company[key]), ...(passkeyStands ? [passkey.words] : [])];
   const wordsRoom = words.length > 1 ? words : undefined;
+  // And every row keeps the room of the largest mark the product named a size for, so that no
+  // row's words begin inside a mark and every first letter stays on one edge.
+  const sizes = companies.map(({ markSize }) => markSize).filter((size): size is number => Number.isFinite(size));
+  const marksRoom = sizes.length > 0 ? Math.max(...sizes) : undefined;
 
   return (
     <Box data-signin-slot='' sx={{ mt: '22px' }}>
@@ -289,6 +295,7 @@ export const SignInProviderButtons: React.FC<{
               ownColors={COMPANY_COLORS}
               mark={mark}
               wordsRoom={wordsRoom}
+              marksRoom={marksRoom}
               busy={tries.out === key}
               disabled={formOut || !!tries.out}
               onClick={() => onCompany(key)}
@@ -304,6 +311,7 @@ export const SignInProviderButtons: React.FC<{
               outlined
               mark={passkey.mark}
               wordsRoom={wordsRoom}
+              marksRoom={marksRoom}
               busy={tries.out === PASSKEY}
               disabled={formOut || !!tries.out}
               onClick={onPasskey}

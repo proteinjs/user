@@ -1,6 +1,7 @@
-import { createHash, randomBytes } from 'crypto';
-import { exportJWK, generateKeyPair, SignJWT } from 'jose';
+import { createHash, generateKeyPairSync, KeyObject, randomBytes } from 'crypto';
+import { exportJWK, generateKeyPair, jwtVerify, SignJWT } from 'jose';
 import { SignInProviderKey } from '@proteinjs/user';
+import { SignInProviderClient } from '../src/authentication/EnabledSignInMethods';
 
 type Claims = Record<string, unknown>;
 
@@ -14,32 +15,55 @@ type IssuedCode = { signedAnswer: string; challenge: string | null; returnAddres
  * kept. It signs its answers with a key the suite makes, publishes the public half at its keys
  * address, and exchanges a code for the signed answer at its token address as a company does: once,
  * for this site's client and its secret, for the return address the try named, and only where the
- * code verifier it is handed is the one the try's address carried the challenge of. Every `fetch`
- * of the suite is answered here while companies are played (`play`): no case opens a socket.
+ * code verifier it is handed is the one the try's address carried the challenge of; where the
+ * address carried no challenge, only where it is handed no verifier. Every `fetch` of the suite is
+ * answered here while companies are played (`play`): no case opens a socket.
+ *
+ * APPLE IS PLAYED AS APPLE STANDS: this site's client there holds a signing key and no fixed
+ * secret, made in the suite's own run, and its token address takes a secret only where it is a
+ * token signed with that key, for Apple's own audience, by this site's signer for this site's client.
  */
 export class PlayedSignInCompany {
   /** This site's own address, as the product declares it. */
   static readonly SITE = 'https://site.test';
   /** A tenant of work accounts, for a company whose answers name one. */
   static readonly WORK_TENANT = 'aaaabbbb-0000-4ccc-8111-dddd2222eeee';
+  /** The audience a secret signed for Apple names. */
+  private static readonly APPLE = 'https://appleid.apple.com';
 
   private static playing: PlayedSignInCompany[] = [];
   private static fetching?: jest.SpyInstance;
 
-  /** This site's client at the company. */
-  readonly client: { clientId: string; clientSecret: string };
+  /** This site's client at the company, as a product hands it. */
+  readonly client: SignInProviderClient;
   /** The company's three addresses, on this machine. */
   readonly addresses: { authorization: string; token: string; keys: string };
   /** What the company's token address was asked, in order: the form of each exchange. */
   readonly exchanges: Record<string, string>[] = [];
   private readonly issued = new Map<string, IssuedCode>();
+  /** The public half of the key this site's client signs its secret with, for a company that takes a signed one. */
+  private readonly secretsPublicHalf?: KeyObject;
   private published: Record<string, unknown> = {};
   private sign: (claims: Claims) => Promise<string> = async () => {
     throw new Error('the company is not played yet');
   };
 
   constructor(readonly provider: SignInProviderKey) {
-    this.client = { clientId: `this-site-at-${provider}`, clientSecret: `the-suite's-secret-at-${provider}` };
+    const clientId = `this-site-at-${provider}`;
+    if (provider === 'apple') {
+      const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+      this.secretsPublicHalf = publicKey;
+      this.client = {
+        clientId,
+        signingKey: {
+          keyId: 'the-suites-key-id',
+          signerId: 'the-suites-signer-id',
+          key: privateKey.export({ type: 'pkcs8', format: 'pem' }) as string,
+        },
+      };
+    } else {
+      this.client = { clientId, clientSecret: `the-suite's-secret-at-${provider}` };
+    }
     this.addresses = {
       authorization: `http://127.0.0.1:1/${provider}/authorize`,
       token: `http://127.0.0.1:1/${provider}/token`,
@@ -81,7 +105,8 @@ export class PlayedSignInCompany {
    * What the company says of a person in its signed answer: its id for them (`sub`), and an email
    * address where one is named. `proven` has the company stand behind that address by its own rule
    * (an organization it hosts; a member of a work tenant with the company's own word on the
-   * address); without it the address is shared and not proven.
+   * address; the company's word that it verified the address); without it the address is shared
+   * and not proven.
    */
   person(sub: string, shares: { email?: string; proven?: boolean } = {}): Claims {
     const { email, proven } = shares;
@@ -92,6 +117,9 @@ export class PlayedSignInCompany {
       return proven
         ? { sub, email, email_verified: true, hd: email.split('@')[1].toLowerCase() }
         : { sub, email, email_verified: true };
+    }
+    if (this.provider === 'apple') {
+      return proven ? { sub, email, email_verified: true } : { sub, email, email_verified: false };
     }
     return proven ? { sub, email, xms_edov: true, acct: 0 } : { sub, email };
   }
@@ -111,11 +139,13 @@ export class PlayedSignInCompany {
     const asked = new URL(address).searchParams;
     const now = Math.floor(Date.now() / 1000);
     const tenant = PlayedSignInCompany.WORK_TENANT;
+    const issuers: Record<SignInProviderKey, string> = {
+      apple: PlayedSignInCompany.APPLE,
+      google: 'https://accounts.google.com',
+      microsoft: `https://login.microsoftonline.com/${tenant}/v2.0`,
+    };
     const signedAnswer = await this.sign({
-      iss:
-        this.provider === 'microsoft'
-          ? `https://login.microsoftonline.com/${tenant}/v2.0`
-          : 'https://accounts.google.com',
+      iss: issuers[this.provider],
       aud: asked.get('client_id'),
       iat: now,
       exp: now + 300,
@@ -154,11 +184,11 @@ export class PlayedSignInCompany {
 
     return address === company.addresses.keys
       ? new Response(JSON.stringify({ keys: [company.published] }), { status: 200 })
-      : company.exchange(init);
+      : await company.exchange(init);
   }
 
   /** The token address: a code is exchanged once, by this site's client, for the try it was issued to. */
-  private exchange(init: RequestInit): Response {
+  private async exchange(init: RequestInit): Promise<Response> {
     const form: Record<string, string> = {};
     new URLSearchParams(typeof init.body === 'string' ? init.body : '').forEach((value, name) => (form[name] = value));
     this.exchanges.push(form);
@@ -174,11 +204,40 @@ export class PlayedSignInCompany {
       issued !== undefined &&
       form.grant_type === 'authorization_code' &&
       form.client_id === this.client.clientId &&
-      form.client_secret === this.client.clientSecret &&
+      (await this.takesSecret(form.client_secret)) &&
       form.redirect_uri === issued.returnAddress &&
-      challenge === issued.challenge;
+      // A try whose address carried no challenge is exchanged with no verifier, and with none only.
+      (issued.challenge === null ? form.code_verifier === undefined : challenge === issued.challenge);
     return taken
       ? new Response(JSON.stringify({ id_token: issued.signedAnswer, access_token: 'never-read' }), { status: 200 })
       : new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 });
+  }
+
+  /**
+   * Whether `secret` is the one this site's client proves itself with here: the fixed secret the
+   * suite gave the client, as it is; or, for a client that signs its secret, a token signed with
+   * that client's key with ES256, by this site's signer, for this site's client and the company's
+   * own audience, with the key's id in its head, that says when it was made and when it ends.
+   */
+  private async takesSecret(secret: string | undefined): Promise<boolean> {
+    if (!('signingKey' in this.client)) {
+      return secret === this.client.clientSecret;
+    }
+    if (secret === undefined || !this.secretsPublicHalf) {
+      return false;
+    }
+
+    try {
+      const { protectedHeader } = await jwtVerify(secret, this.secretsPublicHalf, {
+        algorithms: ['ES256'],
+        issuer: this.client.signingKey.signerId,
+        subject: this.client.clientId,
+        audience: PlayedSignInCompany.APPLE,
+        requiredClaims: ['iat', 'exp'],
+      });
+      return protectedHeader.kid === this.client.signingKey.keyId;
+    } catch {
+      return false;
+    }
   }
 }

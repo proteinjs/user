@@ -1,13 +1,11 @@
+import type { SignInProviderClient } from '../EnabledSignInMethods';
 import { ProvenIdentity, SignedAnswerClaims, SigningKeyEntry, SignInProvider } from './SignInProvider';
-
-/** This site's client at a company: its id there, and the secret the company gave it. */
-export type SignInClient = { id: string; secret: string };
 
 /** What a try came back from a company with, and what the try kept for its return. */
 export type ReturnedTry = {
   /** The code the company answered the try with. */
   code: string;
-  /** The try's code verifier. */
+  /** The try's code verifier: handed to the company only where its address for the try carried the challenge. */
   codeVerifier: string;
   /** The try's nonce, which the company's signed answer must repeat. */
   nonce: string;
@@ -31,9 +29,19 @@ type RemoteKeys = ReturnType<TokenLibrary['createRemoteJWKSet']>;
  * is checked against the company's description (`SignInProvider`) alone. What it answers is what
  * the company proved of a person, or that the answer was refused.
  *
- * The library is imported INSIDE the method that uses it: it is published as an ES module only,
+ * The library is imported INSIDE each method that uses it: it is published as an ES module only,
  * this package is loaded by processes and suites that never sign in with a company, and none of
  * them should load it.
+ *
+ * WHAT THIS SITE'S CLIENT PROVES ITSELF WITH at the exchange is the product's to hand, whole, in
+ * one of two kinds (`secretOf`). A client that holds the secret its company gave it sends that
+ * secret as it is, to every company. A client that holds a signing key has a secret minted here
+ * for that ONE use, only for a company whose description names the audience of a signed secret.
+ * A minted secret is a token signed with ES256 and nothing else: the key's id in its head, and in
+ * its claims the signer's id as its issuer, the client's id as its subject, the company's own
+ * audience, the time it was made and its end, five minutes on. The key is read as a key here, at
+ * the mint, from the text the product handed. Neither the key nor a minted secret is kept, and
+ * neither reaches a caller, a log line or an error's words.
  *
  * The check asks, every time, whatever the answer says of itself:
  * - who signed it: one of the company's published keys, fetched and renewed by the library's own
@@ -48,18 +56,21 @@ type RemoteKeys = ReturnType<TokenLibrary['createRemoteJWKSet']>;
  * The library is asked for everything it has an option for. Written here is only what it has
  * none for: the single audience, the nonce, and the issuer of the key.
  *
- * The exchange is one POST with a limit of ten seconds that follows no redirect. From what comes
- * back only the signed answer is read: any other token there is never held, written or used.
- * Every address called is https, or stands on a loopback host.
+ * The exchange is one POST with a limit of ten seconds that follows no redirect. It hands the
+ * company the try's code verifier only where the company's address for the try carried the
+ * challenge of it. From what comes back only the signed answer is read: any other token there is
+ * never held, written or used. Every address called is https, or stands on a loopback host.
  *
  * It raises one thing: a token library that cannot be loaded. That is a fault of the deployment
  * and not of an answer, so it is not answered as a refusal. Everything else is a verdict, and a
  * refusal carries a reason from the closed list below: nothing of the answer, of the company's
- * words or of what the library raised about an answer reaches a caller or a log line from here.
+ * words, of a key or of what the library raised about an answer or at a mint reaches a caller or
+ * a log line from here.
  */
 export class IdTokenVerifier {
   static readonly REFUSALS = {
     address: 'an address of the company may not be called',
+    secret: 'the secret of this site at the company could not be made',
     exchange: 'the exchange was refused',
     unreachable: 'the exchange could not be completed',
     noAnswer: 'the exchange handed back no signed answer',
@@ -78,6 +89,10 @@ export class IdTokenVerifier {
   private static readonly EXCHANGE_LIMIT_MS = 10_000;
   /** How far a clock may be off when an answer's time is read. */
   private static readonly CLOCK_TOLERANCE_SECONDS = 60;
+  /** The one algorithm a secret is minted with. */
+  private static readonly MINT_ALGORITHM = 'ES256';
+  /** How long a minted secret lives. */
+  private static readonly MINTED_SECRET_LIFE_SECONDS = 300;
   private static readonly LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
   /** The library's remote key set for each keys address, kept for the life of the process: its cache is the keys' cache. */
   private static readonly KEY_SETS = new Map<string, RemoteKeys>();
@@ -85,29 +100,99 @@ export class IdTokenVerifier {
   /**
    * Exchange the code a try came back with for the company's signed answer, and check the answer.
    * `provider` is the description of the company the try was begun with, and `client` this site's
-   * client there.
+   * client there, as the product handed it.
    */
-  async exchange(provider: SignInProvider, client: SignInClient, returned: ReturnedTry): Promise<SignedAnswerVerdict> {
+  async exchange(
+    provider: SignInProvider,
+    client: SignInProviderClient,
+    returned: ReturnedTry
+  ): Promise<SignedAnswerVerdict> {
     const tokenAddress = IdTokenVerifier.callable(provider.endpoints.token);
     const keysAddress = IdTokenVerifier.callable(provider.endpoints.keys);
     if (!tokenAddress || !keysAddress) {
       return IdTokenVerifier.refused(IdTokenVerifier.REFUSALS.address);
     }
 
-    const exchanged = await this.signedAnswer(tokenAddress, client, returned);
+    const secret = await this.secretOf(provider, client);
+    if (secret === undefined) {
+      return IdTokenVerifier.refused(IdTokenVerifier.REFUSALS.secret);
+    }
+
+    const exchanged = await this.signedAnswer(tokenAddress, provider, client.clientId, secret, returned);
     if ('reason' in exchanged) {
       return IdTokenVerifier.refused(exchanged.reason);
     }
 
-    return await this.check(provider, keysAddress, client.id, exchanged.signedAnswer, returned.nonce);
+    return await this.check(provider, keysAddress, client.clientId, exchanged.signedAnswer, returned.nonce);
   }
 
-  /** The one POST of the exchange. Only the signed answer is read from what comes back. */
+  /**
+   * What this site's client proves itself with at the company, for ONE use, by the kind of client
+   * the product handed. A client that holds the secret its company gave it: that secret, as it
+   * is, at every company. A client that holds a signing key: a secret minted here from that key,
+   * only for a company whose description names the audience of a signed secret. Undefined where
+   * a client holds a signing key for a company that names no such audience, where a part of the
+   * key's facts is not a text, where the key cannot be read as a key, and where the library fails
+   * at the signing: nothing of the key and nothing the library raised leaves this method.
+   */
+  private async secretOf(provider: SignInProvider, client: SignInProviderClient): Promise<string | undefined> {
+    const signingKey = SignInProvider.signingKeyOf(client);
+    if (signingKey === undefined) {
+      return 'clientSecret' in client ? client.clientSecret : undefined;
+    }
+
+    const audience = provider.signedSecretAudience;
+    if (audience === undefined) {
+      return undefined;
+    }
+
+    const { keyId, signerId, key } = signingKey;
+    const { clientId } = client;
+    if (
+      !IdTokenVerifier.isText(clientId) ||
+      !IdTokenVerifier.isText(keyId) ||
+      !IdTokenVerifier.isText(signerId) ||
+      !IdTokenVerifier.isText(key)
+    ) {
+      return undefined;
+    }
+
+    // The one thing raised: where the library cannot be loaded, no secret can be made at all.
+    const jose = await import('jose');
+    try {
+      const madeAt = Math.floor(Date.now() / 1000);
+      return await new jose.SignJWT({})
+        .setProtectedHeader({ alg: IdTokenVerifier.MINT_ALGORITHM, kid: keyId })
+        .setIssuer(signerId)
+        .setSubject(clientId)
+        .setAudience(audience)
+        .setIssuedAt(madeAt)
+        .setExpirationTime(madeAt + IdTokenVerifier.MINTED_SECRET_LIFE_SECONDS)
+        .sign(await jose.importPKCS8(key, IdTokenVerifier.MINT_ALGORITHM));
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * The one POST of the exchange. The try's code verifier rides it only where the company's
+   * address for the try carried its challenge. Only the signed answer is read from what comes back.
+   */
   private async signedAnswer(
     tokenAddress: URL,
-    client: SignInClient,
+    provider: SignInProvider,
+    clientId: string,
+    secret: string,
     returned: ReturnedTry
   ): Promise<{ signedAnswer: string } | { reason: SignedAnswerRefusal }> {
+    const posted = new URLSearchParams({ grant_type: 'authorization_code', code: returned.code });
+    if (provider.carriesCodeChallenge) {
+      posted.set('code_verifier', returned.codeVerifier);
+    }
+    posted.set('redirect_uri', returned.returnAddress);
+    posted.set('client_id', clientId);
+    posted.set('client_secret', secret);
+
     const limit = new AbortController();
     const timer = setTimeout(() => limit.abort(), IdTokenVerifier.EXCHANGE_LIMIT_MS);
     try {
@@ -116,14 +201,7 @@ export class IdTokenVerifier {
         redirect: 'manual',
         signal: limit.signal,
         headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          grant_type: 'authorization_code',
-          code: returned.code,
-          code_verifier: returned.codeVerifier,
-          redirect_uri: returned.returnAddress,
-          client_id: client.id,
-          client_secret: client.secret,
-        }).toString(),
+        body: posted.toString(),
       });
       if (response.status !== 200) {
         return { reason: IdTokenVerifier.REFUSALS.exchange };
@@ -187,6 +265,11 @@ export class IdTokenVerifier {
 
   private static refused(reason: SignedAnswerRefusal): SignedAnswerVerdict {
     return { verified: false, reason };
+  }
+
+  /** Whether `value` is a text that is not empty. */
+  private static isText(value: unknown): value is string {
+    return typeof value === 'string' && value.length > 0;
   }
 
   /** An address this class may call: https, or http on a loopback host. Undefined for any other. */

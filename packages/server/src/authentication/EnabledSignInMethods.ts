@@ -1,11 +1,29 @@
+import { Logger } from '@proteinjs/logger';
 import { Loadable, SourceRepository } from '@proteinjs/reflection';
 import { SIGN_IN_PROVIDER_KEYS, SignInProviderKey } from '@proteinjs/user';
+import { SignInProviderDescriptions } from './providers/SignInProviderDescriptions';
 
-/** This site's client at a company: the id the company knows the site by, and the secret the site proves itself with there. */
-export type SignInProviderClient = {
-  clientId: string;
-  clientSecret: string;
+/**
+ * The key a client's secret is signed with at each use: the key's own id, the id the company
+ * knows the signer by, and the private key itself as text (PKCS #8 in PEM form, as a downloaded
+ * key file holds it). A product hands the text as it read it and parses nothing: the library reads
+ * it as a key only where it signs with it, and holds it nowhere else.
+ */
+export type SignInProviderSigningKey = {
+  keyId: string;
+  signerId: string;
+  key: string;
 };
+
+/**
+ * This site's client at a company: the id the company knows the site by, and what the site proves
+ * itself with there. It is one of two kinds. One holds the secret the company gave the site, which
+ * is sent as it is: every company takes it. The other holds a key, with which a secret is signed
+ * at each use: a company takes it only where its description says how such a secret is made.
+ */
+export type SignInProviderClient =
+  | { clientId: string; clientSecret: string }
+  | { clientId: string; signingKey: SignInProviderSigningKey };
 
 /**
  * The three addresses a sign-in at a company is made at: where the browser is sent, where the code
@@ -19,6 +37,10 @@ export type SignInProviderAddresses = {
 
 /** What a product hands for one company that is on. */
 export type EnabledSignInProvider = {
+  /**
+   * This site's client at the company, of a kind that company takes. A client of a kind it does
+   * not take is not taken, and the company is then not on here.
+   */
   client: SignInProviderClient;
   /**
    * Only for a development provider, one that plays the company on the machine the server runs on:
@@ -89,11 +111,14 @@ export interface EnabledSignInMethods extends Loadable {
  * Which companies are on is read through two narrow readers over the one answer: the keys alone
  * (`providerKeys`), which is all a page is told, and what a sign-in at one company is made with
  * (`provider`), which is asked where such a sign-in is made and nowhere else. So what writes a
- * page never holds a client's secret.
+ * page never holds a client's secret or its signing key.
  */
 export class SignInMethods {
   /** The hosts that are this machine itself, as an address names them. */
   private static readonly LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+  private static readonly LOGGER = new Logger({ name: 'signInMethods' });
+  /** The companies said to be off for the kind of client handed, so that each is said once while it stays so. */
+  private static readonly SAID_OFF = new Set<SignInProviderKey>();
 
   /** Whether passkeys are on for every account. */
   async passkeysForEveryone(): Promise<boolean> {
@@ -124,7 +149,8 @@ export class SignInMethods {
    * The companies that are on, as the library takes the product's answer, in ONE place:
    * - only a company the library knows, in the library's order;
    * - no company where this site's own address is not taken (`siteOrigin`);
-   * - not a company whose handed addresses are not all taken (`allOnLoopback`).
+   * - not a company whose handed addresses are not all taken (`allOnLoopback`);
+   * - not a company whose handed client is of a kind the company does not take (`ofAKindTaken`).
    */
   private async providersOn(): Promise<SignInProviderHere[]> {
     const registered = SignInMethods.registered();
@@ -138,6 +164,9 @@ export class SignInMethods {
     for (const key of SIGN_IN_PROVIDER_KEYS) {
       const handed = answered.providers[key];
       if (!handed || (handed.addresses && !SignInMethods.allOnLoopback(handed.addresses))) {
+        continue;
+      }
+      if (!SignInMethods.ofAKindTaken(key, handed.client)) {
         continue;
       }
 
@@ -154,6 +183,28 @@ export class SignInMethods {
   /** The product's registration, or undefined when it made none. */
   private static registered(): EnabledSignInMethods | undefined {
     return SourceRepository.get().object<EnabledSignInMethods>('@proteinjs/user-server/EnabledSignInMethods');
+  }
+
+  /**
+   * Whether `client` is of a kind the company `key` takes, by that company's description
+   * (`SignInProvider.takes`). A client of a kind it does not take leaves the company off here, which
+   * is said on one error line that holds the company's key and nothing of the client: once, until
+   * the company is handed a kind it takes again.
+   */
+  private static ofAKindTaken(key: SignInProviderKey, client: SignInProviderClient): boolean {
+    if (SignInProviderDescriptions.of(key).takes(client)) {
+      SignInMethods.SAID_OFF.delete(key);
+      return true;
+    }
+
+    if (!SignInMethods.SAID_OFF.has(key)) {
+      SignInMethods.SAID_OFF.add(key);
+      SignInMethods.LOGGER.error({
+        message: 'A company is not on here: the client handed for it is of a kind the company does not take',
+        obj: { provider: key },
+      });
+    }
+    return false;
   }
 
   /** The origin of this site's own address where it is https, or http on a loopback host; undefined for any other. */

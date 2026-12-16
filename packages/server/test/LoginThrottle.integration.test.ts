@@ -2509,6 +2509,7 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
   describe('the routes of a sign-in at a company: the start, the callback and the finish', () => {
     const google = new PlayedSignInCompany('google');
     const microsoft = new PlayedSignInCompany('microsoft');
+    const apple = new PlayedSignInCompany('apple');
     const LOG_IN = `/${uiRoutes.auth.login}`;
     /** The log-in page's own address with the mark of a return in its query, and nothing else. */
     const RETURNED = `${LOG_IN}?${PROVIDER_RETURN_MARK}`;
@@ -2580,7 +2581,7 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
       company: PlayedSignInCompany,
       answer: Record<string, unknown>,
       jar: CookieJar
-    ) => (company.provider === 'microsoft' ? await byForm(ip, answer, jar) : await byQuery(ip, answer, jar));
+    ) => (company.provider === 'google' ? await byQuery(ip, answer, jar) : await byForm(ip, answer, jar));
     /** The finish: what the page posts once it is back from the company. */
     const finish = async (ip: string, jar: CookieJar, body: unknown = {}) =>
       await post(ip, body, jar, {}, providerSignIn);
@@ -2653,7 +2654,7 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
     };
 
     beforeAll(async () => {
-      await PlayedSignInCompany.play(google, microsoft);
+      await PlayedSignInCompany.play(google, microsoft, apple);
       turnCompaniesOn();
       objectCache()[AUTHENTICATED_USER_REPO_KEY] = [new UserRepo()];
       nobodySignedIn();
@@ -3415,6 +3416,78 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
       sentOn(early.answered, RETURNED);
       expect(early.answered.cookies).toEqual([]);
       expect(early.errors.filter((line) => line.includes('Sign-in failed'))).toHaveLength(1);
+    });
+
+    it('a person who signs in with Apple, whose answer comes back as a posted form, is signed in to the account that holds the email Apple proves, and by the tie from then on; the same answer carried back in the address is a try that did not finish; and Apple’s own word of a person who cancelled is answered as that ending, with no session and nothing kept', async () => {
+      objectCache()[SIGN_IN_METHODS_KEY] = [PlayedSignInCompany.on(google, microsoft, apple)];
+      try {
+        const nora = await account('door-apple@field.example');
+        const sub = 'door-apple-person-1';
+        const stateOf = (address: string) => new URL(address).searchParams.get('state');
+        const tiesBefore = (await tiesAsTheyStand()).map((tie) => tie.id);
+        const written = async () =>
+          (await tiesAsTheyStand())
+            .filter((tie) => !tiesBefore.includes(tie.id))
+            .map((tie) => ({ account: tie.account, provider: tie.provider, subject: tie.subject }));
+        const keptBefore = (await keptRows()).length;
+
+        // The first answer, as Apple posts one: the value it carried and the code, with a field of
+        // its own beside them. The account that holds the address Apple proves is signed in and tied.
+        const first = await begin('198.20.10.1', apple);
+        const firstAnswer = await apple.sendsBack(
+          first.address,
+          apple.person(sub, { email: nora.email, proven: true })
+        );
+        const itsOwnField = JSON.stringify({ name: { firstName: 'Nora', lastName: 'Field' }, email: nora.email });
+        sentOn(await byForm('198.20.10.1', { ...firstAnswer, user: itsOwnField }, first.jar), RETURNED);
+        const signedIn = await finish('198.20.10.1', first.jar);
+        expect(signedIn.sent).toEqual({});
+        expect(signedIn.signedInAs).toBe(nora.email);
+        expect(await written()).toEqual([{ account: nora.id, provider: 'apple', subject: sub }]);
+
+        // From then on the tie decides: the same id, sharing no address, reaches the same account.
+        const byTheTie = await signIn('198.20.10.2', apple, apple.person(sub));
+        expect(byTheTie.finished.sent).toEqual({});
+        expect(byTheTie.finished.signedInAs).toBe(nora.email);
+        expect(await written()).toEqual([{ account: nora.id, provider: 'apple', subject: sub }]);
+
+        // The same answer carried back in the address: the try is taken and did not finish, and
+        // Apple is asked nothing.
+        const asked = apple.exchanges.length;
+        const inTheAddress = await begin('198.20.10.3', apple);
+        sentOn(
+          await byQuery(
+            '198.20.10.3',
+            await apple.sendsBack(inTheAddress.address, apple.person(sub)),
+            inTheAddress.jar
+          ),
+          RETURNED
+        );
+        const notFinished = await finish('198.20.10.3', inTheAddress.jar);
+        expect(notFinished.sent).toEqual({ ending: 'did-not-finish', provider: 'apple' });
+        noSession(notFinished);
+
+        // Apple's own word of a person who cancelled is that ending. Another company's word for
+        // the same is, from Apple, an error of the company's: a try that did not finish.
+        const words: [string, string, string][] = [
+          ['198.20.10.4', 'user_cancelled_authorize', 'cancelled'],
+          ['198.20.10.5', 'access_denied', 'did-not-finish'],
+        ];
+        for (const [ip, word, ending] of words) {
+          const { jar, address } = await begin(ip, apple);
+          const back = await byForm(ip, { state: stateOf(address), error: word }, jar);
+          sentOn(back, RETURNED);
+          expect(setBy(back)).toHaveLength(1);
+          const finished = await finish(ip, jar);
+          expect([word, finished.sent]).toEqual([word, { ending, provider: 'apple' }]);
+          noSession(finished);
+          expect(setBy(finished)).toEqual([]);
+        }
+        expect(apple.exchanges.length).toBe(asked);
+        expect((await keptRows()).length).toBe(keptBefore);
+      } finally {
+        turnCompaniesOn();
+      }
     });
   });
 });

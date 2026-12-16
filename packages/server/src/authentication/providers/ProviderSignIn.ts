@@ -22,12 +22,11 @@ import { JsonBody } from '../JsonBody';
 import { SignInCompletion, UNABLE_TO_LOG_IN } from '../SignInCompletion';
 import { AnsweredProviderTry, AuthChallenges } from '../passkeys/AuthChallenges';
 import { AccountLinking, AccountLinkingEnding } from './AccountLinking';
-import { GoogleSignInProvider } from './GoogleSignInProvider';
 import { IdTokenVerifier, SignedAnswerRefusal } from './IdTokenVerifier';
 import { KeptForLogIn } from './KeptForLogIn';
 import { LinkedIdentities } from './LinkedIdentities';
-import { MicrosoftSignInProvider } from './MicrosoftSignInProvider';
 import { ProvenIdentity, SignInProvider } from './SignInProvider';
+import { SignInProviderDescriptions } from './SignInProviderDescriptions';
 
 /** The form a company's answer arrives in: in the address of a GET, or as the posted form of a POST. */
 export type ProviderAnswerForm = SignInProvider['answerForm'];
@@ -183,11 +182,6 @@ export class ProviderSignIn {
     'request_uri_not_supported',
     'registration_not_supported',
   ];
-  /** The description of each company the library knows, by its key. */
-  private static readonly DESCRIPTIONS: Record<SignInProviderKey, SignInProvider> = {
-    google: new GoogleSignInProvider(),
-    microsoft: new MicrosoftSignInProvider(),
-  };
   /** The log-in page's own address: where a try returns to when nothing else may stand. */
   private static readonly LOG_IN_PAGE = `/${uiRoutes.auth.login}`;
   /** The pages that finish a sign-in when a browser comes back to them: the only paths a landing may name. */
@@ -483,16 +477,12 @@ export class ProviderSignIn {
       return this.unfinished(ProviderSignIn.REFUSALS.noCode, { provider });
     }
 
-    const verdict = await new IdTokenVerifier().exchange(
-      description,
-      { id: here.client.clientId, secret: here.client.clientSecret },
-      {
-        code: answer.code,
-        codeVerifier: answered.codeVerifier,
-        nonce: answered.nonce,
-        returnAddress: ProviderSignIn.returnAddressOf(here),
-      }
-    );
+    const verdict = await new IdTokenVerifier().exchange(description, here.client, {
+      code: answer.code,
+      codeVerifier: answered.codeVerifier,
+      nonce: answered.nonce,
+      returnAddress: ProviderSignIn.returnAddressOf(here),
+    });
     return verdict.verified ? { proved: verdict.proven } : this.unfinished(verdict.reason, { provider });
   }
 
@@ -633,7 +623,7 @@ export class ProviderSignIn {
    * addresses the product handed for it where it handed any.
    */
   private static descriptionOf(here: SignInProviderHere): SignInProvider {
-    const description = ProviderSignIn.DESCRIPTIONS[here.key];
+    const description = SignInProviderDescriptions.of(here.key);
     return here.addresses ? description.at(here.addresses) : description;
   }
 
