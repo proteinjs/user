@@ -1,5 +1,6 @@
 import { Service, serviceFactory } from '@proteinjs/service';
 import { Moment } from 'moment';
+import type { PasskeyConfirmation, PasswordConfirmation } from './PasskeysService';
 
 export const getAccountDeletionService = serviceFactory<AccountDeletionService>(
   '@proteinjs/user/AccountDeletionService'
@@ -12,7 +13,7 @@ export const getAccountDeletionService = serviceFactory<AccountDeletionService>(
  * (full restore, including shares — the login route runs the cancel hook, not this service).
  *
  * Acts ONLY on the session user — no target parameter, so the only authz surface beyond the
- * door is the password re-auth inside the call. Door: any authenticated user (`allUsers`,
+ * door is the confirmation inside the call. Door: any authenticated user (`allUsers`,
  * declared on the implementation's serviceMetadata).
  */
 export interface AccountDeletionService extends Service {
@@ -21,8 +22,15 @@ export interface AccountDeletionService extends Service {
    * partial failure resumes from the stored deletion manifest (never re-enumerates). The
    * caller's sessions are killed last — the response is the last authenticated exchange.
    *
-   * @param password re-auth — must match the session user's password
+   * @param confirmation the proof that the person at the session is the account's own, for this
+   *   act alone: a confirmation by one of the account's passkeys, begun with
+   *   `PasskeysService.beginConfirmation({ act: 'delete' })` and answered by the device's sheet,
+   *   or, for an account that need not use a passkey, its password. Which of the two the account
+   *   may give is `PasskeysService.list().proofs.delete`. A password's tries are counted by the
+   *   log-in's limit for the account: one that is not the account's is refused in the words
+   *   `Password incorrect`, and at the limit the refusal is the limit's own sentence. Anything
+   *   else that confirms nothing is refused, with nothing written.
    * @returns the purge date, for the UI's confirmation copy
    */
-  requestDeletion(password: string): Promise<{ purgeAfter: Moment }>;
+  requestDeletion(confirmation: PasskeyConfirmation | PasswordConfirmation): Promise<{ purgeAfter: Moment }>;
 }

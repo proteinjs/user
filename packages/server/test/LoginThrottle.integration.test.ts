@@ -34,6 +34,7 @@ import { LinkedIdentities } from '../src/authentication/providers/LinkedIdentiti
 import { PasskeyEmails } from '../src/emails/PasskeyEmails';
 import { SignInAddedEmails } from '../src/emails/SignInAddedEmails';
 import { AccountDeletion } from '../src/services/AccountDeletion';
+import { Passkeys } from '../src/services/Passkeys';
 import { productAsksForConfirmation } from './emailConfirmationHarness';
 import { createPassportRequest } from './passportSessionHarness';
 import { PlayedSignInCompany } from './PlayedSignInCompany';
@@ -621,6 +622,12 @@ describe('login route: the passkey step of an account that holds an administrati
     await Promise.all(tellings.mock.results.map((telling) => telling.value));
   };
 
+  /** A confirmation of the deletion of the account the suite acts as, by `authenticator`, a passkey that account holds. */
+  const deletionConfirmedBy = async (authenticator: SoftwareAuthenticator) => {
+    const step = await new Passkeys().beginConfirmation({ act: 'delete' });
+    return { token: step.token, assertion: authenticator.assert(step.options, ORIGIN) };
+  };
+
   beforeAll(() => {
     declareRelyingParty();
     sendMailToTheSink();
@@ -968,7 +975,7 @@ describe('login route: the passkey step of an account that holds an administrati
     const pending = await createAccount('passkey-pending@test.local', ['admin']);
     const authenticator = await enroll('198.18.9.1', pending.email);
     testEnv.actAs(pending);
-    await new AccountDeletion().requestDeletion(RIGHT_PASSWORD);
+    await new AccountDeletion().requestDeletion(await deletionConfirmedBy(authenticator));
     expect((await accountRow(pending)).status).toBe('deactivated');
 
     const { jar, kind, options } = await passwordStep('198.18.9.2', pending.email);
@@ -1050,9 +1057,11 @@ describe('login route: the passkey step of an account that holds an administrati
   });
 
   it('an account being purged is refused with no session: on the password alone when it need not use a passkey, and with restart at the passkey step — which passed — when it must', async () => {
-    const purging = async (user: User) => {
+    const purging = async (user: User, passkey?: SoftwareAuthenticator) => {
       testEnv.actAs(user);
-      await new AccountDeletion().requestDeletion(RIGHT_PASSWORD);
+      await new AccountDeletion().requestDeletion(
+        passkey ? await deletionConfirmedBy(passkey) : { password: RIGHT_PASSWORD }
+      );
       const deletion = await getDbAsSystem().get(tables.AccountDeletion, { userId: user.id });
       await getDbAsSystem().update(tables.AccountDeletion, { id: deletion.id, phase: 'purging' });
     };
@@ -1060,7 +1069,7 @@ describe('login route: the passkey step of an account that holds an administrati
     await purging(person);
     const admin = await createAccount('passkey-purging@test.local', ['admin']);
     const authenticator = await enroll('198.18.13.1', admin.email);
-    await purging(admin);
+    await purging(admin, authenticator);
 
     const alone = await attempt('198.18.13.2', person.email, RIGHT_PASSWORD);
     expect(alone.sent).toEqual({ error: expect.any(String) });
@@ -1522,7 +1531,7 @@ describe('passkey login route: a log-in by a passkey alone, where passkeys are o
     const pending = await createAccount('passkey-login-pending@test.local');
     const pendingKey = await holdPasskey(pending);
     testEnv.actAs(pending);
-    await new AccountDeletion().requestDeletion(RIGHT_PASSWORD);
+    await new AccountDeletion().requestDeletion({ password: RIGHT_PASSWORD });
     nobodySignedIn();
     expect((await accountRow(pending)).status).toBe('deactivated');
     const restored = await logInWithPasskey('198.19.4.4', pendingKey, pending);
@@ -1535,7 +1544,7 @@ describe('passkey login route: a log-in by a passkey alone, where passkeys are o
     const purging = await createAccount('passkey-login-purging@test.local');
     const purgingKey = await holdPasskey(purging);
     testEnv.actAs(purging);
-    await new AccountDeletion().requestDeletion(RIGHT_PASSWORD);
+    await new AccountDeletion().requestDeletion({ password: RIGHT_PASSWORD });
     nobodySignedIn();
     const deletion = await getDbAsSystem().get(tables.AccountDeletion, { userId: purging.id });
     await getDbAsSystem().update(tables.AccountDeletion, { id: deletion.id, phase: 'purging' });

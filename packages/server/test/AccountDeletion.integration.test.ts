@@ -4,12 +4,27 @@ import { SourceRepository } from '@proteinjs/reflection';
 // Deep import (test-only): ServiceAuth is the real RPC door but is not index-exported by
 // @proteinjs/service — the door test below runs the actual gate rather than pinning metadata.
 import { ServiceAuth } from '@proteinjs/service/dist/src/ServiceAuth';
-import { AccessGrant, ManifestGrant, User, UserRepo, guestUser, tables } from '@proteinjs/user';
+import {
+  AccessGrant,
+  ManifestGrant,
+  PasskeyConfirmationPurpose,
+  User,
+  UserRepo,
+  guestUser,
+  tables,
+} from '@proteinjs/user';
+import { RequestDigests } from '@proteinjs/util-node';
 import { AccountDeletion } from '../src/services/AccountDeletion';
+import { Passkeys } from '../src/services/Passkeys';
 import { authenticate } from '../src/authentication/authenticate';
+import { DefaultAdminCredentials } from '../src/authentication/DefaultAdminCredentials';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
+import { PasskeyEmails } from '../src/emails/PasskeyEmails';
 import { login } from '../src/routes/login';
+import { SignInThrottle, signInThrottle } from '../src/throttle/SignInThrottle';
+import { DbTraffic } from './DbTraffic';
 import { createPassportRequest } from './passportSessionHarness';
+import { SoftwareAuthenticator } from './SoftwareAuthenticator';
 import { UserServerTestEnvironment } from './UserServerTestEnvironment';
 
 const testEnv = new UserServerTestEnvironment();
@@ -18,11 +33,18 @@ const PASSWORD_A = 'alpha-password';
 const PASSWORD_B = 'beta-password';
 const RESOURCE_TABLE = 'file';
 
+/** The suite's relying party: where a deployment declares one, an account that holds an administrative role must use a passkey. */
+const RELYING_PARTY = { id: 'example.test', origin: 'https://app.example.test', name: 'Example' };
+const ORIGIN = { origin: RELYING_PARTY.origin };
+
 /**
  * BUILD §9.1 — the deactivation + cancel suite, two users, outcomes only (rows written against
  * the emulator, never calls made). Fixture: A owns r1/r2 (shared outbound to B), B owns r3
  * (shared inbound to A). A's deletion must revoke both directions while B's own grant — and
  * A's owner grants, the purge walker's terminal targets — survive.
+ *
+ * A deletion is confirmed first, with the call itself: by the account's password or by one of
+ * its passkeys, as the account may give them.
  */
 describe('AccountDeletion — deactivation, manifest, resume, cancel-by-login', () => {
   let userA: User;
@@ -69,14 +91,34 @@ describe('AccountDeletion — deactivation, manifest, resume, cancel-by-login', 
   });
 
   /** Insert an account the way the product stores it: lowercased email, the password hashed by its owner. */
-  const createAccount = async (email: string, password: string) => {
+  const createAccount = async (email: string, password: string, roles: string[] = []) => {
     return await getDbAsSystem().insert(tables.User, {
       name: 'Deletion test user',
       email,
       password: await new PasswordHasher().hash(password),
       emailVerified: true,
-      roles: [],
+      roles,
     });
+  };
+
+  /** What `act` came to: done, or the words it was refused in. */
+  const answerOf = (act: Promise<unknown>): Promise<string> =>
+    act.then(
+      () => 'done',
+      (refusal: Error) => refusal.message
+    );
+
+  /** Run `acts` where the deployment declares a relying party, with no mail sent for a passkey's change. */
+  const withARelyingParty = async (acts: () => Promise<void>) => {
+    const objectCache = (SourceRepository.get() as unknown as { objectCache: Record<string, unknown[]> }).objectCache;
+    const tellings = jest.spyOn(PasskeyEmails.prototype, 'tell').mockResolvedValue(undefined);
+    objectCache['@proteinjs/user-server/PasskeyRelyingParty'] = [{ getRelyingParty: () => RELYING_PARTY }];
+    try {
+      await acts();
+    } finally {
+      objectCache['@proteinjs/user-server/PasskeyRelyingParty'] = [];
+      tellings.mockRestore();
+    }
   };
 
   const insertGrant = async (principalId: string, resourceId: string, accessLevel: AccessGrant['accessLevel']) => {
@@ -142,7 +184,7 @@ describe('AccountDeletion — deactivation, manifest, resume, cancel-by-login', 
       '@proteinjs/user-auth/AuthenticatedUserRepo'
     ] = [new UserRepo()];
     const canRun = () =>
-      ServiceAuth.canRunService(new AccountDeletion(), { name: 'requestDeletion' } as any, [PASSWORD_A]);
+      ServiceAuth.canRunService(new AccountDeletion(), { name: 'requestDeletion' } as any, [{ password: PASSWORD_A }]);
 
     testEnv.actAs(userA); // a plain account with no roles at all
     expect(canRun()).toBe(true);
@@ -157,7 +199,7 @@ describe('AccountDeletion — deactivation, manifest, resume, cancel-by-login', 
 
   it('deactivates: revokes grants both directions, persists the full manifest, flips + audits standing, kills sessions', async () => {
     testEnv.actAs(userA);
-    const result = await new AccountDeletion().requestDeletion(PASSWORD_A);
+    const result = await new AccountDeletion().requestDeletion({ password: PASSWORD_A });
 
     // Grants: outbound (B on r1/r2) and inbound (A on r3) revoked; A's owner grants (the purge
     // walker's terminal targets) and B's own owner grant survive.
@@ -196,24 +238,117 @@ describe('AccountDeletion — deactivation, manifest, resume, cancel-by-login', 
     expect(sessions[0].userEmail).toBe(userB.email);
   });
 
-  it('refuses a wrong password with zero writes', async () => {
-    testEnv.actAs(userA);
-    await expect(new AccountDeletion().requestDeletion('wrong-password')).rejects.toThrow('Password incorrect');
-
-    expect(await deletionRow(userA.id)).toBeFalsy();
+  /** Nothing of a deletion was written for `user`: no manifest row, every grant and session standing, no audit row, the account as it was. */
+  const nothingWritten = async (user: User) => {
+    expect(await deletionRow(user.id)).toBeFalsy();
     expect(await grantRows()).toHaveLength(6);
     expect(await sessionRows()).toHaveLength(3);
     expect(await auditRows()).toHaveLength(0);
-    const untouched = await userRow(userA.id);
+    const untouched = await userRow(user.id);
     expect(untouched.status).toBe('active');
     expect(untouched.deleteRequestedAt).toBeFalsy();
     expect(untouched.purgeAfter).toBeFalsy();
+  };
+
+  it('the account’s password, handed as the confirmation, deletes the account; one that is not the account’s is refused in the words a page knows it by, with zero writes, and stays counted by the log-in’s limit; at the limit the refusal is the limit’s own and nothing is written', async () => {
+    testEnv.actAs(userA);
+    const account = new RequestDigests().account(userA.email);
+    try {
+      // Ten tries with a password that is not the account's, each told so.
+      for (let attempt = 1; attempt <= 10; attempt++) {
+        await expect(new AccountDeletion().requestDeletion({ password: 'wrong-password' })).rejects.toThrow(
+          'Password incorrect'
+        );
+      }
+      await nothingWritten(userA);
+
+      // The eleventh meets the limit, though it is the account's own password. It is the window the
+      // log-in counts this account in: a log-in's try for it meets the limit too.
+      expect(await answerOf(new AccountDeletion().requestDeletion({ password: PASSWORD_A }))).toBe(
+        SignInThrottle.ANSWER
+      );
+      await nothingWritten(userA);
+      expect(await signInThrottle.admit('a client of this case alone', account)).toBe('account');
+
+      // Once the count is cleared, the account's own password deletes the account.
+      await signInThrottle.recordSuccess(account);
+      await new AccountDeletion().requestDeletion({ password: PASSWORD_A });
+      expect((await userRow(userA.id)).status).toBe('deactivated');
+      expect((await deletionRow(userA.id)).phase).toBe('grace');
+    } finally {
+      await signInThrottle.recordSuccess(account);
+    }
+  });
+
+  it('a confirmation by a passkey the account holds, made for the deletion, deletes the account; one made for another act deletes nothing', async () => {
+    await withARelyingParty(async () => {
+      const holder = await createAccount('passkey-deleter@test.local', PASSWORD_A, ['admin']);
+      testEnv.actAs(holder);
+      const passkey = new SoftwareAuthenticator();
+      const adding = await new Passkeys().beginAdd();
+      await new Passkeys().finishAdd(adding.token, passkey.register(adding.options, ORIGIN));
+      /** A confirmation of `purpose` by the passkey, begun and answered in the session the suite rides. */
+      const confirmedFor = async (purpose: PasskeyConfirmationPurpose) => {
+        const step = await new Passkeys().beginConfirmation(purpose);
+        return { token: step.token, assertion: passkey.assert(step.options, ORIGIN) };
+      };
+
+      await expect(new AccountDeletion().requestDeletion(await confirmedFor({ act: 'add' }))).rejects.toThrow();
+      expect(await deletionRow(holder.id)).toBeFalsy();
+      expect((await userRow(holder.id)).status).toBe('active');
+
+      await new AccountDeletion().requestDeletion(await confirmedFor({ act: 'delete' }));
+      expect((await userRow(holder.id)).status).toBe('deactivated');
+      expect((await deletionRow(holder.id)).phase).toBe('grace');
+    });
+  });
+
+  it('an account that must use a passkey is refused its password whatever was typed: the answer is the one a missing confirmation gets, the password is not checked and nothing is counted; and the built-in default admin is refused before anything is read', async () => {
+    await withARelyingParty(async () => {
+      const admin = await createAccount('passkey-alone@test.local', PASSWORD_A, ['admin']);
+      testEnv.actAs(admin);
+      const checks = jest.spyOn(PasswordHasher.prototype, 'verify');
+      try {
+        // Twelve tries, more than the limit counts for an account, its own password among them.
+        const answers = new Set<string>();
+        for (let attempt = 1; attempt <= 6; attempt++) {
+          answers.add(await answerOf(new AccountDeletion().requestDeletion({ password: PASSWORD_A })));
+          answers.add(await answerOf(new AccountDeletion().requestDeletion({ password: 'wrong-password' })));
+        }
+        expect(Array.from(answers)).toEqual([
+          await answerOf(new AccountDeletion().requestDeletion(undefined as never)),
+        ]);
+        expect(answers.has('done')).toBe(false);
+        expect(answers.has('Password incorrect')).toBe(false);
+        expect(checks).not.toHaveBeenCalled();
+        expect(await deletionRow(admin.id)).toBeFalsy();
+        expect((await userRow(admin.id)).status).toBe('active');
+      } finally {
+        checks.mockRestore();
+      }
+    });
+
+    // The built-in default admin is an identity with no account row: nothing is read for it.
+    const credentials = DefaultAdminCredentials as unknown as {
+      CREDENTIALS?: { username: string; password: string };
+    };
+    credentials.CREDENTIALS = { username: 'deletion-default-admin@test.local', password: 'a-bootstrap-password' };
+    try {
+      testEnv.actAs(DefaultAdminCredentials.identityOf('deletion-default-admin@test.local') as User);
+      const { result, traffic } = await DbTraffic.during(testEnv.spannerDriver, () =>
+        answerOf(new AccountDeletion().requestDeletion({ password: 'a-bootstrap-password' }))
+      );
+      expect(result).not.toBe('done');
+      expect(traffic).toEqual(DbTraffic.NONE);
+    } finally {
+      credentials.CREDENTIALS = undefined;
+    }
   });
 
   it('resume keeps the FULL manifest after a crash mid-revocation — never re-enumerates', async () => {
     testEnv.actAs(userA);
     const service = new AccountDeletion();
-    await service.requestDeletion(PASSWORD_A);
+    await service.requestDeletion({ password: PASSWORD_A });
     const persisted = await deletionRow(userA.id);
     expect(persisted.manifestGrants).toHaveLength(3);
 
@@ -237,7 +372,7 @@ describe('AccountDeletion — deactivation, manifest, resume, cancel-by-login', 
     await insertSession('session-a-3', userA.email);
 
     // The user's retry resumes from the stored manifest.
-    await service.requestDeletion(PASSWORD_A);
+    await service.requestDeletion({ password: PASSWORD_A });
 
     // THE red assertion: the manifest still holds the FULL pre-crash set. A re-enumerating
     // implementation rebuilds it from the shrunken live grants (the inbound grant is already
@@ -257,7 +392,7 @@ describe('AccountDeletion — deactivation, manifest, resume, cancel-by-login', 
 
   it('cancel restores grants (fresh ids), reactivates + audits, nulls stamps, deletes the manifest row', async () => {
     testEnv.actAs(userA);
-    await new AccountDeletion().requestDeletion(PASSWORD_A);
+    await new AccountDeletion().requestDeletion({ password: PASSWORD_A });
     const manifest = (await deletionRow(userA.id)).manifestGrants;
 
     const outcome = await new AccountDeletion().cancelPendingDeletion(userA.email);
@@ -290,7 +425,7 @@ describe('AccountDeletion — deactivation, manifest, resume, cancel-by-login', 
 
   it('cancel resumes a crashed prior cancel: restoring-phase re-entry, no duplicate grants', async () => {
     testEnv.actAs(userA);
-    await new AccountDeletion().requestDeletion(PASSWORD_A);
+    await new AccountDeletion().requestDeletion({ password: PASSWORD_A });
     const deletion = await deletionRow(userA.id);
 
     // A prior cancel claimed the row, restored ONE grant, then crashed.
@@ -324,7 +459,7 @@ describe('AccountDeletion — deactivation, manifest, resume, cancel-by-login', 
 
   it('cancel refuses once the purge walker has claimed the row', async () => {
     testEnv.actAs(userA);
-    await new AccountDeletion().requestDeletion(PASSWORD_A);
+    await new AccountDeletion().requestDeletion({ password: PASSWORD_A });
     const deletion = await deletionRow(userA.id);
     await getDbAsSystem().update(tables.AccountDeletion, { id: deletion.id, phase: 'purging' });
 
@@ -352,7 +487,7 @@ describe('AccountDeletion — deactivation, manifest, resume, cancel-by-login', 
 
     // Pending deletion: credentials valid — the login route decides (cancel hook).
     testEnv.actAs(userA);
-    await new AccountDeletion().requestDeletion(PASSWORD_A);
+    await new AccountDeletion().requestDeletion({ password: PASSWORD_A });
     expect(await authenticate(userA.email, PASSWORD_A)).toBe(true);
 
     // Mid-purge: still credentials-valid here; the route's cancel hook returns the refusal.
@@ -363,7 +498,7 @@ describe('AccountDeletion — deactivation, manifest, resume, cancel-by-login', 
 
   it('cancel-by-login: logging back in during grace restores the account before the session starts', async () => {
     testEnv.actAs(userA);
-    await new AccountDeletion().requestDeletion(PASSWORD_A);
+    await new AccountDeletion().requestDeletion({ password: PASSWORD_A });
 
     const { loggedInAs, regenerated, sent } = await invokeLogin(userA.email, PASSWORD_A);
 
@@ -377,7 +512,7 @@ describe('AccountDeletion — deactivation, manifest, resume, cancel-by-login', 
 
   it('login refuses a mid-purge account with the no-longer-restorable message', async () => {
     testEnv.actAs(userA);
-    await new AccountDeletion().requestDeletion(PASSWORD_A);
+    await new AccountDeletion().requestDeletion({ password: PASSWORD_A });
     const deletion = await deletionRow(userA.id);
     await getDbAsSystem().update(tables.AccountDeletion, { id: deletion.id, phase: 'purging' });
 
