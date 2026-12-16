@@ -34,8 +34,10 @@ import { LinkedIdentities } from '../src/authentication/providers/LinkedIdentiti
 import { PasskeyEmails } from '../src/emails/PasskeyEmails';
 import { SocketIOSessionWatcher } from '../src/authentication/SocketIOSessionWatcher';
 import { executePasswordReset } from '../src/routes/executePasswordReset';
+import { EmailConfirmation } from '../src/services/EmailConfirmation';
 import { PasskeyAdmin } from '../src/services/PasskeyAdmin';
 import { Passkeys } from '../src/services/Passkeys';
+import { Signup } from '../src/services/Signup';
 import { UpdateUserInfo } from '../src/services/UpdateUserInfo';
 import { UserAccountAdmin } from '../src/services/UserAccountAdmin';
 import { SignInThrottle, signInThrottle } from '../src/throttle/SignInThrottle';
@@ -283,6 +285,43 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       { actor: actor.id, field: 'emailVerified', value: 'false' },
       { actor: actor.id, field: 'emailVerified', value: 'true' },
     ]);
+  });
+
+  it(`an account that was asked to confirm its address, once an admin's act has taken its confirmation away, is not held back and is not started over by a sign-up at its address: after a change of its address, which also clears a pending reset token, and after its address is marked as not confirmed`, async () => {
+    const db = getDbAsSystem();
+    /** An account made where the product asks for the confirmation, which has confirmed its address since. */
+    const askedAndConfirmed = async (email: string) => {
+      const target = await testEnv.createUser({ name: 'Asked', email });
+      await db.update(tables.User, { id: target.id, emailConfirmationAsked: true });
+      return target;
+    };
+    productAsksForConfirmation(true);
+    try {
+      const moved = await askedAndConfirmed('asked.moved@test.local');
+      await new PasswordResetToken().mint(moved);
+      await service().setEmail(moved.id, 'asked.moved.on@test.local');
+      expect((await row(moved.id)).passwordResetToken ?? null).toBeNull();
+      const unmarked = await askedAndConfirmed('asked.unmarked@test.local');
+      await service().setEmailVerified(unmarked.id, false);
+
+      for (const id of [moved.id, unmarked.id]) {
+        const left = await row(id);
+        expect(left.emailVerified).toBe(false);
+        expect(new EmailConfirmation().holdsBack(left)).toBe(false);
+        // A sign-up at its address is answered an address in use, and the row is as the act left it.
+        const signUp = {
+          name: 'Another',
+          email: left.email,
+          password: 'the password of a sign-up',
+          emailVerified: false,
+          invitedBy: null,
+        };
+        expect(await new Signup().createAccount(signUp)).toBe('exists');
+        expect(await row(id)).toEqual(left);
+      }
+    } finally {
+      productAsksForConfirmation(false);
+    }
   });
 
   it('a missing account is refused in words', async () => {
