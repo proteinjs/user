@@ -627,6 +627,7 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
         mayAdd: false,
         promptAfterLogin: false,
         passwordSet: true,
+        maySetPassword: false,
         proofs: PASSWORD_ALONE,
         passkeys: [],
       });
@@ -1009,6 +1010,7 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
         mayAdd: false,
         promptAfterLogin: false,
         passwordSet: true,
+        maySetPassword: false,
         proofs: PASSWORD_ALONE,
         passkeys: [],
       });
@@ -1050,6 +1052,7 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
         mayAdd: false,
         promptAfterLogin: false,
         passwordSet: false,
+        maySetPassword: true,
         proofs: { add: noProof, remove: noProof, reset: noProof, delete: noProof },
         passkeys: [],
       });

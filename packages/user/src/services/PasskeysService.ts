@@ -43,16 +43,18 @@ export type AccountProofs = { passkey: boolean; password: boolean; providers: Si
  * the caller may add one (`mayAdd`), whether a page may ask the caller to add one right after a
  * log-in (`promptAfterLogin`: the product has that prompt on, and the account may add a passkey,
  * holds none and need not use one), whether the caller's account holds a password (`passwordSet`:
- * an account may hold none), and which proofs the caller's account may give for each act a
- * confirmation is asked for (`proofs`, by the act's name: what the list names for an act is what
- * that act then takes, and nothing else is taken). A page shows what these say and keeps no rule
- * of its own.
+ * an account may hold none), whether the caller may ask for the mail that sets a password
+ * (`maySetPassword`: the account holds none and need not use a passkey; `mailPasswordLink` then
+ * mails it), and which proofs the caller's account may give for each act a confirmation is asked
+ * for (`proofs`, by the act's name: what the list names for an act is what that act then takes,
+ * and nothing else is taken). A page shows what these say and keeps no rule of its own.
  */
 export type PasskeyList = {
   required: boolean;
   mayAdd: boolean;
   promptAfterLogin: boolean;
   passwordSet: boolean;
+  maySetPassword: boolean;
   proofs: Record<PasskeyConfirmationPurpose['act'], AccountProofs>;
   passkeys: PasskeyView[];
 };
@@ -140,6 +142,11 @@ export type PasskeyAddOccasion = 'promptAfterLogin';
  * (`AccountDeletionService`) and a reset of another person's passkeys (`PasskeyAdminService`).
  * What it names for an act is what that act then takes.
  *
+ * AN ACCOUNT THAT HOLDS NO PASSWORD MAY SET ONE BY MAIL, where it need not use a passkey
+ * (`list().maySetPassword`): `mailPasswordLink` mails the caller's own address the link a
+ * forgotten password is reset by, which sets one. The mail is no proof of anything: the person
+ * sets a password from it, logs in with it, and then confirms an act with it as any account does.
+ *
  * Every add and every removal writes a `user_account_event` audit row (`field` 'passkeys', `value`
  * 'added' or 'removed'; the person is both actor and target) and mails the account's address.
  */
@@ -147,10 +154,21 @@ export interface PasskeysService extends Service {
   /**
    * The caller's passkeys, oldest first, each with whether it may be removed; whether the caller's
    * account must use one; whether the caller may add one; whether a page may ask the caller to
-   * add one right after a log-in; whether the caller's account holds a password; and which proofs
-   * the caller's account may give for each act.
+   * add one right after a log-in; whether the caller's account holds a password; whether the
+   * caller may ask for the mail that sets one; and which proofs the caller's account may give for
+   * each act.
    */
   list(): Promise<PasskeyList>;
+  /**
+   * Mail the caller's own address the link that sets a password, for an account that holds none
+   * and need not use a passkey (`list().maySetPassword`). It takes nothing: the address is the
+   * session's own account's, read on the server, and no other can be named. It is the reset's own
+   * link, sent by the reset's own sender under the reset's own limit and gap, so a second ask
+   * inside five minutes mails nothing. IT ANSWERS THE SAME WHATEVER HAPPENED: mailed, held by the
+   * limit or the gap, not mailed because the account may not ask, or failed. A page says one
+   * thing after it and reads nothing from its answer.
+   */
+  mailPasswordLink(): Promise<void>;
   /**
    * Begin a confirmation for `purpose`: the step one of the caller's passkeys answers. Refused
    * when the caller has no passkey; for adding one, when the caller may not add a passkey
