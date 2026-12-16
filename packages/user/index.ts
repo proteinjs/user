@@ -21,6 +21,8 @@ export * from './src/passkeys/PasskeyAddAttempt';
 export * from './src/passkeys/PasskeySupport';
 // What the passkey log-in's route answers, in the wire's own names.
 export * from './src/passkeys/PasskeyLoginAnswer';
+// The words of the way a person logs in, or confirms that it is them, with the device's own unlock.
+export * from './src/passkeys/DeviceUnlockWords';
 // The companies a person can sign in with, by their keys.
 export * from './src/providers/SignInProviders';
 // The header of a log-in made where its page showed what a sign-in at a company kept for it.

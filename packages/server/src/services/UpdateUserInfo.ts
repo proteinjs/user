@@ -19,7 +19,9 @@ import { Session } from '@proteinjs/server-api';
 import { AccountSessions } from '../authentication/AccountSessions';
 import { PasswordHasher } from '../authentication/PasswordHasher';
 import { PasswordRules } from '../authentication/PasswordRules';
+import { PasskeyConfirmations } from '../authentication/passkeys/PasskeyConfirmations';
 import { LinkedIdentities } from '../authentication/providers/LinkedIdentities';
+import { SignInThrottle } from '../throttle/SignInThrottle';
 
 export class UpdateUserInfo implements UpdateUserInfoService {
   /**
@@ -61,12 +63,17 @@ export class UpdateUserInfo implements UpdateUserInfoService {
   /**
    * The new password is judged by the server's rules before anything else (`PasswordRules`: blank
    * or no text at all, then the shared minimum length, then the common-passwords list) — the
-   * refusal is one of `PasswordPolicy`'s sentences, the one the form shows. A current password
-   * that is no text at all matches nothing (`PasswordHasher.verify`). After the write, every OTHER
-   * session of the account ends (`AccountSessions`): a device holding a session opened under the
-   * old password signs out; the device that made the change keeps its session. Right after, every
-   * tie of the account to a sign-in at a company is removed (`LinkedIdentities.removeAllOf`): a
-   * removal that fails is thrown, so the change is not answered as done.
+   * refusal is one of `PasswordPolicy`'s sentences, the one the form shows. The current password
+   * is checked by the one owner of that check (`PasskeyConfirmations.replacedPassword`), as a
+   * password handed as a proof is: its tries are counted by the log-in's limit for the account,
+   * one that is not the account's is answered `Invalid password`, and at the limit the answer's
+   * error is the limit's own sentence (`SignInThrottle.ANSWER`) and the password is not checked. A
+   * current password that is no text at all matches nothing (`PasswordHasher.verify`). After the
+   * write, every OTHER session of the account ends (`AccountSessions`): a device holding a session
+   * opened under the old password signs out; the device that made the change keeps its session.
+   * Right after, every tie of the account to a sign-in at a company is removed
+   * (`LinkedIdentities.removeAllOf`): a removal that fails is thrown, so the change is not answered
+   * as done.
    */
   async updatePassword(currentPassword: string, newPassword: string): Promise<UpdatePasswordResponse> {
     const refusal = new PasswordRules().check(newPassword);
@@ -77,9 +84,17 @@ export class UpdateUserInfo implements UpdateUserInfoService {
     const db = getDbAsSystem();
     const userId = new UserRepo().getUser().id;
 
-    // verify current password (format-discriminating: legacy sha256 rows verify too)
+    // The password this change replaces is checked by the one owner of that check, counted by the
+    // log-in's limit (format-discriminating: legacy sha256 rows verify too).
     const user = await db.get(tables.User, { id: userId });
-    if (!(await new PasswordHasher().verify(user.password, currentPassword))) {
+    const current = await new PasskeyConfirmations().replacedPassword(user, currentPassword);
+    if (current === 'limit') {
+      return {
+        updated: false,
+        error: SignInThrottle.ANSWER,
+      };
+    }
+    if (current === 'wrong') {
       return {
         updated: false,
         error: `Invalid password`,

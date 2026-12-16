@@ -25,21 +25,39 @@ export type PasskeyView = {
 };
 
 /**
- * The caller's passkeys, whether the caller's account must sign in with one (`required`), whether
- * the caller may add one (`mayAdd`), and whether a page may ask the caller to add one right after a
- * log-in (`promptAfterLogin`: the product has that prompt on, and the account may add a passkey,
- * holds none and need not use one). A page shows what these say and keeps no rule of its own.
+ * The proofs an account may give that the person at its session is its own, for one act: one of
+ * the account's own passkeys (`passkey`), and its password (`password`).
  */
-export type PasskeyList = { required: boolean; mayAdd: boolean; promptAfterLogin: boolean; passkeys: PasskeyView[] };
+export type AccountProofs = { passkey: boolean; password: boolean };
+
+/**
+ * The caller's passkeys, whether the caller's account must sign in with one (`required`), whether
+ * the caller may add one (`mayAdd`), whether a page may ask the caller to add one right after a
+ * log-in (`promptAfterLogin`: the product has that prompt on, and the account may add a passkey,
+ * holds none and need not use one), and which proofs the caller's account may give for each act a
+ * confirmation is asked for (`proofs`, by the act's name: what the list names for an act is what
+ * that act then takes, and nothing else is taken). A page shows what these say and keeps no rule
+ * of its own.
+ */
+export type PasskeyList = {
+  required: boolean;
+  mayAdd: boolean;
+  promptAfterLogin: boolean;
+  proofs: Record<PasskeyConfirmationPurpose['act'], AccountProofs>;
+  passkeys: PasskeyView[];
+};
 
 /**
  * The act a confirmation is asked for. A confirmation made for one act — and, for a removal or a
- * reset, for one passkey or one person — confirms no other.
+ * reset, for one passkey or one person — confirms no other. `delete` is the deletion of the
+ * caller's own account (`AccountDeletionService.requestDeletion`): it names nothing, because the
+ * account is the session's.
  */
 export type PasskeyConfirmationPurpose =
   | { act: 'add' }
   | { act: 'remove'; passkeyId: string }
-  | { act: 'reset'; userId: string };
+  | { act: 'reset'; userId: string }
+  | { act: 'delete' };
 
 /**
  * A step the device's passkey sheet answers: `options` is what the sheet takes (as JSON, in the
@@ -55,9 +73,9 @@ export type PasskeyAddStep = { token: string; options: PasskeyCreationOptions };
 export type PasskeyConfirmation = { token: string; assertion: PasskeyAssertion };
 
 /**
- * The account's password, handed as the confirmation of an add or a removal in place of a
- * passkey's: for an account that need not use a passkey. It is handed with the act itself and
- * confirms that one act; the server keeps nothing of it.
+ * The account's password, handed as the confirmation of an add or a removal, or of the deletion
+ * of the account, in place of a passkey's: for an account that need not use a passkey. It is
+ * handed with the act itself and confirms that one act; the server keeps nothing of it.
  */
 export type PasswordConfirmation = { password: string };
 
@@ -92,14 +110,19 @@ export type PasskeyAddOccasion = 'promptAfterLogin';
  * passkey and nothing else: it is refused a password whatever was typed, and so is an account
  * that holds no password.
  *
+ * WHICH PROOFS AN ACCOUNT MAY GIVE is the server's alone to say, and `list().proofs` says it for
+ * the caller's own account, act by act: for an add, a removal, the deletion of the account
+ * (`AccountDeletionService`) and a reset of another person's passkeys (`PasskeyAdminService`).
+ * What it names for an act is what that act then takes.
+ *
  * Every add and every removal writes a `user_account_event` audit row (`field` 'passkeys', `value`
  * 'added' or 'removed'; the person is both actor and target) and mails the account's address.
  */
 export interface PasskeysService extends Service {
   /**
    * The caller's passkeys, oldest first, each with whether it may be removed; whether the caller's
-   * account must use one; whether the caller may add one; and whether a page may ask the caller to
-   * add one right after a log-in.
+   * account must use one; whether the caller may add one; whether a page may ask the caller to
+   * add one right after a log-in; and which proofs the caller's account may give for each act.
    */
   list(): Promise<PasskeyList>;
   /**
@@ -107,7 +130,8 @@ export interface PasskeysService extends Service {
    * when the caller has no passkey; for adding one, when the caller may not add a passkey
    * (`list().mayAdd`); and for a reset, whenever the reset itself would be refused
    * (`PasskeyAdminService`): a caller who may not reset a person's passkeys, the caller's own
-   * account, a machine account. A refused begin writes no step.
+   * account, a machine account. A refused begin writes no step. A confirmation of the deletion of
+   * the caller's own account is begun here and handed to `AccountDeletionService.requestDeletion`.
    */
   beginConfirmation(purpose: PasskeyConfirmationPurpose): Promise<PasskeyConfirmationStep>;
   /**

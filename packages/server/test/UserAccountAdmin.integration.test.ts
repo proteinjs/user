@@ -27,14 +27,16 @@ import { DefaultAdminCredentials } from '../src/authentication/DefaultAdminCrede
 import { EmailVerificationToken } from '../src/authentication/EmailVerificationToken';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { PasswordResetToken } from '../src/authentication/PasswordResetToken';
+import { PasskeyConfirmations } from '../src/authentication/passkeys/PasskeyConfirmations';
 import { LinkedIdentities } from '../src/authentication/providers/LinkedIdentities';
 import { PasskeyEmails } from '../src/emails/PasskeyEmails';
 import { SocketIOSessionWatcher } from '../src/authentication/SocketIOSessionWatcher';
 import { executePasswordReset } from '../src/routes/executePasswordReset';
 import { PasskeyAdmin } from '../src/services/PasskeyAdmin';
 import { Passkeys } from '../src/services/Passkeys';
+import { UpdateUserInfo } from '../src/services/UpdateUserInfo';
 import { UserAccountAdmin } from '../src/services/UserAccountAdmin';
-import { signInThrottle } from '../src/throttle/SignInThrottle';
+import { SignInThrottle, signInThrottle } from '../src/throttle/SignInThrottle';
 import { productAsksForConfirmation } from './emailConfirmationHarness';
 import { LogCapture } from './LogCapture';
 import { sha256Hex } from './sha256Hex';
@@ -416,6 +418,17 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
         (refusal: Error) => refusal.message
       );
 
+    /**
+     * What the list says of the proofs of a person who need not use a passkey and holds none: the
+     * password for an add, a removal and a deletion, and nothing for a reset.
+     */
+    const PASSWORD_ALONE = {
+      add: { passkey: false, password: true },
+      remove: { passkey: false, password: true },
+      reset: { passkey: false, password: false },
+      delete: { passkey: false, password: true },
+    };
+
     /** Run `act` with the clock every challenge and passkey row is read and stamped by set to `now`. */
     const at = async <T>(now: moment.Moment, act: () => Promise<T>): Promise<T> => {
       const clock = jest.spyOn(moment, 'now').mockReturnValue(now.valueOf());
@@ -571,6 +584,7 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
         required: false,
         mayAdd: false,
         promptAfterLogin: false,
+        proofs: PASSWORD_ALONE,
         passkeys: [],
       });
       testEnv.actAs(owner);
@@ -809,6 +823,108 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       }
     });
 
+    it('the list says which proofs the account may give for each act, and what it says is what is then taken: for a person who need not use a passkey, the password alone and, once the person holds a passkey, either; for an account that must use a passkey, its passkey alone; and a password confirms no reset', async () => {
+      const confirmations = new PasskeyConfirmations();
+      /** What is taken of `user` for `purpose`, each proof handed as a person would hand it: a confirmation by the passkey `held`, and the password. */
+      const taken = async (user: User, purpose: PasskeyConfirmationPurpose, held?: SoftwareAuthenticator) => {
+        const account = await row(user.id);
+        const step = await confirmations.begin(account, 'test-session', purpose);
+        const answer = step && held ? { token: step.token, assertion: held.assert(step.options, ORIGIN) } : undefined;
+        return {
+          passkey: await confirmations.confirms(account, 'test-session', purpose, answer),
+          password: await confirmations.confirms(account, 'test-session', purpose, { password: PASSWORD }),
+        };
+      };
+      /** The list of the account the suite acts as names `expected` for each act, and each proof is taken exactly where the list names it. */
+      const listedAndTaken = async (
+        user: User,
+        expected: { passkey: boolean; password: boolean },
+        held?: SoftwareAuthenticator
+      ) => {
+        const { proofs } = await passkeys().list();
+        const [passkey] = await passkeyRows(user);
+        const purposes: PasskeyConfirmationPurpose[] = [
+          { act: 'add' },
+          { act: 'remove', passkeyId: passkey?.id ?? 'a passkey the account does not hold' },
+          { act: 'reset', userId: actor.id },
+          { act: 'delete' },
+        ];
+        for (const purpose of purposes) {
+          const named = { ...expected, password: expected.password && purpose.act !== 'reset' };
+          expect({ [purpose.act]: proofs[purpose.act] }).toEqual({ [purpose.act]: named });
+          expect({ [purpose.act]: await taken(user, purpose, held) }).toEqual({ [purpose.act]: named });
+        }
+      };
+
+      objectCache()[SIGN_IN_METHODS_KEY] = [{ passkeysForEveryone: async () => true }];
+      try {
+        const ordinary = await withPassword(await person('passkey.proofs.ordinary', ['people-desk']));
+        await listedAndTaken(ordinary, { passkey: false, password: true });
+        const held = await addByPassword();
+        await listedAndTaken(ordinary, { passkey: true, password: true }, held);
+
+        const admin = await withPassword(await person('passkey.proofs.admin', ['admin']));
+        const adminsOwn = await addFirst();
+        await listedAndTaken(admin, { passkey: true, password: false }, adminsOwn);
+      } finally {
+        objectCache()[SIGN_IN_METHODS_KEY] = [];
+      }
+    });
+
+    it('a change of the password checks the password it replaces as a password handed as a proof is checked, for an account that must use a passkey as for any: one that is not the account’s is answered as before and stays counted by the log-in’s limit; at the limit the answer is the limit’s own and the password is not checked; an account that holds no password is answered as a wrong one and nothing is counted', async () => {
+      const PASSWORD_MAIL_KEY = '@proteinjs/email-server/DefaultPasswordUpdatedEmailConfigFactory';
+      const NEW_PASSWORD = 'the password this case changes to';
+      const change = (current: string) => new UpdateUserInfo().updatePassword(current, NEW_PASSWORD);
+      const checks = jest.spyOn(PasswordHasher.prototype, 'verify');
+      objectCache()[PASSWORD_MAIL_KEY] = [];
+      try {
+        for (const role of ['people-desk', 'admin']) {
+          const owner = await withPassword(await person(`passkey.change.${role}`, [role]));
+          const account = new RequestDigests().account(owner.email);
+          try {
+            // Ten tries with a password that is not the account's, each answered as a wrong one.
+            const wrong = await change('not the password');
+            expect(wrong.updated).toBe(false);
+            for (let attempt = 2; attempt <= 10; attempt++) {
+              expect(await change('not the password')).toEqual(wrong);
+            }
+
+            // The eleventh meets the limit, though it is the account's own password: the limit's own
+            // sentence, the password not checked, nothing changed. It is the window the log-in counts
+            // this account in.
+            const checked = checks.mock.calls.length;
+            expect(await change(PASSWORD)).toEqual({ updated: false, error: SignInThrottle.ANSWER });
+            expect(checks.mock.calls.length).toBe(checked);
+            expect((await row(owner.id)).password).toBe(sha256Hex(PASSWORD));
+            expect(await signInThrottle.admit('a client of this case alone', account)).toBe('account');
+
+            // Once the count is cleared, the account's own password changes it.
+            await signInThrottle.recordSuccess(account);
+            expect(await change(PASSWORD)).toEqual({ updated: true });
+            expect(await new PasswordHasher().verify((await row(owner.id)).password, NEW_PASSWORD)).toBe(true);
+          } finally {
+            await signInThrottle.recordSuccess(account);
+          }
+        }
+
+        // An account that holds no password has none to replace: eleven tries are each answered as a
+        // wrong one, so none of them was counted, and none was checked.
+        const bare = await person('passkey.change.bare', ['people-desk']);
+        await getDbAsSystem().update(tables.User, { id: bare.id, password: null as never });
+        const checked = checks.mock.calls.length;
+        const answers = new Set<string>();
+        for (let attempt = 1; attempt <= 11; attempt++) {
+          answers.add(JSON.stringify(await change('anything at all')));
+        }
+        expect(Array.from(answers)).toEqual([JSON.stringify(await change('not the password'))]);
+        expect(answers.has(JSON.stringify({ updated: false, error: SignInThrottle.ANSWER }))).toBe(false);
+        expect(checks.mock.calls.length).toBe(checked);
+      } finally {
+        checks.mockRestore();
+        delete objectCache()[PASSWORD_MAIL_KEY];
+      }
+    });
+
     it('the begin of an add and the removal name their arguments as kept out of the log', () => {
       expect(passkeys().serviceMetadata).toMatchObject({ secretArgsMethod: { beginAdd: true, remove: true } });
     });
@@ -852,6 +968,7 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
         required: false,
         mayAdd: false,
         promptAfterLogin: false,
+        proofs: PASSWORD_ALONE,
         passkeys: [],
       });
       const own = new SoftwareAuthenticator();

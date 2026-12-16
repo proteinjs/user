@@ -6,13 +6,16 @@ import {
   AccountDeletion as AccountDeletionRecord,
   AccountDeletionService,
   ManifestGrant,
+  PasskeyConfirmation,
+  PasswordConfirmation,
   User,
   UserRepo,
   tables,
 } from '@proteinjs/user';
 import { DefaultAdminCredentials } from '../authentication/DefaultAdminCredentials';
 import { AccountSessions } from '../authentication/AccountSessions';
-import { PasswordHasher } from '../authentication/PasswordHasher';
+import { SignedInAccount } from '../authentication/SignedInAccount';
+import { PasskeyConfirmations } from '../authentication/passkeys/PasskeyConfirmations';
 import { AccountDeletionEmails } from '../emails/AccountDeletionEmails';
 import { SetUserStatus } from './SetUserStatus';
 
@@ -27,18 +30,26 @@ const GRANT_CHUNK_SIZE = 100;
  * Deliberately NOT deactivation's job: the user's own content_reference/content_seen/pins/
  * notifications — all scoped to the locked-out user, invisible behind the auth gate, purged by
  * the walker. Leaving them preserves watermarks and pins exactly for cancel-restore.
+ *
+ * A DELETION IS CONFIRMED FIRST, with the call itself: by one of the account's passkeys or by its
+ * password, as the account may give them. The confirmations' one owner says which and checks it
+ * (`PasskeyConfirmations`, for the act `delete`); no check of a password is made here.
  */
 export class AccountDeletion implements AccountDeletionService {
-  /** Any authenticated user — the call acts only on the session user (re-auth inside). */
+  /** Any authenticated user — the call acts only on the session user (the confirmation inside). */
   public serviceMetadata = {
     auth: {
       allUsers: true,
     },
-    /** The argument is a password a person typed: the service library keeps it out of its log entries. */
+    /** The argument may be a password a person typed: the service library keeps it out of its log entries. */
     secretArgsMethod: {
       requestDeletion: true,
     },
   };
+
+  /** What the caller is told when what was handed with the deletion confirms nothing. */
+  private static readonly CONFIRM_FIRST = 'Confirm it’s you first.';
+
   private logger = new Logger({ name: this.constructor.name });
 
   /**
@@ -46,9 +57,9 @@ export class AccountDeletion implements AccountDeletionService {
    * stored manifest. The caller's sessions die last, so the response is the last authenticated
    * exchange.
    */
-  async requestDeletion(password: string): Promise<{ purgeAfter: Moment }> {
-    // 1. Re-auth — a miss throws with nothing written.
-    const user = await this.reauthenticateSessionUser(password);
+  async requestDeletion(confirmation: PasskeyConfirmation | PasswordConfirmation): Promise<{ purgeAfter: Moment }> {
+    // 1. The confirmation — a miss throws with nothing written.
+    const user = await this.confirmedSessionAccount(confirmation);
     const db = getDbAsSystem();
 
     // 2. Resume check: an existing row means a prior call crashed mid-flight — resume with the
@@ -147,8 +158,14 @@ export class AccountDeletion implements AccountDeletionService {
     return 'restored';
   }
 
-  /** Verify the caller's password against their own account row; throws with nothing written. */
-  private async reauthenticateSessionUser(password: string): Promise<User> {
+  /**
+   * The session's account, once the person at the session has confirmed the deletion: its row
+   * read fresh (`SignedInAccount`), and `confirmation` put to the confirmations' one owner for
+   * the act `delete`. Throws with nothing written: for the built-in default admin, which has no
+   * account row, before anything is read; in the owner's own words for a password that is not
+   * the account's and at the log-in's limit; and for anything else that confirms nothing.
+   */
+  private async confirmedSessionAccount(confirmation: unknown): Promise<User> {
     const sessionUser = new UserRepo().getUser();
     if (DefaultAdminCredentials.is(sessionUser.email)) {
       throw new Error('The default admin session has no account row to delete.');
@@ -157,14 +174,12 @@ export class AccountDeletion implements AccountDeletionService {
       throw new Error('Account deletion requires a signed-in account.');
     }
 
-    // Fetch by email only and verify in code (both stored formats). No rehash here — this
-    // method's contract is "throws with nothing written"; legacy rows migrate at login.
-    const user = await getDbAsSystem().get(tables.User, { email: sessionUser.email.toLowerCase() });
-    if (!user || !(await new PasswordHasher().verify(user.password, password))) {
-      throw new Error('Password incorrect');
+    const { account, sessionId } = await new SignedInAccount().read();
+    if (!(await new PasskeyConfirmations().confirms(account, sessionId, { act: 'delete' }, confirmation))) {
+      throw new Error(AccountDeletion.CONFIRM_FIRST);
     }
 
-    return user;
+    return account;
   }
 
   /**
