@@ -18,7 +18,7 @@ export class SignedInAccount {
     const account = await this.account();
     const sessionId = Session.getData()?.sessionId;
     if (!account || typeof sessionId !== 'string' || sessionId.length === 0) {
-      throw new Error('Sign in to manage passkeys.');
+      throw new Error('Log in to continue.');
     }
 
     return { account, sessionId };
