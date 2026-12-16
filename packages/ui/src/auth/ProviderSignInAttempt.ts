@@ -26,6 +26,9 @@ export type ProviderSignInStart =
  *   to log in another way;
  * - `confirmed`: the sign-in was to confirm an act of the signed-in person, and did: `confirmation`
  *   is the one value the page hands on with that act, at once, and keeps nowhere;
+ * - `confirmEmail`: the sign-in went on as a sign-up at an email address the company does not
+ *   prove, and a mail went to that address: the page shows the email confirmation's screen, which
+ *   names `sentTo`, the address as the door answered it;
  * - `ended`: no session and no confirmation: `sentence` is the one sentence for the page's message
  *   place, and there is none where the person declined on the company's own page, and none where
  *   the browser did not come back from a company at all. `asksToLogIn` says that the sentence asks
@@ -36,6 +39,7 @@ export type ProviderSignInReturn =
   | { status: 'kept'; line: string }
   | { status: 'canCreate'; question: string; kept: string }
   | { status: 'confirmed'; provider: SignInProviderKey; confirmation: string }
+  | { status: 'confirmEmail'; sentTo: string }
   | { status: 'ended'; sentence?: string; asksToLogIn?: true };
 
 /**
@@ -77,6 +81,13 @@ export type ProviderSignInReturn =
  * the sign-in and one may be made, and the page asks before one is made (`canCreate`). One more
  * half makes it, from the person's tap (`create`): it hands the door the one word that says so,
  * the door reads the sign-in from the same cookies, and what it answers is read as a finish's is.
+ *
+ * WHERE THE EMAIL IS TO BE CONFIRMED. The door ends a finish, or the making of an account, on a
+ * name of its own where the sign-in went on as a sign-up at an address the company does not
+ * prove, and its answer carries the address a mail went to. The page then shows the email
+ * confirmation's screen with that address (`confirmEmail`), and says no sentence. The address is
+ * the door's answer and nothing else: an answer of that name that carries none ends as a try that
+ * did not finish.
  *
  * A SIGN-IN THAT IS TO CONFIRM AN ACT of the signed-in person is the same two halves. Its start
  * names the act (`begin`, with `act`), from a product's own page, and the company sends the
@@ -156,13 +167,18 @@ export class ProviderSignInAttempt {
   }
 
   /**
-   * What an ending the door named comes to on the page: nothing said, the question of whether an
-   * account is made, the line of what was kept, or the ending's sentence.
+   * What an ending the door named comes to on the page: nothing said, the email confirmation's
+   * screen, the question of whether an account is made, the line of what was kept, or the ending's
+   * sentence.
    */
   private endedBy(ended: Extract<ProviderSignInFinish, { status: 'ended' }>, page?: SignInPage): ProviderSignInReturn {
-    const { ending, provider, sharedEmail } = ended;
+    const { ending, provider, sharedEmail, sentTo } = ended;
     if (ending === ProviderSignInAttempt.CANCELLED) {
       return { status: 'ended' };
+    }
+    if (ending === SignInEndings.CONFIRM_EMAIL) {
+      // The address the screen names is the door's answer and nothing else: with none, the try did not finish.
+      return sentTo ? { status: 'confirmEmail', sentTo } : this.endedOn(undefined);
     }
     if (provider && ending === SignInEndings.CAN_CREATE_ACCOUNT) {
       return {

@@ -11,11 +11,15 @@ const SHARED_WITH_THE_PASSKEY_LOGIN = ['did-not-finish'] as const satisfies read
  * with the company's key, and the page that began the sign-in puts it into words (a product's own
  * words where they carry its name):
  * - `no-account` — no account uses this sign-in, and none holds the email the company proves;
- * - `can-create-account` — no account uses this sign-in, none holds the email the company proves,
- *   and an account may be made here: the page asks first, and one is made only on the person's
- *   word (the door's third body);
+ * - `can-create-account` — no account uses this sign-in, and an account may be made here: the page
+ *   asks first, and one is made only on the person's word (the door's third body);
  * - `no-email` — the company shared no email address;
- * - `email-not-proven` — the company does not prove the email address it shared;
+ * - `email-not-proven` — the company does not prove the email address it shared, and the sign-in
+ *   does not go on as a sign-up at that address;
+ * - `confirm-email` — the company does not prove the email address it shared, and the sign-in went
+ *   on as a sign-up at that address, where the product asks for the email confirmation: a mail went
+ *   to the address, and the page shows the confirmation's screen with it (`sentTo`). It is one
+ *   answer, with the same members, whether or not an account held the address;
  * - `not-joined` — the email address has an account, and the account is not joined to this sign-in;
  * - `cancelled` — the person declined on the company's own page: a page says nothing for it;
  * - `password-first` — the account must use a passkey, and a sign-in with a company does not log
@@ -31,6 +35,7 @@ export const PROVIDER_SIGN_IN_ENDINGS = [
   'can-create-account',
   'no-email',
   'email-not-proven',
+  'confirm-email',
   'not-joined',
   'cancelled',
   'password-first',
@@ -73,7 +78,11 @@ export type ProviderSignInBegun =
  * person logs in to, and the company proves the email address it shared, the ending also carries
  * that address (`sharedEmail`, so named that it is not taken for the address a start answers), for
  * the page to name the company account the person came with. An address the company does not
- * prove is never carried.
+ * prove is never carried under that name.
+ *
+ * The ending `confirm-email`, and no other, carries the address a mail went to (`sentTo`), in
+ * lower case, as an account's address is stored: the address the company shared, for the
+ * confirmation's screen to name. No other ending carries an address the company does not prove.
  *
  * A CONFIRMATION is what a sign-in that was to confirm an act of a signed-in person earned, with
  * the company's key: one value, for the page to hand on with the act itself
@@ -81,6 +90,6 @@ export type ProviderSignInBegun =
  */
 export type ProviderSignInFinished =
   | Record<string, never>
-  | { ending: ProviderSignInEnding; provider?: string; sharedEmail?: string }
+  | { ending: ProviderSignInEnding; provider?: string; sharedEmail?: string; sentTo?: string }
   | { confirmation: string; provider: string }
   | { error: string };

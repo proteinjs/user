@@ -70,15 +70,22 @@ export type ProviderSignInBegin =
  * What that door answered a finish, once the company has sent the browser back:
  * - `open`: the session is open;
  * - `ended`: no session, and an ending by its name, from the door's own closed list; with the
- *   company's key where the answer names one the library knows, and with the email address the
- *   company shared where the answer carries one as text;
+ *   company's key where the answer names one the library knows, with the email address the
+ *   company shared where the answer carries one as text, and with the address a mail went to
+ *   (`sentTo`) where the answer carries one as text;
  * - `confirmed`: the sign-in was to confirm an act of the signed-in person, and earned its
  *   confirmation: the one value the page hands on with the act, and the company's key;
  * - `neither`: anything else, with the door's own sentence when the answer carries one.
  */
 export type ProviderSignInFinish =
   | { status: 'open' }
-  | { status: 'ended'; ending: ProviderSignInEnding; provider?: SignInProviderKey; sharedEmail?: string }
+  | {
+      status: 'ended';
+      ending: ProviderSignInEnding;
+      provider?: SignInProviderKey;
+      sharedEmail?: string;
+      sentTo?: string;
+    }
   | { status: 'confirmed'; provider: SignInProviderKey; confirmation: string }
   | { status: 'neither'; line?: string };
 
@@ -279,8 +286,8 @@ export class AuthApi {
    * when it sent one.
    *
    * An ending is handed on with the company's key only where the answer names a company the library
-   * knows, and with the email address the company shared only where the answer carries one as text:
-   * anything else under either name is nothing.
+   * knows, and with the email address the company shared, and the address a mail went to, each only
+   * where the answer carries one as text: anything else under any of the three names is nothing.
    *
    * A confirmation is read only from the door's own answer of one (`confirmationOf`): the value as
    * text, the key of a company the library knows, and nothing beside the two.
@@ -504,8 +511,9 @@ export class AuthApi {
   /**
    * The ending an answer of the door of a sign-in with a company names, held to that door's own
    * closed list, as it is handed on: with the company's key only where the answer names a company
-   * the library knows, and with the email address the company shared only where the answer carries
-   * one as text. An answer that names no ending of the list is none.
+   * the library knows, and with the email address the company shared, and the address a mail went
+   * to, each only where the answer carries one as text. An answer that names no ending of the list
+   * is none.
    */
   private endedOf(
     answered: Record<string, unknown> | undefined
@@ -517,7 +525,14 @@ export class AuthApi {
 
     const provider = SIGN_IN_PROVIDER_KEYS.find((key) => key === answered?.provider);
     const sharedEmail = this.textOf(answered?.sharedEmail);
-    return { status: 'ended', ending, ...(provider ? { provider } : {}), ...(sharedEmail ? { sharedEmail } : {}) };
+    const sentTo = this.textOf(answered?.sentTo);
+    return {
+      status: 'ended',
+      ending,
+      ...(provider ? { provider } : {}),
+      ...(sharedEmail ? { sharedEmail } : {}),
+      ...(sentTo ? { sentTo } : {}),
+    };
   }
 
   /**

@@ -43,7 +43,13 @@ export class SignInEndings {
    * The name of a sign-in with a company that no account uses, where one may be made, as its door
    * spells it: the page asks before one is made.
    */
-  static readonly CAN_CREATE_ACCOUNT: string = 'can-create-account';
+  static readonly CAN_CREATE_ACCOUNT: ProviderSignInEnding = 'can-create-account';
+  /**
+   * The name of a sign-in with a company that went on as a sign-up at an address the company does
+   * not prove, as its door spells it: the page shows the email confirmation's screen, and says no
+   * sentence for it.
+   */
+  static readonly CONFIRM_EMAIL: ProviderSignInEnding = 'confirm-email';
 
   /** The library's own sentences, by an ending's name. None of them names a product. */
   private static readonly OWN = new Map<string, OwnSentence>([

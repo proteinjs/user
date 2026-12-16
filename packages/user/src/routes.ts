@@ -24,6 +24,11 @@ export const routes: { [name: string]: { path: string; method: 'get' | 'post' | 
    * A third body, `{ create: true }`, makes the account a finish said may be made (the ending
    * `can-create-account`), on the person's word. Nothing else of it is read: what the sign-in
    * proved is taken from a cookie the finish set. It is answered as a finish is.
+   *
+   * Where the company does not prove the email address it shared and the product asks for the
+   * email confirmation, a finish or a third body that went on as a sign-up at that address answers
+   * the ending `confirm-email` with the address a mail went to (`sentTo`), and the page shows the
+   * confirmation's screen for it (`uiRoutes.account.verifyEmail`).
    */
   providerSignIn: { path: '/user/provider-sign-in', method: 'post' },
   /**

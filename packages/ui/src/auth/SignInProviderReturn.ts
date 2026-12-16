@@ -5,6 +5,7 @@ import type { SignInPage } from './AuthPageProduct';
 import type { CreateAccountAsked } from './CreateAccountQuestion';
 import { ProviderSignInAttempt, ProviderSignInReturn } from './ProviderSignInAttempt';
 import type { SignInTries } from './SignInProviderButtons';
+import type { ConfirmEmailLocationState } from '../pages/ConfirmEmail';
 import type { LoginLocationState } from '../pages/Login';
 
 /**
@@ -37,6 +38,10 @@ export type ProviderReturnPlace =
  *   sign-in does; the page stands as it stood until then;
  * - where an account may be made, the page asks first (`question`): nothing is made, and nothing
  *   is asked of the door, before the person taps;
+ * - where the email is to be confirmed, the email confirmation's page takes this page's place,
+ *   with the address the door answered in the state that page reads as it arrives
+ *   (`ConfirmEmailLocationState`): a move inside the page, whatever the door opened, so that
+ *   screen is drawn the same in every case. This page stands as it stood until then;
  * - anything else brings the page's form back with every row, and what the sign-in ended on is
  *   written into the page's tries: its one sentence, the line of what it kept for one log-in, or
  *   nothing.
@@ -57,7 +62,11 @@ export type ProviderReturnPlace =
  * not again by a page that is mounted anew once the mark is off the address the browser holds.
  */
 export function useProviderReturn(host: {
-  /** Which page hosts the return: the page the try began on. */
+  /**
+   * Which page hosts the return: the page the try began on. A page of another name on which a
+   * person logs in (the email confirmation's page, on the screen a mailed link opens) hosts it as
+   * the log-in page does, and says so.
+   */
   page: SignInPage;
   /** The page's tries (`useSignInTries`): what the return ended on is said through them. */
   tries: SignInTries;
@@ -90,6 +99,13 @@ export function useProviderReturn(host: {
     if (came.status === 'canCreate') {
       setAsking({ line: came.question, kept: came.kept, creating: false });
       setFinishing(false);
+      return;
+    }
+    if (came.status === 'confirmEmail') {
+      // To the email confirmation's page with the address the door answered, replacing this page: a
+      // move inside the page, whatever the door opened. This page stands as it stood until then.
+      const carried: ConfirmEmailLocationState = { sentTo: came.sentTo };
+      navigate(`/${uiRoutes.account.verifyEmail}`, { replace: true, state: carried });
       return;
     }
     if (host.page === 'sign-up' && (came.status === 'kept' || (came.status === 'ended' && came.asksToLogIn))) {

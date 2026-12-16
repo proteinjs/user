@@ -85,7 +85,8 @@ type FollowedProof = { provider: SignInProviderKey; proved: ProvenIdentity; arri
  * The landing is kept only where the return rule reads it as a path of this site (`ReturnPath`),
  * that path is a page that finishes a sign-in, and it is short enough; the try's row holds the
  * rule's resolved form of it, never the value handed. For any other the log-in page stands in its
- * place: a start is never refused for its landing.
+ * place: a start is never refused for its landing. A landing on the email confirmation's page is
+ * kept as that page's path alone, with nothing of its query or its fragment.
  *
  * THE CALLBACK, `/user/provider-callback`: where the company sends the browser back, by GET for a
  * company that answers in the address and by POST for one that answers with a posted form. It
@@ -121,9 +122,12 @@ type FollowedProof = { provider: SignInProviderKey; proved: ProvenIdentity; arri
  * (`AuthChallenges.mintKeptForLogIn`) and its value set as a cookie on the two log-in routes and
  * on this door's own path (`KeptForLogIn`): a log-in that follows in this browser can join the
  * company's sign-in to the account it opens, and the third body can make an account from it. The
- * email address is kept, and answered to the page, only where the company proves it. Nothing is
- * kept where the company shared no address, where the account must use a passkey, where the
- * person declined, or where the try did not finish.
+ * email address is answered to the page, under the name `sharedEmail`, only where the company
+ * proves it. It is kept where the company proves it; an address the company does not prove is
+ * kept only where an account may be made from it, in a member of its own, which the making
+ * reads. A log-in that joins never reads the address. Nothing is kept where the
+ * company shared no address, where the account must use a passkey, where the person declined, or
+ * where the try did not finish.
  *
  * WHERE NO ACCOUNT IS REACHED AT AN ADDRESS THE COMPANY PROVES, THE SIGN-IN MAY MAKE ONE. An
  * address at an account that waits (`EmailConfirmation.waits`) is met exactly as an address no
@@ -133,6 +137,20 @@ type FollowedProof = { provider: SignInProviderKey; proved: ProvenIdentity; arri
  * the finish answers the ending `can-create-account` and keeps what the answer proved; where it
  * does not, the finish answers `no-account`, as it does where no account may be made. Which page
  * a try began on is read from the try's own row, never from a request.
+ *
+ * AN ADDRESS THE COMPANY DOES NOT PROVE joins nothing, whether or not an account holds it. Where
+ * the product asks for the email confirmation (`EmailConfirmation.isRequired`) and its invite rule
+ * leaves sign-up open to the address, the sign-in goes on as a sign-up at that address
+ * (`notProven`): made at once for a try that began on the sign-up page, asked first on every other
+ * page, as for an address the company proves. The one place an account's row is made answers it
+ * as it answers a sign-up by the form at the same address: a new account, or a waiting one
+ * started over, is not confirmed, is asked to confirm, and is mailed the confirmation's link; an
+ * address in use is mailed that it is in use, and nothing of its account changes. What the door
+ * then answers is ONE ENDING, `confirm-email`, with the company's key and the address the mail
+ * went to (`sentTo`), the same whichever of those the making came to (`toConfirm`). No other
+ * ending carries an address the company does not prove. Where the product does not ask for the
+ * confirmation, and where sign-up is not open to the address, such a try ends `email-not-proven`
+ * and nothing is made.
  *
  * THE THIRD BODY, `POST /user/provider-sign-in` with `{ create: true }`, is the person's word that
  * the account is to be made. That one member is all that is read of the body. What was kept is
@@ -296,11 +314,21 @@ export class ProviderSignIn {
   /** The sign-up page's own address: a try that began there makes an account at once where it may make one. */
   private static readonly SIGN_UP_PAGE = `/${uiRoutes.auth.signup}`;
   /**
+   * The email confirmation's page's own address: a try may begin on the screen a mailed link opens
+   * there. It is a return page by this path alone: nothing else of a landing on it is kept
+   * (`landingOf`).
+   */
+  private static readonly CONFIRM_EMAIL_PAGE = `/${uiRoutes.account.verifyEmail}`;
+  /**
    * The pages that finish a sign-in when a browser comes back to them: the only paths a landing
    * may name. For a try that is to confirm an act, the one page the product names for such a try
    * stands beside them (`landingOf`).
    */
-  private static readonly RETURN_PAGES: readonly string[] = [ProviderSignIn.LOG_IN_PAGE, ProviderSignIn.SIGN_UP_PAGE];
+  private static readonly RETURN_PAGES: readonly string[] = [
+    ProviderSignIn.LOG_IN_PAGE,
+    ProviderSignIn.SIGN_UP_PAGE,
+    ProviderSignIn.CONFIRM_EMAIL_PAGE,
+  ];
   /** The endings at which what the company's answer proved is kept for one log-in. */
   private static readonly KEPT_FOR_LOG_IN_AT: readonly ProviderSignInEnding[] = [
     'no-account',
@@ -606,7 +634,9 @@ export class ProviderSignIn {
    * (`handed`). Where the rules answer that no account is reached at an address the company
    * proves, the sign-in may make one: at once for a try that began on the sign-up page and for the
    * third body, which is the person's own word (`made`); asked first for a try that began on any
-   * other page (`askedFirst`). Every other ending is answered by its name. Every way a proof
+   * other page (`askedFirst`). Where the rules answer that the company does not prove the address
+   * it shared, and the product asks for the email confirmation, the sign-in goes on as a sign-up
+   * at that address (`notProven`). Every other ending is answered by its name. Every way a proof
    * arrives ends here, so a proof becomes a session, and an account is made from one, in one place.
    */
   private async completed(proof: FollowedProof): Promise<ProviderSignInFinished> {
@@ -614,11 +644,50 @@ export class ProviderSignIn {
     if ('reached' in decision) {
       return await this.handed(decision.reached, proof, decision.tie ? 'email' : 'tie');
     }
-    if (decision.ending !== 'no-account') {
-      return await this.ended(decision.ending, ProviderSignIn.reasonOf(decision.ending), proof);
+    if (decision.ending === 'no-account') {
+      return ProviderSignIn.makesAtOnce(proof.arrival) ? await this.made(proof) : await this.askedFirst(proof);
+    }
+    if (decision.ending === 'email-not-proven' && new EmailConfirmation().isRequired()) {
+      return await this.notProven(proof);
     }
 
-    return ProviderSignIn.makesAtOnce(proof.arrival) ? await this.made(proof) : await this.askedFirst(proof);
+    return await this.ended(decision.ending, ProviderSignIn.reasonOf(decision.ending), proof);
+  }
+
+  /**
+   * AN ADDRESS THE COMPANY DOES NOT PROVE, WHERE THE PRODUCT ASKS FOR THE EMAIL CONFIRMATION: the
+   * sign-in goes on as a sign-up at that address, whether or not an account holds it. Where the
+   * product does not ask, this is never reached, and such an address ends by its name.
+   *
+   * The third body is the person's word on a finish that found sign-up open to the address: it
+   * goes to the making (`made`), whose own checks ask again. At a finish the product's invite rule
+   * is asked about the address first. Where sign-up is not open to it, the try ends as an address
+   * the company does not prove ends wherever this road is not taken; a rule that rejects is one
+   * error line and that same ending, with nothing kept. Where sign-up is open, a try that began on
+   * the sign-up page goes to the making at once, and a try that began on any other page is asked
+   * first: the finish answers that an account may be made and keeps what the answer proved, with
+   * the address in the member of its own that says the company does not prove it (`ended`).
+   */
+  private async notProven(proof: FollowedProof): Promise<ProviderSignInFinished> {
+    const { provider, proved, arrival } = proof;
+    if (arrival.at === 'create') {
+      return await this.made(proof);
+    }
+
+    let closed: string | undefined;
+    try {
+      closed = await new Signup().inviteRequiredOf((proved.email ?? '').toLowerCase());
+    } catch {
+      this.failed(ProviderSignIn.REFUSALS.makingFailed, { provider });
+      return { ending: 'email-not-proven', provider };
+    }
+    if (closed !== undefined) {
+      return await this.ended('email-not-proven', ProviderSignIn.REFUSALS.emailNotProven, proof);
+    }
+
+    return ProviderSignIn.makesAtOnce(arrival)
+      ? await this.made(proof)
+      : await this.ended('can-create-account', ProviderSignIn.REFUSALS.emailNotProven, proof);
   }
 
   /**
@@ -672,10 +741,12 @@ export class ProviderSignIn {
    *   with the company's id for the person, which is its first tie, with whether the company
    *   proves the address, and with the name the company sent beside its answer, where it sent
    *   one. A making that throws is one error line and the answer `no-account`;
-   * - an account that was made, or a waiting one that was started over, is handed to the one end
-   *   of every sign-in (`handed`);
-   * - where the making answered that the address is in use, the joining rules are asked again,
-   *   once, and what they give is the try's answer. No second making is tried.
+   * - at an address the company does not prove, what follows the making is one answer, whatever
+   *   the making came to (`toConfirm`);
+   * - at an address the company proves, an account that was made, or a waiting one that was
+   *   started over, is handed to the one end of every sign-in (`handed`);
+   * - and where that making answered that the address is in use, the joining rules are asked
+   *   again, once, and what they give is the try's answer. No second making is tried.
    * Nothing here answers in words that were thrown, and nothing is kept.
    */
   private async made(proof: FollowedProof): Promise<ProviderSignInFinished> {
@@ -706,6 +777,9 @@ export class ProviderSignIn {
       this.failed(ProviderSignIn.REFUSALS.makingFailed, { provider });
       return { ending: 'no-account', provider };
     }
+    if (proved.emailProven !== true) {
+      return await this.toConfirm(making, proof);
+    }
     if (making.outcome !== 'exists') {
       return await this.handed(making.account, proof, 'making');
     }
@@ -714,6 +788,32 @@ export class ProviderSignIn {
     return 'reached' in decision
       ? await this.handed(decision.reached, proof, decision.tie ? 'email' : 'tie')
       : await this.ended(decision.ending, ProviderSignIn.reasonOf(decision.ending), proof);
+  }
+
+  /**
+   * WHAT FOLLOWS THE MAKING AT AN ADDRESS THE COMPANY DOES NOT PROVE: ONE ANSWER. An account that
+   * was made, or a waiting one that was started over, is handed to the one end of every sign-in
+   * (`handed`), which opens its session; that session waits until the address is confirmed. Where
+   * the making answered that the address is in use, nothing is handed on and no session opens:
+   * its one line. Then the door answers the ending `confirm-email`, with the company's key and the
+   * address the mail went to, in lower case as an account's address is stored, and nothing else:
+   * the same answer, with the same members, whatever the making and the one end came to.
+   *
+   * One thing is answered otherwise. Where the tie the making wrote no longer reaches the account
+   * once its session is saved, `handed` has ended that session, and the try is answered as one
+   * that did not finish, as `handed` answers it.
+   */
+  private async toConfirm(making: ProviderCreateUserResult, proof: FollowedProof): Promise<ProviderSignInFinished> {
+    const { provider } = proof;
+    if (making.outcome === 'exists') {
+      this.refused(ProviderSignIn.REFUSALS.emailNotProven, { provider });
+    } else {
+      const came = await this.handed(making.account, proof, 'making');
+      if ('ending' in came && came.ending === 'did-not-finish') {
+        return came;
+      }
+    }
+    return { ending: 'confirm-email', provider, sentTo: making.email };
   }
 
   /**
@@ -781,9 +881,12 @@ export class ProviderSignIn {
    * its answer. Where the proof came at a finish, the ending is one a log-in can follow
    * (`KEPT_FOR_LOG_IN_AT`) and the company shared an email address, what the answer proved is kept
    * for one log-in and its value set as a cookie on each of its paths (`KeptForLogIn`). The address
-   * is kept, and answered, only where the company proves it; the value and the company's id for
-   * the person are never answered. A name that came beside the answer is kept with them, and is
-   * never answered. A third body keeps nothing: what it claimed was kept once.
+   * is answered only where the company proves it. It is kept where the company proves it, and
+   * where it does not and the ending says that an account may be made: the row then holds it in a
+   * member of its own, which says that the company does not prove it, for the making to read
+   * (`provedIn`). The value and the company's id for the person are never answered. A name that
+   * came beside the answer is kept with them, and is never answered. A third body keeps nothing:
+   * what it claimed was kept once.
    */
   private async ended(
     ending: ProviderSignInEnding,
@@ -797,17 +900,20 @@ export class ProviderSignIn {
       return { ending, provider };
     }
 
-    const email = proved.emailProven === true ? proved.email : undefined;
+    const proven = proved.emailProven === true;
+    // An address the company does not prove is kept only for the making of an account, in a member of its own.
+    const forAMaking = !proven && ending === 'can-create-account';
     const kept = await this.challenges.mintKeptForLogIn({
       provider,
       subject: proved.personKey,
-      ...(email ? { email } : {}),
+      ...(proven ? { email: proved.email } : {}),
+      ...(forAMaking ? { emailNotProven: proved.email } : {}),
       ...(proved.name !== undefined ? { name: proved.name } : {}),
     });
     for (const path of KeptForLogIn.PATHS) {
       this.cookie(KeptForLogIn.COOKIE, path, { value: kept.token, expiresAt: kept.expiresAt });
     }
-    return { ending, provider, ...(email ? { sharedEmail: email } : {}) };
+    return { ending, provider, ...(proven ? { sharedEmail: proved.email } : {}) };
   }
 
   /**
@@ -1133,6 +1239,9 @@ export class ProviderSignIn {
    * to confirm an act, `actReturnPage` is such a page too: the one page the product names for it,
    * where it names one. The log-in page for anything else. What the landing's fragment names is
    * not judged here: the page judges it when it reads it.
+   *
+   * A landing on the email confirmation's page is kept as that page's path alone: whatever its
+   * query or its fragment held is in no try's row, and so in no address the callback writes.
    */
   private static landingOf(handed: unknown, actReturnPage?: string): string {
     if (typeof handed !== 'string' || handed.length > ProviderSignIn.LANDING_MAX_LENGTH) {
@@ -1147,7 +1256,12 @@ export class ProviderSignIn {
     const path = resolved.split(/[?#]/, 1)[0];
     const finishesIt =
       ProviderSignIn.RETURN_PAGES.includes(path) || (actReturnPage !== undefined && path === actReturnPage);
-    return finishesIt ? resolved : ProviderSignIn.LOG_IN_PAGE;
+    if (!finishesIt) {
+      return ProviderSignIn.LOG_IN_PAGE;
+    }
+
+    // The email confirmation's page is a return page by its path alone.
+    return path === ProviderSignIn.CONFIRM_EMAIL_PAGE ? path : resolved;
   }
 
   /**
@@ -1161,16 +1275,20 @@ export class ProviderSignIn {
 
   /**
    * What a claimed row of what was kept for one log-in says the company proved of the person: the
-   * company's id for them, and the email address, which the row holds only where the company
-   * proves it; with the person's name, where the row holds one.
+   * company's id for them, and the email address the row holds; with the person's name, where the
+   * row holds one. The row holds an address the company proves under its label
+   * (`KeptForLogInPayload.email`), and one the company does not prove in a member of its own
+   * (`emailNotProven`). A row that carries that member is read as an address the company does not
+   * prove, whatever else it holds.
    */
   private static provedIn(kept: KeptForLogInPayload): ProvenIdentity {
-    const email = typeof kept.email === 'string' && kept.email.length > 0 ? kept.email : undefined;
-    const name = typeof kept.name === 'string' && kept.name.length > 0 ? kept.name : undefined;
+    const text = (held: unknown) => (typeof held === 'string' && held.length > 0 ? held : undefined);
+    const email = text(kept.emailNotProven) ?? text(kept.email);
+    const name = text(kept.name);
     return {
       personKey: kept.subject,
       ...(email ? { email } : {}),
-      emailProven: email !== undefined,
+      emailProven: email !== undefined && kept.emailNotProven === undefined,
       ...(name ? { name } : {}),
     };
   }
