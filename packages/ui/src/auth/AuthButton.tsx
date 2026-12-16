@@ -22,7 +22,8 @@ export interface AuthButtonProps {
   /**
    * A ground and an ink of the outlined pill's own, the same on a light page and on a dark one: for a
    * button that wears another company's colors, whatever theme its page follows. The pill then wears
-   * the light page's stroke on every page.
+   * the light page's stroke on every page, and its ground stands as it was handed in every state the
+   * pill has.
    */
   ownColors?: AuthButtonColors;
   /**
@@ -84,29 +85,27 @@ const OUTLINED_STROKE_ON_A_LIGHT_PAGE = '#747775';
 /**
  * The outlined form's face. The pill's ground and stroke are its own: a hover leaves both where they
  * stand, also on a touch screen, where a tap's hover would otherwise stay. Where a pointer hovers,
- * the theme's hover wash lies over the paper.
+ * the theme's hover wash lies over the paper, on the form in the theme's colors alone.
  *
  * What the pill holds is drawn inside its stroke, as its ripple is: a mark that stands the pill's
  * whole height, with a ground of its own, leaves the stroke whole, and nothing of a mark shows
  * outside the pill.
  *
  * In colors of its own (`ownColors`) the pill reads nothing of the theme's palette: its ground, its
- * ink and the light page's stroke stand on every page, its hover wash is its own ink's, and while it
- * waits its words keep its own ink, fainter, where the theme's waiting ink could not be read on its
- * ground.
+ * ink and the light page's stroke stand on every page, and while it waits its words keep its own
+ * ink, fainter, where the theme's waiting ink could not be read on its ground. It paints nothing on
+ * its ground in any state, under a pointer too: a mark that brings a ground of that color then
+ * stands on one ground always, and a later line that paints there would show that mark's ground as
+ * a block.
  */
 function outlinedFace(theme: Theme, own?: AuthButtonColors) {
   if (own) {
-    const wash = alpha(own.ink, theme.palette.action.hoverOpacity);
     return {
       color: own.ink,
       backgroundColor: own.ground,
       borderColor: OUTLINED_STROKE_ON_A_LIGHT_PAGE,
       overflow: 'hidden',
       '&:hover': { backgroundColor: own.ground, borderColor: OUTLINED_STROKE_ON_A_LIGHT_PAGE },
-      '@media (hover: hover)': {
-        '&:hover': { backgroundImage: `linear-gradient(${wash}, ${wash})` },
-      },
       '&.Mui-disabled': {
         color: alpha(own.ink, theme.palette.action.disabledOpacity),
         borderColor: OUTLINED_STROKE_ON_A_LIGHT_PAGE,
