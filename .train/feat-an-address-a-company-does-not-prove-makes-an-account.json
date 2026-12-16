@@ -1,0 +1,59 @@
+{
+  "branch": "feat/an-address-a-company-does-not-prove-makes-an-account",
+  "packages": [
+    "server",
+    "ui",
+    "user"
+  ],
+  "suites": [
+    "packages/server/test/AccountDeletion.integration.test.ts",
+    "packages/server/test/AvatarPhotoFidelity.test.ts",
+    "packages/server/test/DbSessionStore.integration.test.ts",
+    "packages/server/test/DevLogin.test.ts",
+    "packages/server/test/DevLoginBootstrapAdmin.test.ts",
+    "packages/server/test/DevLoginBootstrapRoles.test.ts",
+    "packages/server/test/DevLoginStaleCookieFirstHit.test.ts",
+    "packages/server/test/EmailVerification.test.ts",
+    "packages/server/test/EstablishSessionRuntimeContract.test.ts",
+    "packages/server/test/ExecutePasswordReset.test.ts",
+    "packages/server/test/InitiatePasswordReset.test.ts",
+    "packages/server/test/LoginThrottle.integration.test.ts",
+    "packages/server/test/NoAddressesInLogs.integration.test.ts",
+    "packages/server/test/PasswordMigration.integration.test.ts",
+    "packages/server/test/SharedThrottleWindows.integration.test.ts",
+    "packages/server/test/Signup.test.ts",
+    "packages/server/test/SignupGuardSeam.test.ts",
+    "packages/server/test/SignupInvite.test.ts",
+    "packages/server/test/SignupRace.integration.test.ts",
+    "packages/server/test/SignupResendInvite.integration.test.ts",
+    "packages/server/test/SignupRoute.test.ts",
+    "packages/server/test/UpdateUserInfoAvatar.test.ts",
+    "packages/server/test/UpdateUserInfoClearAvatarByAdmin.test.ts",
+    "packages/server/test/UpdateUserInfoRefresh.test.ts",
+    "packages/server/test/UpdateUserInfoSessionRefresh.test.ts",
+    "packages/server/test/UserAccountAdmin.integration.test.ts",
+    "packages/server/test/UserCacheDoesNotStampPresence.integration.test.ts",
+    "packages/server/test/UserCacheMissingAccount.test.ts",
+    "packages/server/test/UserStatusGate.integration.test.ts",
+    "packages/server/test/avatarRoute.test.ts",
+    "packages/ui/test/authApi.test.ts",
+    "packages/ui/test/authFormsReadTheirFields.test.tsx",
+    "packages/ui/test/authPages.test.tsx",
+    "packages/ui/test/authRedirectReplacesTheAuthPage.test.tsx",
+    "packages/ui/test/forgotPasswordAnswer.test.tsx",
+    "packages/ui/test/loginHonoursReturnTo.test.tsx",
+    "packages/ui/test/loginMessageSeat.test.tsx",
+    "packages/ui/test/passwordResetAutofill.test.tsx",
+    "packages/ui/test/signupAutofill.test.tsx"
+  ],
+  "removes": [],
+  "section": {
+    "heading": "## Sign-in — Signing up with a company that does not confirm your email still makes your account, and a link in your mail confirms it",
+    "text": "- **Sign-up with a company that does not confirm your email** A person who signs up with a company that does not confirm their email address reads Confirm your email with that address, and the link in the mail finishes the account.\n- **Company buttons where a confirmation link asks for a log-in** A person who opens a confirmation link in a window where they are not logged in can log in there with their company's button, and the link then confirms.",
+    "smoke": [
+      "- NOT RUN: On Sign up tap Sign in with Microsoft with an account whose email Microsoft does not confirm: you read Confirm your email with that address, and the link in the mail opens the app.",
+      "- NOT RUN: Open a confirmation link in a window where you are not logged in and tap your company's button there: the link confirms and you are in the app."
+    ]
+  },
+  "notes": "An address a company does not prove still makes an account, which waits for its confirmation, and the screen after it is one screen. WHAT CHANGES IN user (the common package): one more ending of a sign-in with a company by name, confirm-email, which alone carries one member of its own, sentTo, the address a mail went to in lower case; a consumer that reads every ending reads one more. WHAT CHANGES IN user-server: where the product asks for the email confirmation and its invite rule leaves sign-up open to the address, the door of a sign-in with a company takes an address the company does not prove down the making's road, at once for a try that began on the sign-up page and asked first on every other page; the one place an account's row is made answers it as it answers a sign-up by the form at the same address (a new account or a waiting one started over is not confirmed, is asked to confirm, is mailed the link and its session opens and waits; an address in use is mailed that it is in use and nothing of its account changes), and the door answers the one ending in each case. A finish that asks first keeps the address in a member of its own of what is kept for one log-in (KeptForLogInPayload.emailNotProven), which the making reads. The email confirmation's page joins the pages a try may come back to, by its path alone. A sign-in that came to its account by a making reads its tie once more after its session is saved (a commit of its own). Where the product does not ask for the confirmation, and where sign-up is not open to the address, such a try ends as before. WHAT CHANGES IN user-ui: the exported class of a try gains one status of what a return came to, confirmEmail, with the address, so a consumer that reads every status reads one more; at it the page that finished the sign-in is replaced by the email confirmation's page inside the page, with the address in the router's state, and that page shows its waiting screen for it; the screen a mailed link opens for a log-in hosts the companies' rows and the return from a company, with the link's value kept in the tab's own storage while the browser is away; the log-in form takes one optional member. No sentence a person reads is added or changed. Cases: two in the log-in suite's describe of the door's routes, one row more in that describe's case of the tie that is read once more, and two in the page package's suite of the pages that finish a sign-in; the two stand-ins that added an ending's name where the common package lacked it are gone. No new suite file. Suites: the 39 the house's walker reaches from the change against the branch it stands over. No migration, no new dependency, no switch of its own. Needs first: feat/a-new-account-takes-the-name-a-company-sent (bb06cae8), which this branch is cut at. Held: nothing published."
+}
