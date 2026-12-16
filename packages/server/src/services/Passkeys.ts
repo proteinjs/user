@@ -77,11 +77,10 @@ export class Passkeys implements PasskeysService {
   /** The widest name a passkey takes: the `name` column's own width. */
   private static readonly NAME_MAX_LENGTH = 255;
 
-  private static readonly CONFIRM_FIRST = 'Confirm with your passkey first.';
+  private static readonly CONFIRM_FIRST = 'Confirm it’s you first.';
   private static readonly STEP_OVER = 'That step is over. Start again.';
-  private static readonly NO_SUCH_PASSKEY = 'This account has no such passkey.';
-  private static readonly LAST_PASSKEY =
-    'This account signs in with a passkey, so it keeps at least one. Add another before removing this one.';
+  private static readonly NO_SUCH_PASSKEY = 'That isn’t on this account.';
+  private static readonly LAST_PASSKEY = 'You need this to log in. Add another before removing this one.';
 
   private readonly logger = new Logger({ name: 'Passkeys' });
   private readonly digests = new RequestDigests();
@@ -121,7 +120,7 @@ export class Passkeys implements PasskeysService {
 
     const step = await this.confirmations.begin(account, sessionId, purpose);
     if (!step) {
-      throw new Error('This account has no passkey to confirm with.');
+      throw new Error('Face, fingerprint, or PIN isn’t set up for this account.');
     }
 
     return step;
@@ -187,7 +186,7 @@ export class Passkeys implements PasskeysService {
         message: 'Passkey add refused',
         obj: { account: this.digests.account(account.email), reason: verdict.reason },
       });
-      throw new Error('That passkey could not be added. Start again.');
+      throw new Error('That didn’t work. Start again.');
     }
 
     // A step begun with no confirmation adds a FIRST passkey only: if the account has gained one
@@ -201,7 +200,7 @@ export class Passkeys implements PasskeysService {
         message: 'Passkey add refused',
         obj: { account: this.digests.account(account.email), reason: enrollment.refused },
       });
-      throw new Error(enrollment.refused === 'taken' ? 'That passkey is already added.' : Passkeys.STEP_OVER);
+      throw new Error(enrollment.refused === 'taken' ? 'That’s already added.' : Passkeys.STEP_OVER);
     }
 
     const { passkey } = enrollment;
@@ -219,7 +218,7 @@ export class Passkeys implements PasskeysService {
       throw new Error('Enter a name.');
     }
     if (trimmed.length > Passkeys.NAME_MAX_LENGTH) {
-      throw new Error(`A passkey’s name is at most ${Passkeys.NAME_MAX_LENGTH} characters.`);
+      throw new Error(`A name is at most ${Passkeys.NAME_MAX_LENGTH} characters.`);
     }
     if (!this.isId(id) || !(await this.passkeys.rename(account.id, id, trimmed))) {
       throw new Error(Passkeys.NO_SUCH_PASSKEY);
@@ -256,7 +255,7 @@ export class Passkeys implements PasskeysService {
   /** Adding a passkey is for an account that may add one (`mayAdd`); any other is refused in words. */
   private async refuseUnlessMayAdd(account: Parameters<SecondFactorGate['mustUse']>[0]): Promise<void> {
     if (!(await this.mayAdd(account))) {
-      throw new Error('Passkeys are for accounts that sign in with one.');
+      throw new Error('That isn’t available for this account.');
     }
   }
 

@@ -1,0 +1,44 @@
+{
+  "branch": "feat/passkey-answers-and-mails-say-how-a-person-logs-in",
+  "packages": [
+    "server"
+  ],
+  "suites": [
+    "packages/server/test/AccountDeletion.integration.test.ts",
+    "packages/server/test/AvatarPhotoFidelity.test.ts",
+    "packages/server/test/DbSessionStore.integration.test.ts",
+    "packages/server/test/DevLogin.test.ts",
+    "packages/server/test/DevLoginBootstrapAdmin.test.ts",
+    "packages/server/test/DevLoginBootstrapRoles.test.ts",
+    "packages/server/test/DevLoginStaleCookieFirstHit.test.ts",
+    "packages/server/test/EmailVerification.test.ts",
+    "packages/server/test/ExecutePasswordReset.test.ts",
+    "packages/server/test/InitiatePasswordReset.test.ts",
+    "packages/server/test/LoginThrottle.integration.test.ts",
+    "packages/server/test/NoAddressesInLogs.integration.test.ts",
+    "packages/server/test/PasswordMigration.integration.test.ts",
+    "packages/server/test/SharedThrottleWindows.integration.test.ts",
+    "packages/server/test/Signup.test.ts",
+    "packages/server/test/SignupGuardSeam.test.ts",
+    "packages/server/test/SignupInvite.test.ts",
+    "packages/server/test/SignupRace.integration.test.ts",
+    "packages/server/test/SignupResendInvite.integration.test.ts",
+    "packages/server/test/SignupRoute.test.ts",
+    "packages/server/test/UpdateUserInfoAvatar.test.ts",
+    "packages/server/test/UpdateUserInfoClearAvatarByAdmin.test.ts",
+    "packages/server/test/UpdateUserInfoRefresh.test.ts",
+    "packages/server/test/UpdateUserInfoSessionRefresh.test.ts",
+    "packages/server/test/UserAccountAdmin.integration.test.ts",
+    "packages/server/test/avatarRoute.test.ts"
+  ],
+  "removes": [],
+  "section": {
+    "heading": "## Sign-in — The mails about a passkey and the answers on the account page say how you log in",
+    "text": "- **The mails after a passkey is added or removed** Each subject says that a way to log in was added or removed, and the first sentence says the passkey logs in with face, fingerprint, or PIN.\n- **The mail after an admin resets passkeys** It no longer says that you will add a new passkey the next time you sign in.\n- **What the account page answers when it refuses** A refused add, rename or removal of a passkey is answered in plain words, such as Confirm it’s you first.",
+    "smoke": [
+      "- NOT RUN: On the account page add a passkey: the mail that follows has the subject A new way to log in was added to your account, and its first sentence says face, fingerprint, or PIN.",
+      "- NOT RUN: Remove that passkey: the mail that follows has the subject A way to log in was removed from your account."
+    ]
+  },
+  "notes": "The words of the passkey service's answers and of its three mails, changed together. A sentence that says how a person logs in or confirms says face, fingerprint, or PIN; one passkey in a person's list keeps its name, passkey. WHAT CHANGES IN user-server: nine answers a person can read on a page that shows their passkeys (an add or a removal whose proof confirmed nothing, in the words the deletion's service already answers; a rename or a removal of a passkey that is gone; the removal of the one an account keeps; a confirmation by the device's own way for an account that holds none; a device's answer to an add that did not check; what a device made that is already kept; a name over the column's width; an add for an account that may not add one; a caller with no account row or no session), and the library's own words for the mail after an add, the mail after a removal and the mail after an admin's reset, which a product may still replace with its own. The mail after a reset keeps its subject and no longer says that the person will add a new passkey the next time they sign in. An admin's own sentences keep their words. No answer's meaning, no status and no code path changes: a consumer that compared one of these sentences, or matched a mail by its subject, reads new words. Cases: one new case in the suite of the passkey services (with no words of a product's own registered, neither the subject of the mail after an add nor the subject of the mail after a removal holds the word passkey); three comparisons of the changed sentence taken out where their case keeps its outcome, and three reads that follow the sentence where the answer is the outcome. No new suite file. Suites: the 26 the house's walker reaches from the change against the branch it stands over. No migration, no new dependency, no export added or removed, no switch of its own. Needs first: feat/an-address-a-company-does-not-prove-makes-an-account (92602cab), which this branch is cut at. Held: nothing published."
+}
