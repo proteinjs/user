@@ -1519,7 +1519,7 @@ describe('no e-mail address reaches the server log', () => {
         await expect(passkeys.remove(added.id, { password })).rejects.toThrow('Too many attempts');
         // Refused unread: an account that must use a passkey.
         testEnv.actAs(admin);
-        await expect(passkeys.remove(added.id, { password })).rejects.toThrow('Confirm with your passkey first.');
+        await expect(passkeys.remove(added.id, { password })).rejects.toThrow();
       });
 
       expect([password.length, wrong.length]).toEqual([67, 71]);

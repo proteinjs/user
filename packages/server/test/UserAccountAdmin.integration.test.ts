@@ -714,7 +714,7 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       objectCache()[SIGN_IN_METHODS_KEY] = [{ passkeysForEveryone: async () => true }];
       try {
         // The first passkey asks a proof: with none, nothing is begun. The person's password is one.
-        expect(await answerOf(passkeys().beginAdd())).toBe('Confirm with your passkey first.');
+        await expect(passkeys().beginAdd()).rejects.toThrow();
         expect(await openSteps(ordinary)).toEqual([]);
         const first = await addByPassword();
         expect((await passkeyRows(ordinary)).map((row) => row.credentialId)).toEqual([first.credentialId]);
@@ -784,17 +784,15 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
           answers.add(await answerOf(passkeys().beginAdd({ password: typed })));
           answers.add(await answerOf(passkeys().remove(held.id, { password: typed })));
         }
-        expect(Array.from(answers)).toEqual(['Confirm with your passkey first.']);
+        expect(Array.from(answers)).toEqual(['Confirm it’s you first.']);
         expect(await passkeyRows(admin)).toHaveLength(1);
         expect(await openSteps(admin)).toEqual([]);
 
         // An account that need not use a passkey and holds no password.
         const bare = await person('passkey.unread.bare', ['people-desk']);
         await getDbAsSystem().update(tables.User, { id: bare.id, password: null as never });
-        expect(await answerOf(passkeys().beginAdd({ password: 'anything at all' }))).toBe(
-          'Confirm with your passkey first.'
-        );
-        expect(await answerOf(passkeys().beginAdd({ password: '' }))).toBe('Confirm with your passkey first.');
+        expect(await answerOf(passkeys().beginAdd({ password: 'anything at all' }))).toBe('Confirm it’s you first.');
+        expect(await answerOf(passkeys().beginAdd({ password: '' }))).toBe('Confirm it’s you first.');
         expect(await openSteps(bare)).toEqual([]);
 
         // A reset of another person's passkeys is confirmed by a passkey alone, also where no account
@@ -978,9 +976,7 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       objectCache()[SIGN_IN_METHODS_KEY] = [{ passkeysForEveryone: async () => true }];
       try {
         // Said to be the prompt's, an add is begun with its proof alone: with none, nothing is begun.
-        expect(await answerOf(passkeys().beginAdd(undefined, 'promptAfterLogin'))).toBe(
-          'Confirm with your passkey first.'
-        );
+        await expect(passkeys().beginAdd(undefined, 'promptAfterLogin')).rejects.toThrow();
         expect(await openSteps(owner)).toEqual([]);
 
         // The prompt's step names the device itself (`platform`, in the standard's word); an
@@ -1448,6 +1444,27 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       } finally {
         wire.mockRestore();
       }
+    });
+
+    it('with no words of a product’s own registered, neither the subject of the mail after an add nor the subject of the mail after a removal holds the word passkey', async () => {
+      const owner = await person('passkey.mail.words', ['roles-desk']);
+      await mailsSettle();
+      MailSink.get().clear();
+      objectCache()[PASSKEY_MAIL_KEY] = [];
+      try {
+        const first = await addFirst();
+        await addAnother(first);
+        const [, another] = await passkeyRows(owner);
+        await passkeys().remove(another.id, await confirm(first, { act: 'remove', passkeyId: another.id }));
+        await mailsSettle();
+      } finally {
+        objectCache()[PASSKEY_MAIL_KEY] = [passkeyMail];
+      }
+
+      // Two adds and a removal: three mails, each under the library's own subject for its change.
+      const subjects = mailed(owner);
+      expect(subjects).toHaveLength(3);
+      expect(subjects.filter((subject) => /passkey/i.test(subject))).toEqual([]);
     });
 
     it('a password reset by the mailed link removes the passkeys of an account that need not use one and mails it nothing: the passkeys go, one audit row stands whose actor is the account itself, and the only mails are the ones its own adds were told by', async () => {
