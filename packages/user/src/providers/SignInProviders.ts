@@ -3,7 +3,7 @@
  * in the order their buttons stand on a page. The words on a company's button are a page's own, and
  * a server reads the keys and never those words.
  */
-export const SIGN_IN_PROVIDER_KEYS = ['google', 'microsoft'] as const;
+export const SIGN_IN_PROVIDER_KEYS = ['apple', 'google', 'microsoft'] as const;
 export type SignInProviderKey = (typeof SIGN_IN_PROVIDER_KEYS)[number];
 
 /**
@@ -11,6 +11,7 @@ export type SignInProviderKey = (typeof SIGN_IN_PROVIDER_KEYS)[number];
  * the company by. One home, read by both.
  */
 export const SIGN_IN_PROVIDER_NAMES: Readonly<Record<SignInProviderKey, string>> = {
+  apple: 'Apple',
   google: 'Google',
   microsoft: 'Microsoft',
 };

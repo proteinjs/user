@@ -17,8 +17,8 @@ import type { SignInProviderKey } from '@proteinjs/user';
  * Its shape: one object, members added as the pages need them, each read by the one page that shows it.
  * Today the closed state's words, the sign-up page's agreement sentence, the sign-up's timing token, the
  * mark for the word passkey, how the device a person is on unlocks, the sentence of a sign-in's ending
- * and the mark of a company's button. With no registration the pages show only the library's own words,
- * no mark and no company's button, and a sign-up carries no timing token.
+ * and the mark of a company's button with its size. With no registration the pages show only the library's
+ * own words, no mark and no company's button, and a sign-up carries no timing token.
  */
 export interface AuthPageProduct extends Loadable {
   /** The line under "Forgot password?" while sign-up is closed: its words and the address it opens. */
@@ -66,11 +66,22 @@ export interface AuthPageProduct extends Loadable {
    * product offers no button for that company here: a page draws a company's button only where the
    * page's fact names the company and the product handed its mark. So a product also answers none
    * where its pages run somewhere a sign-in with a company cannot be finished (a shell of its own).
-   * The mark draws at its company's own size for a button 48px tall and in its company's own colors,
-   * in a seat 24px wide and 24px tall. A page asks once, while it first renders. With none registered
-   * no company's button stands.
+   * The mark draws at its company's own size for a button 48px tall and in its company's own colors.
+   * Its seat is 24px wide and 24px tall and is the mark's center, so the marks of a column stand on
+   * one line: a mark that draws larger than its seat stands whole, centered on it, and the product
+   * names its size (`signInProviderMarkSize`). A page asks once, while it first renders. With none
+   * registered no company's button stands.
    */
   signInProviderMark?: (provider: SignInProviderKey) => ComponentType | undefined;
+  /**
+   * The size, in px, that the product's mark for a company's button draws at, where the mark
+   * draws larger than its seat: the width and the height of the box it stands in. At most the
+   * button's own 48; a larger one is taken as 48. Where a mark of a column is larger than its seat
+   * the words of every row of that column begin clear of it, on one edge. With none named a mark
+   * is taken to fit its seat, and a column whose marks all fit theirs stands as it does with no
+   * size named. A page asks once, while it first renders.
+   */
+  signInProviderMarkSize?: (provider: SignInProviderKey) => number | undefined;
 }
 
 /**

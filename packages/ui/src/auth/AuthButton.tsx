@@ -27,7 +27,9 @@ export interface AuthButtonProps {
   ownColors?: AuthButtonColors;
   /**
    * A mark drawn before the words: 17px tall in the button's own ink, in a seat 24px wide with 10px
-   * after it. The mark and the words stand together in the middle of the button.
+   * after it. The mark and the words stand together in the middle of the button. The seat is the
+   * mark's center: a mark that draws at a size of its own stands whole and centered on it, also
+   * where it is larger than the seat.
    */
   mark?: ComponentType;
   /**
@@ -37,12 +39,38 @@ export interface AuthButtonProps {
    * are neither drawn nor read. They keep room only beside a mark.
    */
   wordsRoom?: string[];
+  /**
+   * The size, in px, of the largest mark of the button's column, where a mark draws at a size of
+   * its own that is larger than the seat: at most the button's own height. The words then begin
+   * clear of that mark, and a column hands every one of its buttons the same size, so every first
+   * letter stays on one edge. With none handed, or one that fits the seat, the words stand 10px
+   * after the seat.
+   */
+  marksRoom?: number;
 }
 
 /** A ground and an ink of a pill's own, as colors a style sheet reads. */
 export interface AuthButtonColors {
   ground: string;
   ink: string;
+}
+
+/** The button's height, in px. */
+const HEIGHT = 48;
+/** The seat of a mark: its width and its height, in px. */
+const MARK_SEAT = 24;
+/** The least room between the seat of a mark and the words, in px. */
+const ROOM_AFTER_THE_SEAT = 10;
+
+/**
+ * The room between the seat of a mark and the words, in px, in a column whose largest mark is
+ * `marksRoom` wide. A mark is centered on its seat, so one larger than the seat stands past the
+ * seat's edge by half of what it is larger by: the words begin there, or 10px after the seat where
+ * that is further. A size is taken up to the button's own height, and none is the seat's own.
+ */
+function roomAfterTheSeat(marksRoom?: number): number {
+  const largest = typeof marksRoom === 'number' && marksRoom > MARK_SEAT ? Math.min(marksRoom, HEIGHT) : MARK_SEAT;
+  return Math.max(ROOM_AFTER_THE_SEAT, (largest - MARK_SEAT) / 2);
 }
 
 /**
@@ -101,7 +129,19 @@ function outlinedFace(theme: Theme, own?: AuthButtonColors) {
  * in a ground and an ink of its own (`ownColors`).
  */
 export function AuthButton(props: AuthButtonProps) {
-  const { children, busy, disabled, type, href, onClick, outlined, ownColors, mark: Mark, wordsRoom } = props;
+  const {
+    children,
+    busy,
+    disabled,
+    type,
+    href,
+    onClick,
+    outlined,
+    ownColors,
+    mark: Mark,
+    wordsRoom,
+    marksRoom,
+  } = props;
   return (
     <Button
       fullWidth
@@ -113,7 +153,7 @@ export function AuthButton(props: AuthButtonProps) {
       href={href}
       onClick={onClick}
       sx={(theme) => ({
-        height: 48,
+        height: HEIGHT,
         borderRadius: '999px',
         fontSize: '1rem',
         fontWeight: 500,
@@ -134,9 +174,9 @@ export function AuthButton(props: AuthButtonProps) {
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
-              width: 24,
-              height: 24,
-              mr: '10px',
+              width: MARK_SEAT,
+              height: MARK_SEAT,
+              mr: `${roomAfterTheSeat(marksRoom)}px`,
               fontSize: '17px',
             }}
           >
