@@ -6,9 +6,8 @@ import { NOT_AN_EMAIL_ADDRESS_SENTENCE, UserAuth, UserSignup, routes } from '@pr
 import { BlankCredentials } from '../authentication/BlankCredentials';
 import { JsonBody } from '../authentication/JsonBody';
 import { PasswordSession } from '../authentication/PasswordSession';
-import { DisposableEmailDomains } from '../services/DisposableEmailDomains';
 import { Signup } from '../services/Signup';
-import { getDefaultSignupGuard, SignupGuardFacts } from '../services/SignupGuard';
+import { SignupAdmission } from '../services/SignupAdmission';
 import { PasswordRules } from '../authentication/PasswordRules';
 import { ClientAddress } from '../throttle/ClientAddress';
 
@@ -63,12 +62,13 @@ type SignupSubmission = Partial<UserSignup> & {
  * account over while this one was still at work), the session is ended, so two sign-ups for one
  * address at the same moment end as two in a row. The caller is answered as ever.
  *
- * The NO-INVITE road passes three doors before any write, in this order: the product's invite rule
- * asked about the address (`Signup.inviteRequiredOf`, refused with the rule's own sentence), the
- * throwaway-mail list (`DisposableEmailDomains`, refused with its one sentence) and the consumer's registered
- * `DefaultSignupGuard`, handed the submission's facts (`SignupGuardFacts`) — `refuse` answers
- * `{ error: sentence }`, `drop` answers exactly as success, and neither writes an account or
- * mints a session. The invite road passes neither: an invited address was chosen by an admin.
+ * The NO-INVITE road passes the checks before any write (`SignupAdmission`, which holds the three
+ * and their order: the product's invite rule asked about the address, the throwaway-mail list and
+ * the consumer's registered `DefaultSignupGuard`). The route says the sign-up arrived by the form
+ * and hands the form's two fields as sent. A refusal answers `{ error: sentence }`, a drop answers
+ * exactly as success, and neither writes an account or mints a session; an invite rule that rejects
+ * is answered as `createUser`'s failure is. The invite road passes none of them: an invited address
+ * was chosen by an admin.
  */
 export const signup: Route = {
   path: routes.signup.path,
@@ -124,34 +124,21 @@ export const signup: Route = {
         return;
       }
 
-      let inviteRequired: string | undefined;
-      try {
-        inviteRequired = await new Signup().inviteRequiredOf(email.toLowerCase());
-      } catch (error: any) {
-        answerFailure(response, digests, error);
+      // The form's two optional fields are text or nothing, as sent; that the sign-up arrived by the
+      // form is said here, and nothing of the body says how it arrived.
+      const admission = await new SignupAdmission().check(request, {
+        email,
+        arrivedBy: 'form',
+        honeypot: typeof body.website === 'string' ? body.website : undefined,
+        formToken: typeof body.formToken === 'string' ? body.formToken : undefined,
+      });
+      if (admission.admission === 'failed') {
+        answerFailure(response, digests, admission.error);
         return;
       }
-      if (inviteRequired) {
-        logger.info({ message: 'Signup refused: an invite is required', obj: { account: digests.account(email) } });
-        response.send({ error: inviteRequired });
-        return;
-      }
-
-      if (new DisposableEmailDomains().isDisposable(email)) {
-        logger.info({ message: 'Signup refused: throwaway-mail domain', obj: { account: digests.account(email) } });
-        response.send({ error: DisposableEmailDomains.REFUSAL });
-        return;
-      }
-
-      const facts = signupFacts(request, body, email);
-      const verdict = await getDefaultSignupGuard().check(facts);
-      if (verdict.verdict !== 'allow') {
-        logger.info({
-          message: `Signup ${verdict.verdict === 'refuse' ? 'refused' : 'dropped'} by the guard`,
-          obj: { account: digests.account(email), device: facts.clientDevice },
-        });
+      if (admission.admission !== 'admitted') {
         // A drop answers exactly as success: the caller learns nothing it can iterate against.
-        response.send(verdict.verdict === 'refuse' ? { error: verdict.sentence } : {});
+        response.send(admission.admission === 'refused' ? { error: admission.sentence } : {});
         return;
       }
     }
@@ -180,15 +167,6 @@ export const signup: Route = {
 
 /** The one sentence a sign-up reads when it could not be carried out and the reason is not a person's to mend. */
 const SIGN_UP_FAILED = 'Sign up failed.';
-
-/** The facts the guard judges — the address lowercased, the form's two optional fields as sent, the device as a digest. */
-const signupFacts = (request: any, body: SignupSubmission, email: string): SignupGuardFacts => ({
-  email: email.toLowerCase(),
-  honeypot: typeof body.website === 'string' ? body.website : undefined,
-  formToken: typeof body.formToken === 'string' ? body.formToken : undefined,
-  clientDevice: new RequestDigests().coarseIp(new ClientAddress().of(request)),
-  hasUserAgent: Boolean(request.headers?.['user-agent']),
-});
 
 /**
  * A failure of `createUser` or of the invite rule: createUser throws plain-words errors deliberately
