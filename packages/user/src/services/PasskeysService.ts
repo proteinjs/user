@@ -21,7 +21,10 @@ export type PasskeyView = {
   lastUsedAt: Moment | null;
   /** Whether it was backed up (synced across the person's devices) when last used. */
   backedUp: boolean;
-  /** Whether its owner may remove it: the last passkey of an account that must use one may not go. */
+  /**
+   * Whether its owner may remove it. The last passkey of an account that must use one may not go,
+   * nor the last passkey of an account that holds no password and is tied to no company.
+   */
   removable: boolean;
 };
 
@@ -37,7 +40,8 @@ export type AccountProofs = { passkey: boolean; password: boolean; providers: Si
  * The caller's passkeys, whether the caller's account must sign in with one (`required`), whether
  * the caller may add one (`mayAdd`), whether a page may ask the caller to add one right after a
  * log-in (`promptAfterLogin`: the product has that prompt on, and the account may add a passkey,
- * holds none and need not use one), and which proofs the caller's account may give for each act a
+ * holds none and need not use one), whether the caller's account holds a password (`passwordSet`:
+ * an account may hold none), and which proofs the caller's account may give for each act a
  * confirmation is asked for (`proofs`, by the act's name: what the list names for an act is what
  * that act then takes, and nothing else is taken). A page shows what these say and keeps no rule
  * of its own.
@@ -46,6 +50,7 @@ export type PasskeyList = {
   required: boolean;
   mayAdd: boolean;
   promptAfterLogin: boolean;
+  passwordSet: boolean;
   proofs: Record<PasskeyConfirmationPurpose['act'], AccountProofs>;
   passkeys: PasskeyView[];
 };
@@ -135,7 +140,8 @@ export interface PasskeysService extends Service {
   /**
    * The caller's passkeys, oldest first, each with whether it may be removed; whether the caller's
    * account must use one; whether the caller may add one; whether a page may ask the caller to
-   * add one right after a log-in; and which proofs the caller's account may give for each act.
+   * add one right after a log-in; whether the caller's account holds a password; and which proofs
+   * the caller's account may give for each act.
    */
   list(): Promise<PasskeyList>;
   /**
@@ -167,7 +173,8 @@ export interface PasskeysService extends Service {
   /**
    * Remove one of the caller's passkeys, with a confirmation made for removing exactly that one
    * or, for an account that need not use a passkey, with its password. The last passkey of an
-   * account that must use one is refused. Every OTHER session of the account ends; the one that
+   * account that must use one is refused, and so is the last passkey of an account that holds no
+   * password and is tied to no company. Every OTHER session of the account ends; the one that
    * removed it stays.
    */
   remove(id: string, confirmation: PasskeyConfirmation | PasswordConfirmation): Promise<void>;

@@ -48,7 +48,9 @@ describe('Password KDF migration', () => {
       ...fields,
     });
 
-  const userRow = async (email: string) => await getDbAsSystem().get(tables.User, { email });
+  /** The row at `email`, read as one that holds a password: every row of this suite is written with one. */
+  const userRow = async (email: string) =>
+    (await getDbAsSystem().get(tables.User, { email })) as User & { password: string };
 
   const runConversion = async () => await new ConvertLegacyPasswords().record.run();
 

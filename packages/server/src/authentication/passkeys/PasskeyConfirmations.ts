@@ -362,9 +362,12 @@ export class PasskeyConfirmations {
     return 'the account holds no password';
   }
 
-  /** Whether the account holds a password: the one place this class asks it. */
+  /**
+   * Whether the account holds a password: the one place this class asks it, and the hasher's
+   * answer (`PasswordHasher.isSet`). Nothing here tests the account's password cell itself.
+   */
   private holdsPassword(account: ConfirmingAccount): boolean {
-    return Boolean(account.password);
+    return new PasswordHasher().isSet(account.password);
   }
 
   /** Whether what the client sent is the account's password, an object that carries one, and not a passkey's confirmation. */

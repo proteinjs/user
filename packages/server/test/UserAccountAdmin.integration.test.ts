@@ -28,6 +28,8 @@ import { EmailVerificationToken } from '../src/authentication/EmailVerificationT
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { PasswordResetToken } from '../src/authentication/PasswordResetToken';
 import { PasskeyConfirmations } from '../src/authentication/passkeys/PasskeyConfirmations';
+import { UserPasskeys } from '../src/authentication/passkeys/UserPasskeys';
+import { WebAuthnVerifier } from '../src/authentication/passkeys/WebAuthnVerifier';
 import { LinkedIdentities } from '../src/authentication/providers/LinkedIdentities';
 import { PasskeyEmails } from '../src/emails/PasskeyEmails';
 import { SocketIOSessionWatcher } from '../src/authentication/SocketIOSessionWatcher';
@@ -585,6 +587,7 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
         required: false,
         mayAdd: false,
         promptAfterLogin: false,
+        passwordSet: true,
         proofs: PASSWORD_ALONE,
         passkeys: [],
       });
@@ -970,6 +973,7 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
         required: false,
         mayAdd: false,
         promptAfterLogin: false,
+        passwordSet: true,
         proofs: PASSWORD_ALONE,
         passkeys: [],
       });
@@ -992,6 +996,58 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       const [held] = off.passkeys;
       await passkeys().remove(held.id, await confirm(own, { act: 'remove', passkeyId: held.id }));
       expect(await passkeyRows(ordinary)).toEqual([]);
+    });
+
+    it('an account that holds no password: the list says it holds none and names its password as the proof of no act; it keeps its last passkey once an admin’s change of its address has left it tied to no company, as the list then says, and removes it while it is tied to one', async () => {
+      const ties = new LinkedIdentities();
+      const company = { provider: 'google', subject: 'passkey.bare.person' };
+      // A person's row written as the system writes one with no password: the cell is left absent.
+      const bare = await getDbAsSystem().insert(tables.User, {
+        name: 'passkey.bare.owner',
+        email: 'passkey.bare.owner@test.local',
+        emailVerified: true,
+        roles: ['people-desk'],
+      });
+      testEnv.actAs(bare);
+      const noProof = { passkey: false, password: false, providers: [] };
+      expect(await passkeys().list()).toEqual({
+        required: false,
+        mayAdd: false,
+        promptAfterLogin: false,
+        passwordSet: false,
+        proofs: { add: noProof, remove: noProof, reset: noProof, delete: noProof },
+        passkeys: [],
+      });
+
+      // It holds one passkey, enrolled through the rows' owner, and is tied to a company.
+      const own = new SoftwareAuthenticator();
+      const verifier = WebAuthnVerifier.forDeclaredRelyingParty();
+      const options = await verifier.registrationOptions(bare, []);
+      const enrolled = await verifier.verifyRegistration(own.register(options, ORIGIN), options.challenge);
+      if (!enrolled.verified) {
+        throw new Error(enrolled.reason);
+      }
+      await new UserPasskeys().insertFirst(bare.id, enrolled.credential);
+      await ties.tie(bare.id, company);
+      const [held] = await passkeyRows(bare);
+      const removable = async () => (await passkeys().list()).passkeys.map((passkey) => passkey.removable);
+      const remove = async () =>
+        await passkeys().remove(held.id, await confirm(own, { act: 'remove', passkeyId: held.id }));
+      expect(await removable()).toEqual([true]);
+
+      // An admin changes its address, which takes its ties off: the passkey is the one way it has left to log in.
+      testEnv.actAs(actor);
+      await service().setEmail(bare.id, 'passkey.bare.moved@test.local');
+      testEnv.actAs(bare);
+      expect(await removable()).toEqual([false]);
+      await expect(remove()).rejects.toThrow();
+      expect((await passkeyRows(bare)).map((row) => row.id)).toEqual([held.id]);
+
+      // Tied to a company again, it may let the passkey go.
+      await ties.tie(bare.id, company);
+      expect(await removable()).toEqual([true]);
+      await remove();
+      expect(await passkeyRows(bare)).toEqual([]);
     });
 
     it('the list says whether a page may ask for a passkey right after a log-in: it may for a person who may add one and holds none, where the product has that prompt on; it may not where the product has it off, for a person who may not add one, once the person holds one, for an account that must use one, and for one that waits to confirm its email address', async () => {

@@ -43,7 +43,7 @@ const logger = new Logger({ name: 'userCache' });
 export const userCache: SessionDataCache<User> = {
   key: USER_SESSION_CACHE_KEY,
   create: async (sessionId: string, userEmail: string): Promise<User> => {
-    let user = guestUser;
+    let user: User = guestUser;
     if (userEmail) {
       const defaultAdmin = DefaultAdminCredentials.identityOf(userEmail);
       if (defaultAdmin) {

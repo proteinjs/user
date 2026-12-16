@@ -52,7 +52,10 @@ export async function judgeCredentials(email: string, password: string): Promise
   // same password check every refusal pays (its verdict discarded), so neither the words nor the
   // timing tell.
   const { user, matches } = await checkPassword(email, password);
-  if (!user || !matches || DefaultAdminCredentials.is(email)) {
+  const hasher = new PasswordHasher();
+  // An account that holds no password (`PasswordHasher.isSet`) is refused as any wrong try is,
+  // whatever the check came to, and nothing a session could be made on is kept.
+  if (!user || !matches || !hasher.isSet(user.password) || DefaultAdminCredentials.is(email)) {
     return { refusal: WRONG_CREDENTIALS };
   }
 
@@ -76,10 +79,11 @@ export async function judgeCredentials(email: string, password: string): Promise
  * the address has an account: with none, the password is verified against a stand-in of the
  * same cost (`PasswordHasher.verifyAgainstNothing`), so a refusal's timing says nothing about
  * the address. The row's password is checked as whose row it is asks (`PasswordHasher.modeOf`):
- * a person's row in neither KDF format matches nothing at that same cost, so a refusal's timing
- * says nothing about the format a row is in either. The login door also runs it on a throttled
- * try and discards the verdict, so a throttled answer takes as long as a refused password. No
- * side effects (no write, no log).
+ * a person's row in neither KDF format matches nothing at that same cost, and so does a person's
+ * row that holds no password, so a refusal's timing says nothing about the format a row is in, or
+ * whether it holds a password at all, either. The login door also runs it on a throttled try and
+ * discards the verdict, so a throttled answer takes as long as a refused password. No side effects
+ * (no write, no log).
  */
 export async function checkPassword(email: string, password: string): Promise<{ user?: User; matches: boolean }> {
   // Fetch by EMAIL ONLY and compare in code — never query by password hash. Query-by-hash

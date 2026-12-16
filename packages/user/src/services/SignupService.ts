@@ -38,9 +38,10 @@ export type EmailConfirmationStateResponse = {
 /**
  * The signup route's request body (`routes.signup`). Without an invite token: `email` and `password`;
  * the account is made with an empty name. With an invite token: `name` and `password` (the invite
- * carries the email).
+ * carries the email). A sign-up by this form always carries a password, as typed.
  */
-export type UserSignup = Pick<User, 'password'> & {
+export type UserSignup = {
+  password: string;
   email?: User['email'];
   name?: User['name'];
 };

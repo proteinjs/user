@@ -61,6 +61,8 @@ const testEnv = new UserServerTestEnvironment();
  *   one address however it was typed — and never the address;
  * - tries in flight at the same moment cannot all pass the account's window together;
  * - a refusal for an account still in the legacy password format takes as long as any other;
+ * - an account that holds no password is refused as a wrong password is and takes as long, with
+ *   each try counted and nothing written to its row;
  * - a field that is not text is a blank one: the door answers, it never throws;
  * - a body that was not sent as JSON is answered 415 and nothing of it is read.
  *
@@ -488,6 +490,55 @@ describe('login route throttle', () => {
     const convertedRatio = median(convertedRow) / median(current);
     expect(convertedRatio).toBeGreaterThan(0.6);
     expect(convertedRatio).toBeLessThan(1.4);
+  });
+
+  it('an account that holds no password is refused as a wrong password is, and its refusal takes as long: each try is counted, nothing is written to its row and no session is opened, and at the limit it is told to wait as any account is', async () => {
+    await createAccount('throttle-password-held@test.local');
+    // A person's row written as the system writes one with no password: the cell is left absent,
+    // the way a declared machine account's row stands before its credential is minted.
+    const bare = await getDbAsSystem().insert(tables.User, {
+      name: 'Throttle User',
+      email: 'throttle-password-none@test.local',
+      emailVerified: true,
+      roles: [],
+    });
+    const row = async () => await getDbAsSystem().get(tables.User, { id: bare.id });
+    const written = await row();
+    expect(written.password ?? null).toBeNull();
+
+    /** One wrong try for `email` from `ip`: what the door answered, and how long it took. */
+    const timed = async (ip: string, email: string) => {
+      let answer: Attempt | undefined;
+      const ms = await elapsedMs(async () => {
+        answer = await attempt(ip, email, 'wrong guess');
+      });
+      return { ms, answer: answer as Attempt };
+    };
+    const held: number[] = [];
+    const none: number[] = [];
+    // Interleaved, as the samples above are; seven tries keep each account under its own window.
+    for (let i = 0; i < 7; i++) {
+      held.push((await timed(`100.64.7.${i + 1}`, 'throttle-password-held@test.local')).ms);
+      const refused = await timed(`100.64.8.${i + 1}`, 'throttle-password-none@test.local');
+      none.push(refused.ms);
+      expect(refused.answer.sent).toEqual({ error: WRONG });
+      expect(refused.answer.signedInAs).toBeUndefined();
+    }
+
+    // A row with no password has nothing to verify: without the stand-in its refusal lands far under 0.6.
+    const ratio = median(none) / median(held);
+    expect(ratio).toBeGreaterThan(0.6);
+    expect(ratio).toBeLessThan(1.6);
+
+    // Each try was counted as a wrong one: three more make ten, and the eleventh is told to wait.
+    const email = () => 'throttle-password-none@test.local';
+    expect(await errors(3, (i) => `100.64.9.${i + 1}`, email, 'wrong guess')).toEqual(Array(3).fill(WRONG));
+    const eleventh = await attempt('100.64.9.50', email(), 'wrong guess');
+    expect(eleventh.sent).toEqual({ error: THROTTLED });
+    expect(eleventh.signedInAs).toBeUndefined();
+
+    // Nothing was written to the row by any of the eleven: it holds no password still.
+    expect(await row()).toEqual(written);
   });
 
   it('a field that is not text is a blank one: the door answers and never throws', async () => {
