@@ -20,6 +20,10 @@ export const routes: { [name: string]: { path: string; method: 'get' | 'post' | 
    * A signed-in person's page may begin with a third member, `act`: the sign-in is then to confirm
    * that act of the person (`ProviderConfirmedAct`) and logs nobody in. Its finish answers
    * `{ confirmation, provider }`, a value the page hands on with the act itself, or `{ ending }`.
+   *
+   * A third body, `{ create: true }`, makes the account a finish said may be made (the ending
+   * `can-create-account`), on the person's word. Nothing else of it is read: what the sign-in
+   * proved is taken from a cookie the finish set. It is answered as a finish is.
    */
   providerSignIn: { path: '/user/provider-sign-in', method: 'post' },
   /**

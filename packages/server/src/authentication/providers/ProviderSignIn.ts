@@ -16,6 +16,9 @@ import {
   tables,
   uiRoutes,
 } from '@proteinjs/user';
+import { EmailConfirmation } from '../../services/EmailConfirmation';
+import { ProviderCreateUserResult, Signup } from '../../services/Signup';
+import { SignupAdmission, SignupAdmissionAnswer } from '../../services/SignupAdmission';
 import { ClientAddress } from '../../throttle/ClientAddress';
 import { RequestDigests } from '../../throttle/RequestDigests';
 import { SignInThrottle, signInThrottle } from '../../throttle/SignInThrottle';
@@ -23,9 +26,15 @@ import { SignInMethods, SignInProviderHere } from '../EnabledSignInMethods';
 import { JsonBody } from '../JsonBody';
 import { SignInCompletion, UNABLE_TO_LOG_IN } from '../SignInCompletion';
 import { SignedInAccount } from '../SignedInAccount';
-import { AnsweredProviderTry, AuthChallenges, ConfirmingTryRow, MintedProviderTry } from '../passkeys/AuthChallenges';
+import {
+  AnsweredProviderTry,
+  AuthChallenges,
+  ConfirmingTryRow,
+  KeptForLogInPayload,
+  MintedProviderTry,
+} from '../passkeys/AuthChallenges';
 import { PasskeyConfirmations } from '../passkeys/PasskeyConfirmations';
-import { AccountLinking, AccountLinkingEnding } from './AccountLinking';
+import { AccountLinking, AccountLinkingDecision, AccountLinkingEnding } from './AccountLinking';
 import { IdTokenVerifier, SignedAnswerRefusal } from './IdTokenVerifier';
 import { KeptForLogIn } from './KeptForLogIn';
 import { LinkedIdentities } from './LinkedIdentities';
@@ -54,8 +63,19 @@ type KeptOfAnAnswer = { proved: ProvenIdentity } | { ending: 'did-not-finish' | 
 type CompanyAnswer = { carried?: string; code?: string; error?: string; issuer?: string };
 
 /**
- * A SIGN-IN WITH A COMPANY, for an account that exists: a person taps a company's button, proves
- * who they are on the company's own page, and comes back. Three requests, at two paths.
+ * How a proof came to the one place that follows it (`completed`): at the finish of a try, with the
+ * page the try began on as the try's own row keeps it; or kept for one log-in and claimed by the
+ * third body, on the person's word that an account is to be made.
+ */
+type ProofArrival = { at: 'finish'; landing: string } | { at: 'create' };
+
+/** A proof that is being followed: the company, what it proved of the person, and how the proof came. */
+type FollowedProof = { provider: SignInProviderKey; proved: ProvenIdentity; arrival: ProofArrival };
+
+/**
+ * A SIGN-IN WITH A COMPANY: a person taps a company's button, proves who they are on the company's
+ * own page, and comes back. It signs in an account that exists, and makes one where none does and
+ * one may be made. Three requests, at two paths, and a fourth where the page asks first.
  *
  * THE START, `POST /user/provider-sign-in` with `{ provider, landing }`: the company's key, and
  * the address of the page the person is on. It begins a try (a row of the challenge table,
@@ -90,18 +110,48 @@ type CompanyAnswer = { carried?: string; code?: string; error?: string; issuer?:
  * name from `PROVIDER_SIGN_IN_ENDINGS`, which the page puts into words) or `{ error }` (the
  * log-in's own sentence).
  *
- * A FIRST TIE of the company's id for the person to the account is written only once the one end
- * has opened the session (`LinkedIdentities.tie`), so an account that was refused is never tied.
- * Where that write fails the session stands, and the next sign-in is joined by the email again.
+ * A FIRST TIE of the company's id for the person to an account that existed is written only once
+ * the one end has opened the session (`LinkedIdentities.tie`), so an account that was refused is
+ * never tied. Where that write fails the session stands, and the next sign-in is joined by the
+ * email again.
  *
  * WHAT IS KEPT FOR ONE LOG-IN. Where the company's answer verified and shared an email address,
- * and the sign-in ended with no account signed in (`no-account`, `email-not-proven`,
- * `not-joined`), what the answer proved is kept as a row of its own
- * (`AuthChallenges.mintKeptForLogIn`) and its value set as a cookie on the two log-in routes
- * (`KeptForLogIn`): a log-in that follows in this browser can join the company's sign-in to the
- * account it opens. The email address is kept, and answered to the page, only where the company
- * proves it. Nothing is kept where the company shared no address, where the account must use a
- * passkey, where the person declined, or where the try did not finish.
+ * and the sign-in ended with no account signed in (`no-account`, `can-create-account`,
+ * `email-not-proven`, `not-joined`), what the answer proved is kept as a row of its own
+ * (`AuthChallenges.mintKeptForLogIn`) and its value set as a cookie on the two log-in routes and
+ * on this door's own path (`KeptForLogIn`): a log-in that follows in this browser can join the
+ * company's sign-in to the account it opens, and the third body can make an account from it. The
+ * email address is kept, and answered to the page, only where the company proves it. Nothing is
+ * kept where the company shared no address, where the account must use a passkey, where the
+ * person declined, or where the try did not finish.
+ *
+ * WHERE NO ACCOUNT IS REACHED AT AN ADDRESS THE COMPANY PROVES, THE SIGN-IN MAY MAKE ONE. An
+ * address at an account that waits (`EmailConfirmation.waits`) is met exactly as an address no
+ * account holds: the joining rules are handed no holder for it (`rulesGive`). A try that began on
+ * the sign-up page goes to the making at once. A try that began on any other page is asked first:
+ * where the product's invite rule leaves sign-up open to the address (`Signup.inviteRequiredOf`),
+ * the finish answers the ending `can-create-account` and keeps what the answer proved; where it
+ * does not, the finish answers `no-account`, as it does where no account may be made. Which page
+ * a try began on is read from the try's own row, never from a request.
+ *
+ * THE THIRD BODY, `POST /user/provider-sign-in` with `{ create: true }`, is the person's word that
+ * the account is to be made. That one member is all that is read of the body. What was kept is
+ * read from its cookie, and every copy of that cookie is cleared, whatever follows. A browser that
+ * is already signed in is answered `{}`, with nothing claimed or made. What was kept is then
+ * claimed, once (`AuthChallenges.claimKeptForLogIn`): one claim ends both of its uses. What it
+ * holds goes to the same one place (`completed`), where the tie and the holder are read afresh
+ * and the joining rules are asked again before anything is made. Nothing is kept by a third body.
+ *
+ * THE MAKING is one method for both roads (`made`). The checks before an account is made are
+ * asked first, told that the sign-up arrived through a company (`SignupAdmission`): a refusal
+ * answers the sentence the person reads; a drop is answered as a try that did not finish; a rule
+ * or a guard that fails, like a making that throws, is one error line and the answer `no-account`,
+ * never in the words that were thrown. Then the one place an account's row is made makes it
+ * (`Signup.createUser`): a new row with its first tie, or a waiting account started over. Where it
+ * answers that the address is in use (another sign-up won, or the account stopped waiting, between
+ * the read and the write), the joining rules are asked again, once, and what they give is the
+ * try's answer: no second making is tried. An account that was made is handed to the one end of
+ * every sign-in by the same method a reached account is (`handed`), and is answered as one is.
  *
  * A SIGN-IN THAT IS TO CONFIRM AN ACT of a signed-in person runs on the same three requests, and
  * logs nobody in. Its start carries a third member, `act`, and is answered only for a browser
@@ -155,8 +205,9 @@ type CompanyAnswer = { carried?: string; code?: string; error?: string; issuer?:
  * Secure outside development (the session cookie's own rule); SameSite=Strict; a path of its own.
  * The try's two cookies ride this door's own path and are cleared by the finish, whatever follows.
  * The first lives as long as the try may, ten minutes at most, and the second what is left of
- * that. The cookie of what is kept for one log-in rides the two log-in routes' paths, lives as
- * long as its row, and is not cleared here.
+ * that. The cookie of what is kept for one log-in rides the two log-in routes' paths and this
+ * door's own, lives as long as its row, and is cleared here by the third body alone, on every one
+ * of its paths.
  */
 export class ProviderSignIn {
   /** The cookie of the browser that began a try: the try's token. */
@@ -195,6 +246,11 @@ export class ProviderSignIn {
     otherSession: 'the try is not finished by the account and in the session that began it',
     otherAccount: 'the answer names another account of the company',
     notTold: 'the company could not be told that the account is going',
+    nothingKept: 'the making of an account finds nothing kept to claim',
+    signupRefused: 'the checks before an account is made refused the sign-up',
+    signupDropped: 'the checks before an account is made dropped the sign-up',
+    makingFailed: 'the making of an account failed',
+    tieGone: 'the tie that reached the account no longer reaches it',
   } as const;
 
   /**
@@ -222,15 +278,18 @@ export class ProviderSignIn {
   ];
   /** The log-in page's own address: where a try returns to when nothing else may stand. */
   private static readonly LOG_IN_PAGE = `/${uiRoutes.auth.login}`;
+  /** The sign-up page's own address: a try that began there makes an account at once where it may make one. */
+  private static readonly SIGN_UP_PAGE = `/${uiRoutes.auth.signup}`;
   /**
    * The pages that finish a sign-in when a browser comes back to them: the only paths a landing
    * may name. For a try that is to confirm an act, the one page the product names for such a try
    * stands beside them (`landingOf`).
    */
-  private static readonly RETURN_PAGES: readonly string[] = [ProviderSignIn.LOG_IN_PAGE];
+  private static readonly RETURN_PAGES: readonly string[] = [ProviderSignIn.LOG_IN_PAGE, ProviderSignIn.SIGN_UP_PAGE];
   /** The endings at which what the company's answer proved is kept for one log-in. */
   private static readonly KEPT_FOR_LOG_IN_AT: readonly ProviderSignInEnding[] = [
     'no-account',
+    'can-create-account',
     'email-not-proven',
     'not-joined',
   ];
@@ -257,7 +316,7 @@ export class ProviderSignIn {
     private readonly response: any
   ) {}
 
-  /** `POST /user/provider-sign-in`: the start or the finish, by its body. */
+  /** `POST /user/provider-sign-in`: the start, the finish or the making of an account, by its body. */
   async answer(): Promise<void> {
     if (!(await this.anyCompanyOn())) {
       this.response.status(404).send();
@@ -275,6 +334,11 @@ export class ProviderSignIn {
     const body = this.request.body;
     if (typeof body === 'object' && body !== null && 'provider' in body) {
       this.response.send(await this.start(body));
+      return;
+    }
+    // The third body is told by its one member, and nothing else of it is read.
+    if (typeof body === 'object' && body !== null && body.create === true) {
+      this.response.send(await this.create());
       return;
     }
 
@@ -407,7 +471,50 @@ export class ProviderSignIn {
       return { ending: kept.ending, provider: claimed.provider };
     }
 
-    return await this.completed(claimed.provider, kept.proved);
+    // The page the try began on is the one its own row keeps, never one a body names.
+    return await this.completed({
+      provider: claimed.provider,
+      proved: kept.proved,
+      arrival: { at: 'finish', landing: claimed.landing },
+    });
+  }
+
+  /**
+   * THE THIRD BODY: the making of the account a finish said may be made, on the person's word. In
+   * this order:
+   * - what was kept for one log-in is read from its cookie, and every copy of that cookie, on each
+   *   path it is set on, is cleared with the request that presents it, whatever follows;
+   * - a browser that is already signed in stays the person it was: nothing is claimed or made, and
+   *   its request is not counted;
+   * - the request is counted against the client, as every request here is;
+   * - what was kept is claimed, once: a claim that takes nothing is a try that did not finish;
+   * - what it holds goes to the one place that follows a proof (`completed`), which reads the tie
+   *   and the holder afresh and asks the joining rules again before anything is made.
+   * Nothing of the body is read here, and nothing is kept again.
+   */
+  private async create(): Promise<ProviderSignInFinished> {
+    const presented = this.request.cookies?.[KeptForLogIn.COOKIE];
+    for (const path of KeptForLogIn.PATHS) {
+      this.cookie(KeptForLogIn.COOKIE, path);
+    }
+    if (UserAuth.isLoggedIn()) {
+      return {};
+    }
+    if (await this.throttled()) {
+      return { error: SignInThrottle.ANSWER };
+    }
+
+    const kept = await this.challenges.claimKeptForLogIn(presented);
+    if (!kept) {
+      this.refused(ProviderSignIn.REFUSALS.nothingKept);
+      return { ending: 'did-not-finish' };
+    }
+
+    return await this.completed({
+      provider: kept.provider,
+      proved: ProviderSignIn.provedIn(kept),
+      arrival: { at: 'create' },
+    });
   }
 
   /**
@@ -467,29 +574,164 @@ export class ProviderSignIn {
   }
 
   /**
-   * WHAT FOLLOWS A PROOF, IN ONE PLACE: `proved` is what the company `provider` proved of a
-   * person. The joining rules say which account the sign-in reaches, from the account the
-   * company's id for the person already reaches and the account that holds the email the company
-   * shared, read as every door reads an account by its address: lowercased. The one end of every
-   * sign-in then opens the session or says why not. Every way a proof arrives ends here, so a
-   * proof becomes a session in one place.
+   * WHAT FOLLOWS A PROOF, IN ONE PLACE: `proof` is what a company proved of a person, and how it
+   * came here. The joining rules say which account the sign-in reaches (`rulesGive`), and that
+   * account is handed to the one end of every sign-in, which opens the session or says why not
+   * (`handed`). Where the rules answer that no account is reached at an address the company
+   * proves, the sign-in may make one: at once for a try that began on the sign-up page and for the
+   * third body, which is the person's own word (`made`); asked first for a try that began on any
+   * other page (`askedFirst`). Every other ending is answered by its name. Every way a proof
+   * arrives ends here, so a proof becomes a session, and an account is made from one, in one place.
    */
-  private async completed(provider: SignInProviderKey, proved: ProvenIdentity): Promise<ProviderSignInFinished> {
+  private async completed(proof: FollowedProof): Promise<ProviderSignInFinished> {
+    const decision = await this.rulesGive(proof);
+    if ('reached' in decision) {
+      return await this.handed(decision.reached, proof, decision.tie ? 'email' : 'tie');
+    }
+    if (decision.ending !== 'no-account') {
+      return await this.ended(decision.ending, ProviderSignIn.reasonOf(decision.ending), proof);
+    }
+
+    return ProviderSignIn.makesAtOnce(proof.arrival) ? await this.made(proof) : await this.askedFirst(proof);
+  }
+
+  /**
+   * WHAT THE JOINING RULES GIVE FOR A PROOF NOW, read in one place: the account the company's id
+   * for the person already reaches, and the account that holds the email the company shared, each
+   * read afresh, the second as every door reads an account by its address: lowercased. An account
+   * that waits (`EmailConfirmation.waits`, the one test of that) is not handed to the rules as a
+   * holder, so its address is answered as an address no account holds. The finish, the third body
+   * and a making that answered that its address is in use each ask here.
+   */
+  private async rulesGive(proof: FollowedProof): Promise<AccountLinkingDecision> {
+    const { provider, proved } = proof;
     const db = getDbAsSystem();
     const tiedTo = await this.ties.accountOf({ provider, subject: proved.personKey });
     const tied = tiedTo ? await db.get(tables.User, { id: tiedTo }) : undefined;
     const holder = !tied && proved.email ? await db.get(tables.User, { email: proved.email.toLowerCase() }) : undefined;
-    const decision = new AccountLinking().decide(proved, { tied: tied ?? undefined, holder: holder ?? undefined });
-    if ('ending' in decision) {
-      return await this.ended(decision.ending, ProviderSignIn.reasonOf(decision.ending), provider, proved);
+    const met = holder && !new EmailConfirmation().waits(holder) ? holder : undefined;
+    return new AccountLinking().decide(proved, { tied: tied ?? undefined, holder: met });
+  }
+
+  /**
+   * A try that began on a page that asks first, where no account is reached at an address the
+   * company proves: the product's invite rule is asked about that address, and nothing else is
+   * asked. Where sign-up is open to it, the finish answers that an account may be made and keeps
+   * what the answer proved, for the third body to claim. Where it is not, the finish answers
+   * `no-account`, as it does where no account may be made. A rule that rejects is one error line
+   * and the answer `no-account`, with nothing kept and none of the rule's own words.
+   */
+  private async askedFirst(proof: FollowedProof): Promise<ProviderSignInFinished> {
+    const { provider, proved } = proof;
+    let closed: string | undefined;
+    try {
+      closed = await new Signup().inviteRequiredOf((proved.email ?? '').toLowerCase());
+    } catch {
+      this.failed(ProviderSignIn.REFUSALS.makingFailed, { provider });
+      return { ending: 'no-account', provider };
     }
 
-    const account = decision.reached;
+    const ending: ProviderSignInEnding = closed === undefined ? 'can-create-account' : 'no-account';
+    return await this.ended(ending, ProviderSignIn.REFUSALS.noAccount, proof);
+  }
+
+  /**
+   * THE MAKING OF AN ACCOUNT FROM A COMPANY'S PROOF, in one place, for both roads: a try that began
+   * on the sign-up page, and the third body. In this order:
+   * - the checks before an account is made are asked, once, told that the sign-up arrived through
+   *   a company (`admission`): a refusal answers the sentence the person reads; a drop is answered
+   *   as a try that did not finish; a rule or a guard that fails is one error line and the answer
+   *   `no-account`;
+   * - the one place an account's row is made makes the account (`Signup.createUser`): it starts
+   *   with the company's id for the person, which is its first tie, and with whether the company
+   *   proves the address. A making that throws is one error line and the answer `no-account`;
+   * - an account that was made, or a waiting one that was started over, is handed to the one end
+   *   of every sign-in (`handed`);
+   * - where the making answered that the address is in use, the joining rules are asked again,
+   *   once, and what they give is the try's answer. No second making is tried.
+   * Nothing here answers in words that were thrown, and nothing is kept.
+   */
+  private async made(proof: FollowedProof): Promise<ProviderSignInFinished> {
+    const { provider, proved } = proof;
+    const email = proved.email ?? '';
+    const admission = await this.admission(email);
+    if (admission.admission === 'refused') {
+      this.refused(ProviderSignIn.REFUSALS.signupRefused, { provider });
+      return { error: admission.sentence };
+    }
+    if (admission.admission === 'dropped') {
+      this.refused(ProviderSignIn.REFUSALS.signupDropped, { provider });
+      return { ending: 'did-not-finish', provider };
+    }
+    if (admission.admission === 'failed') {
+      this.failed(ProviderSignIn.REFUSALS.makingFailed, { provider });
+      return { ending: 'no-account', provider };
+    }
+
+    let making: ProviderCreateUserResult;
+    try {
+      making = await new Signup().createUser({
+        email,
+        provider: { identity: { provider, subject: proved.personKey }, emailProven: proved.emailProven === true },
+      });
+    } catch {
+      this.failed(ProviderSignIn.REFUSALS.makingFailed, { provider });
+      return { ending: 'no-account', provider };
+    }
+    if (making.outcome !== 'exists') {
+      return await this.handed(making.account, proof, 'making');
+    }
+
+    const decision = await this.rulesGive(proof);
+    return 'reached' in decision
+      ? await this.handed(decision.reached, proof, decision.tie ? 'email' : 'tie')
+      : await this.ended(decision.ending, ProviderSignIn.reasonOf(decision.ending), proof);
+  }
+
+  /**
+   * What the checks before an account is made answer for a sign-up that arrived through a company
+   * (`SignupAdmission`). That it arrived so is said here, and nothing of the request says how it
+   * arrived. A guard that throws is answered as a rule that failed.
+   */
+  private async admission(email: string): Promise<SignupAdmissionAnswer> {
+    try {
+      return await new SignupAdmission().check(this.request, { email, arrivedBy: 'provider' });
+    } catch (error: unknown) {
+      return { admission: 'failed', error };
+    }
+  }
+
+  /**
+   * AN ACCOUNT HANDED TO THE ONE END OF EVERY SIGN-IN, and what that came to, answered in one
+   * place: for an account the joining rules reached, and for one a making just made or started
+   * over. `by` says how the sign-in came to the account: by a tie that stood (`tie`), by the email
+   * the company proves (`email`), or by a making (`making`), which wrote the account's tie with
+   * its row. Once the session is open, an account that was reached by its email is tied to the
+   * company's id, and only then. An account the one end refuses is answered the same whichever
+   * way the sign-in came to it: the log-in's own sentence, or an ending by its name.
+   *
+   * A TIE THAT STOOD IS READ ONCE MORE once the session is saved. Where the company's id for the
+   * person no longer reaches that account (the account's ties were removed meanwhile, as a sign-up
+   * that starts a waiting account over removes them), the session this request just made is ended
+   * and the try is answered as one that did not finish.
+   */
+  private async handed(
+    account: User,
+    proof: FollowedProof,
+    by: 'tie' | 'email' | 'making'
+  ): Promise<ProviderSignInFinished> {
+    const { provider, proved } = proof;
     const refusal = await new SignInCompletion().signIn(this.request, account);
     if (!refusal) {
       // The session is open, and it is this account's: only now is the company's id tied to it.
-      if (decision.tie) {
+      if (by === 'email') {
         await this.tie(account, provider, proved.personKey);
+      }
+      // A tie that stood is read once more, now that the session it reached the account by is saved.
+      if (by === 'tie' && (await this.ties.accountOf({ provider, subject: proved.personKey })) !== account.id) {
+        await this.endSessionJustMade();
+        this.refused(ProviderSignIn.REFUSALS.tieGone, { provider, account });
+        return { ending: 'did-not-finish', provider };
       }
       return {};
     }
@@ -503,25 +745,26 @@ export class ProviderSignIn {
     }
 
     // A declared machine account, which no person signs in: answered as an account that is not there.
-    return await this.ended('no-account', ProviderSignIn.REFUSALS.machineAccount, provider, proved, account);
+    return await this.ended('no-account', ProviderSignIn.REFUSALS.machineAccount, proof, account);
   }
 
   /**
    * A sign-in whose answer verified and that ended by name with nobody signed in: its line, and
-   * its answer. Where the ending is one a log-in can follow (`KEPT_FOR_LOG_IN_AT`) and the company
-   * shared an email address, what the answer proved is kept for one log-in and its value set as a
-   * cookie on each of the log-in routes' paths. The address is kept, and answered, only where the
-   * company proves it; the value and the company's id for the person are never answered.
+   * its answer. Where the proof came at a finish, the ending is one a log-in can follow
+   * (`KEPT_FOR_LOG_IN_AT`) and the company shared an email address, what the answer proved is kept
+   * for one log-in and its value set as a cookie on each of its paths (`KeptForLogIn`). The address
+   * is kept, and answered, only where the company proves it; the value and the company's id for
+   * the person are never answered. A third body keeps nothing: what it claimed was kept once.
    */
   private async ended(
     ending: ProviderSignInEnding,
     reason: ProviderSignInRefusal,
-    provider: SignInProviderKey,
-    proved: ProvenIdentity,
+    proof: FollowedProof,
     account?: User
   ): Promise<ProviderSignInFinished> {
+    const { provider, proved, arrival } = proof;
     this.refused(reason, { provider, account });
-    if (!ProviderSignIn.KEPT_FOR_LOG_IN_AT.includes(ending) || !proved.email) {
+    if (arrival.at === 'create' || !ProviderSignIn.KEPT_FOR_LOG_IN_AT.includes(ending) || !proved.email) {
       return { ending, provider };
     }
 
@@ -535,6 +778,16 @@ export class ProviderSignIn {
       this.cookie(KeptForLogIn.COOKIE, path, { value: kept.token, expiresAt: kept.expiresAt });
     }
     return { ending, provider, ...(email ? { sharedEmail: email } : {}) };
+  }
+
+  /**
+   * End the session this request just made: passport's own `request.logout` clears the account
+   * from the session and regenerates its id, the way the log-out route ends one (routes/logout).
+   */
+  private async endSessionJustMade(): Promise<void> {
+    await new Promise<void>((resolve, reject) =>
+      this.request.logout((error: unknown) => (error ? reject(error) : resolve()))
+    );
   }
 
   /**
@@ -823,6 +1076,25 @@ export class ProviderSignIn {
     const finishesIt =
       ProviderSignIn.RETURN_PAGES.includes(path) || (actReturnPage !== undefined && path === actReturnPage);
     return finishesIt ? resolved : ProviderSignIn.LOG_IN_PAGE;
+  }
+
+  /**
+   * Whether a proof that reaches no account goes to the making at once: the third body does, which
+   * is the person's own word, and so does a try that began on the sign-up page. A try that began
+   * on any other page is asked first.
+   */
+  private static makesAtOnce(arrival: ProofArrival): boolean {
+    return arrival.at === 'create' || arrival.landing.split(/[?#]/, 1)[0] === ProviderSignIn.SIGN_UP_PAGE;
+  }
+
+  /**
+   * What a claimed row of what was kept for one log-in says the company proved of the person: the
+   * company's id for them, and the email address, which the row holds only where the company
+   * proves it.
+   */
+  private static provedIn(kept: KeptForLogInPayload): ProvenIdentity {
+    const email = typeof kept.email === 'string' && kept.email.length > 0 ? kept.email : undefined;
+    return { personKey: kept.subject, ...(email ? { email } : {}), emailProven: email !== undefined };
   }
 
   /** `landing` with the mark of a return added to its query, and nothing else of it changed. */

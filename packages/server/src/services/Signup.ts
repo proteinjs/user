@@ -34,6 +34,8 @@ import { DefaultAdminCredentials } from '../authentication/DefaultAdminCredentia
 import { EmailVerificationToken } from '../authentication/EmailVerificationToken';
 import { MailedTokenValue } from '../authentication/MailedTokenValue';
 import { PasswordHasher } from '../authentication/PasswordHasher';
+import { UserPasskeys } from '../authentication/passkeys/UserPasskeys';
+import { CompanyIdentity, LinkedIdentities } from '../authentication/providers/LinkedIdentities';
 import { getDefaultEmailConfirmationLinkEmailConfigFactory } from '../emails/EmailConfirmationLinkEmailConfig';
 import { EmailConfirmation } from './EmailConfirmation';
 
@@ -89,6 +91,20 @@ export const getDefaultInviteConfigFactory = (): DefaultInviteConfigFactory => {
 };
 
 /**
+ * A company's proof that an account starts with, where a person's sign-in with a company makes the
+ * account: the person's id at the company, which is the account's first tie and is written with its
+ * row, and whether the company proves the address, by the member the joining rules read
+ * (`ProvenIdentity.emailProven`). An account that starts with one holds no password.
+ */
+export type ProviderStart = { identity: CompanyIdentity; emailProven: boolean };
+
+/**
+ * A sign-up that arrived through a company the person signed in with (`Signup.createUser`): the
+ * address the company shared, and what the account starts with. It carries no password and no invite.
+ */
+export type ProviderSignup = { email: User['email']; name?: User['name']; provider: ProviderStart };
+
+/**
  * `createUser`'s outcome, for the signup route's eyes only (it never crosses the wire): the
  * route establishes a session on 'created' and must NOT on 'exists' — auto-login must never
  * hand out a session for an account the caller didn't just create. The response body stays
@@ -101,19 +117,41 @@ export const getDefaultInviteConfigFactory = (): DefaultInviteConfigFactory => {
 export type CreateUserResult = {
   /** The account email, lowercased — resolved from the invite when a token was provided. */
   email: string;
-} & AccountWrite;
+} & AccountWrite<{ stored: string }>;
 
-/** What an account is made from (`Signup.createAccount`): the password as typed, hashed there. */
+/**
+ * `createUser`'s outcome for a sign-up that arrived through a company, for the eyes of the door that
+ * made it only. With an account made or started over, `account` is its row as the write left it: what
+ * that door hands the one end of every sign-in. 'exists' is an address this sign-up made no account
+ * for, as it is for every sign-up.
+ */
+export type ProviderCreateUserResult = {
+  /** The account email, lowercased. */
+  email: string;
+} & AccountWrite<{ account: User }>;
+
+/**
+ * What an account starts with: a password as typed, hashed where the row is written; or a company's
+ * proof of the person (`ProviderStart`).
+ */
+type AccountStart = { password: string } | { provider: ProviderStart };
+
+/** What an account is made from (`Signup.createAccount`). */
 type NewAccount = {
   name: string;
   email: string;
-  password: string;
   emailVerified: boolean;
   invitedBy: User['invitedBy'];
-};
+} & AccountStart;
 
-/** What writing an account answers: `stored` is the password as the row holds it once this write made or replaced it. */
-type AccountWrite = { outcome: 'exists' } | { outcome: 'created' | 'startedOver'; stored: string };
+/**
+ * What writing an account answers. With an account made or started over: for one that starts with a
+ * password, `stored`, the password as the row holds it once this write made or replaced it; for one
+ * that starts with a company, `account`, the row as this write left it.
+ */
+type AccountWrite<Written = { stored: string } | { account: User }> =
+  | { outcome: 'exists' }
+  | ({ outcome: 'created' | 'startedOver' } & Written);
 
 export class Signup implements SignupService {
   public serviceMetadata = {
@@ -149,8 +187,20 @@ export class Signup implements SignupService {
    * absent from the SignupService interface): its caller is the `routes.signup` ROUTE, which
    * establishes the session (auto-login) from this result — a request-level concern services
    * never see.
+   *
+   * A sign-up that arrived through a company the person signed in with (`ProviderSignup`) is made
+   * here too, by the door of such a sign-in (`ProviderSignIn`): the account starts with the company's
+   * proof and holds no password, its address is written as confirmed where the company proves it,
+   * and its first tie is written with its row. Each mail goes by what this making starts with, never
+   * by what a row it started over held before: the confirmation's link only to an account that is
+   * asked to confirm as it is made now, and the welcome with no link to one that is made confirmed.
    */
-  async createUser(user: UserSignup, token?: string): Promise<CreateUserResult> {
+  async createUser(user: UserSignup, token?: string): Promise<CreateUserResult>;
+  async createUser(user: ProviderSignup): Promise<ProviderCreateUserResult>;
+  async createUser(
+    user: UserSignup | ProviderSignup,
+    token?: string
+  ): Promise<CreateUserResult | ProviderCreateUserResult> {
     const logger = new Logger({ name: 'Signup.createUser' });
     const db = getDbAsSystem();
 
@@ -175,13 +225,16 @@ export class Signup implements SignupService {
     const config = this.signupConfirmationEmailConfig();
     const emailSender = new EmailSender();
 
-    const creation = await this.writeAccount({
+    const start: AccountStart = 'provider' in user ? { provider: user.provider } : { password: user.password };
+    const account: NewAccount = {
       name: user.name ?? '',
       email,
-      password: user.password,
-      emailVerified: invite ? true : false, // because we retrieved the email from the invite record
+      // Confirmed where the address came from the invite's own record, and where a company proves it.
+      emailVerified: invite ? true : 'provider' in start && start.provider.emailProven === true,
       invitedBy: invite ? invite.invitedBy : null,
-    });
+      ...start,
+    };
+    const creation = await this.writeAccount(account);
     if (creation.outcome === 'exists') {
       logger.error({
         message: `User with this email already exists`,
@@ -200,49 +253,51 @@ export class Signup implements SignupService {
       return { outcome: 'exists', email };
     }
 
-    if (!invite && new EmailConfirmation().isRequired()) {
+    if (new EmailConfirmation().asksOfNew(account)) {
       // The mandatory confirmation: this sign-up gets ONE mail and it only confirms (the welcome goes
       // when the address is confirmed: routes/verifyEmail). Nothing is sent while a started-over
       // account's last link is inside the gap between mails: the one in the mailbox stands. A mail
       // that cannot be sent does not fail the sign-up: the account exists, and its screen re-sends.
       await this.mailVerificationLink(await db.get(tables.User, { email }));
-      logger.info({
-        message: creation.outcome === 'startedOver' ? `Started a waiting account over` : `Created user`,
-        obj: { account: new RequestDigests().account(email) },
-      });
-      return { ...creation, email };
-    }
-
-    // An invited address was proved by the invite mail; a plain sign-up's welcome carries the
-    // link that confirms it (the account works meanwhile — nothing waits on the tap). A welcome that
-    // cannot be sent does not fail the sign-up: the account exists, and its person is signed in.
-    const verification = invite ? undefined : await this.mintEmailVerification(email);
-    try {
-      await this.emailWelcome(emailSender, email, config, verification && { verifyEmailLink: verification.link });
-    } catch (error: any) {
-      const digests = new RequestDigests();
-      logger.error({
-        message: `Failed to send the welcome mail`,
-        obj: { account: digests.account(email) },
-        error: digests.redactError(error),
-      });
-      // The link never reached the account: withdraw the token, so the account page's re-send
-      // is not held by the gap between mails.
-      if (verification) {
-        await new EmailVerificationToken().revoke(verification.user, verification.token);
+    } else {
+      // An address made confirmed was proved already, by the invite mail or by a company; a plain
+      // sign-up's welcome carries the link that confirms it (the account works meanwhile — nothing
+      // waits on the tap). A welcome that cannot be sent does not fail the sign-up: the account
+      // exists, and its person is signed in.
+      const verification = account.emailVerified ? undefined : await this.mintEmailVerification(email);
+      try {
+        await this.emailWelcome(emailSender, email, config, verification && { verifyEmailLink: verification.link });
+      } catch (error: any) {
+        const digests = new RequestDigests();
+        logger.error({
+          message: `Failed to send the welcome mail`,
+          obj: { account: digests.account(email) },
+          error: digests.redactError(error),
+        });
+        // The link never reached the account: withdraw the token, so the account page's re-send
+        // is not held by the gap between mails.
+        if (verification) {
+          await new EmailVerificationToken().revoke(verification.user, verification.token);
+        }
       }
     }
-    logger.info({ message: `Created user`, obj: { account: new RequestDigests().account(email) } });
+
+    logger.info({
+      message: creation.outcome === 'startedOver' ? `Started a waiting account over` : `Created user`,
+      obj: { account: new RequestDigests().account(email) },
+    });
     return { ...creation, email };
   }
 
   /**
-   * Whether an invite is required of this address, asked by the sign-up route of a sign-up that carries
-   * no invite, before the throwaway-mail list and the product's guard. The product's rule for one
-   * address (`DefaultInviteConfigFactory.getConfigFor`) when it registers one, else its rule for
-   * everyone. Answers the sentence the person reads when an invite is required, and undefined when it
-   * is not. Not RPC-reachable (absent from the SignupService interface, as `createUser` is); a rule
-   * that rejects rejects here, for the route to answer as it answers `createUser`'s failure.
+   * Whether an invite is required of this address, asked by the checks before an account is made
+   * (`SignupAdmission`) of a sign-up that carries no invite, before the throwaway-mail list and the
+   * product's guard; and by the door of a sign-in with a company, before it answers that an account
+   * may be made (`ProviderSignIn`). The product's rule for one address
+   * (`DefaultInviteConfigFactory.getConfigFor`) when it registers one, else its rule for everyone.
+   * Answers the sentence the person reads when an invite is required, and undefined when it is not.
+   * Not RPC-reachable (absent from the SignupService interface, as `createUser` is); a rule that
+   * rejects rejects here, for its asker to answer.
    */
   async inviteRequiredOf(email: string): Promise<string | undefined> {
     const factory = getDefaultInviteConfigFactory();
@@ -493,13 +548,17 @@ export class Signup implements SignupService {
    *
    * An account made unconfirmed where the product asks for the email confirmation is written as asked
    * to confirm (`EmailConfirmation.asksOfNew`, the row's `emailConfirmationAsked`): the one place that
-   * mark is written, so the confirmation is asked only of accounts made while the product asks.
+   * mark is written, on a new row and on a row started over alike, so the confirmation is asked only
+   * of accounts made while the product asks.
+   *
+   * AN ACCOUNT THAT STARTS WITH A COMPANY (`ProviderStart`) is written with no password, and its row
+   * and its first tie are written in one transaction: both, or neither.
    */
   async createAccount(account: NewAccount): Promise<'created' | 'exists' | 'startedOver'> {
     return (await this.writeAccount(account)).outcome;
   }
 
-  /** `createAccount`, answering also the password as the row holds it once this write made or replaced it. */
+  /** `createAccount`, answering also what the write left (`AccountWrite`). */
   private async writeAccount(account: NewAccount): Promise<AccountWrite> {
     const email = account.email.toLowerCase();
     if (getMachineAccounts().some((machineAccount) => machineAccount.email === email)) {
@@ -511,24 +570,54 @@ export class Signup implements SignupService {
       return await this.heldAddressAnswer(email, account);
     }
 
-    const password = await new PasswordHasher().hash(account.password);
+    // Only a password is hashed: an account that starts with a company holds none.
+    const password = 'password' in account ? await new PasswordHasher().hash(account.password) : undefined;
+    const row = {
+      name: account.name,
+      email,
+      ...(password !== undefined ? { password } : {}),
+      emailVerified: account.emailVerified,
+      emailConfirmationAsked: new EmailConfirmation().asksOfNew(account) ? true : null,
+      roles: [],
+      invitedBy: account.invitedBy,
+    };
+    const db = getDbAsSystem();
+    const insert = async () => await db.insert(tables.User, row);
+    let made: User;
     try {
-      await getDbAsSystem().insert(tables.User, {
-        name: account.name,
-        email,
-        password,
-        emailVerified: account.emailVerified,
-        emailConfirmationAsked: new EmailConfirmation().asksOfNew(account) ? true : null,
-        roles: [],
-        invitedBy: account.invitedBy,
-      });
+      made = 'provider' in account ? await this.withFirstTie(account.provider.identity, insert) : await insert();
     } catch (error: unknown) {
+      // Asked here, outside the write and whatever transaction it ran in: the answer for an address
+      // that is in use may open a transaction of its own (`startOver`).
       if (await addresses.held(email)) {
         return await this.heldAddressAnswer(email, account);
       }
       throw error;
     }
-    return { outcome: 'created', stored: password };
+    return password !== undefined ? { outcome: 'created', stored: password } : { outcome: 'created', account: made };
+  }
+
+  /**
+   * The row `insert` writes for an account that starts with a company, and that account's first
+   * tie, in one transaction: both are written or neither is. A tie its owner answers as not written
+   * (the id at the company already reaches an account) fails the write.
+   */
+  private async withFirstTie(identity: CompanyIdentity, insert: () => Promise<User>): Promise<User> {
+    return await getDbAsSystem().runTransaction(async () => {
+      const made = await insert();
+      await this.writeFirstTie(made.id, identity);
+      return made;
+    });
+  }
+
+  /**
+   * The first tie of an account that starts with a company, through the ties' one owner, inside its
+   * caller's transaction: a tie that is not written throws, and so fails that transaction.
+   */
+  private async writeFirstTie(userId: string, identity: CompanyIdentity): Promise<void> {
+    if (!(await new LinkedIdentities().tie(userId, identity))) {
+      throw new Error(`The account's first tie to a sign-in with a company was not written.`);
+    }
   }
 
   /**
@@ -538,10 +627,7 @@ export class Signup implements SignupService {
    * started over: its address is answered 'exists' before any row is read, also where a row carries
    * it all the same.
    */
-  private async heldAddressAnswer(
-    email: string,
-    account: { name: string; password: string; emailVerified: boolean }
-  ): Promise<AccountWrite> {
+  private async heldAddressAnswer(email: string, account: NewAccount): Promise<AccountWrite> {
     if (DefaultAdminCredentials.is(email)) {
       return { outcome: 'exists' };
     }
@@ -557,37 +643,107 @@ export class Signup implements SignupService {
 
   /**
    * What a create answers for an address that has an account: 'exists', as ever, unless the address is
-   * held by an account that still waits. Where the product asks for the email confirmation, a create
-   * that would itself make an unconfirmed account (a sign-up without an invite) for an address whose
-   * account is held back and not deactivated STARTS THAT ACCOUNT OVER: the name and the password this
-   * sign-up carries replace the row's, and every session of the account ends. So a mistyped or
-   * abandoned sign-up never blocks the person who really has the address, and nothing needs sweeping.
-   * A confirmed account, a deactivated one, and every create that is not such a sign-up (an invite's,
-   * the dev log-in's) are answered 'exists'.
+   * held by an account that still waits (`EmailConfirmation.waits`, the one test of that) and this
+   * create is one that may start an account over. Then it STARTS THAT ACCOUNT OVER (`startOver`): the
+   * account is now this sign-up's, as if just made. So a mistyped or abandoned sign-up never blocks
+   * the person who really has the address, and nothing needs sweeping.
    *
-   * THE ACCOUNT IS WRITTEN ONLY WHILE IT STILL WAITS: the write carries that as its own condition
-   * (`whileItStillWaits`), the way a mailed link is used up by one conditional write (`MailedToken`).
-   * An address confirmed since this sign-up read the account has an account like any other: it is
-   * answered 'exists' too, and its password, its name and its sessions stand as they were.
+   * WHICH CREATES MAY START AN ACCOUNT OVER is read from what the account starts with: one that starts
+   * with a password and is made unconfirmed (a sign-up by the form without an invite), and one that
+   * starts with a company, whether or not the company proves the address. Every other create (an
+   * invite's, the dev log-in's) is answered 'exists', and so is every create at an account that does
+   * not wait: a confirmed one, a deactivated one, one that must use a passkey, one made before the
+   * product asked.
    */
-  private async existsOrStartsOver(
-    held: User,
-    account: { name: string; password: string; emailVerified: boolean }
-  ): Promise<AccountWrite> {
-    if (account.emailVerified || held.status === 'deactivated' || !new EmailConfirmation().holdsBack(held)) {
+  private async existsOrStartsOver(held: User, account: NewAccount): Promise<AccountWrite> {
+    const mayStartOver = 'provider' in account || !account.emailVerified;
+    if (!mayStartOver || !new EmailConfirmation().waits(held)) {
       return { outcome: 'exists' };
     }
 
+    return await this.startOver(held, account);
+  }
+
+  /**
+   * START A WAITING ACCOUNT OVER, IN ONE TRANSACTION, for every start. Nothing of the earlier try
+   * stays on the account:
+   * - THE ROW IS WRITTEN ONLY WHILE IT STILL WAITS: the write carries that as its own condition
+   *   (`whileItStillWaits`), the way a mailed link is used up by one conditional write
+   *   (`MailedToken`). An address confirmed since this sign-up read the account has an account like
+   *   any other: nothing is removed, it is answered 'exists', and its password, its name, its ties,
+   *   its passkeys and its sessions stand as they were;
+   * - what the row holds after is said by what this sign-up starts with (`startedOverCells`);
+   * - every tie of the account to a sign-in with a company and every passkey of the account are
+   *   removed, each through its one owner, and for a start with a company the new tie is written;
+   * - every session of the account ends, through the one class that ends an account's sessions, as
+   *   the transaction's last write.
+   * All of it commits together or not at all: a removal that fails, a tie that is not written and a
+   * sessions' end that fails each fail the start-over, and the account is as it was.
+   *
+   * A password is hashed before the transaction opens. For a start with a company the row is read
+   * by its id once the transaction has committed: it is what the door that made the sign-up hands on.
+   */
+  private async startOver(held: User, account: NewAccount): Promise<AccountWrite> {
+    const password = 'password' in account ? await new PasswordHasher().hash(account.password) : undefined;
+    const cells = this.startedOverCells(account, password);
     const db = getDbAsSystem();
-    const password = await new PasswordHasher().hash(account.password);
-    const startedOver = await db.update(tables.User, { name: account.name, password }, this.whileItStillWaits(held));
-    if (startedOver === 0) {
+    const startedOver = await db.runTransaction(async () => {
+      if ((await db.update(tables.User, cells, this.whileItStillWaits(held))) === 0) {
+        return false;
+      }
+
+      await new LinkedIdentities().removeAllOf(held.id);
+      // The account is its own actor, and no mail of a reset is started: the reset is this sign-up's.
+      await new UserPasskeys().removeAllIn(held, held.id);
+      if ('provider' in account) {
+        await this.writeFirstTie(held.id, account.provider.identity);
+      }
+      await new AccountSessions().endAll(held.email);
+      return true;
+    });
+    if (!startedOver) {
       return { outcome: 'exists' };
     }
+    if (password !== undefined) {
+      return { outcome: 'startedOver', stored: password };
+    }
 
-    // Every session of the account ends, through the one class that ends an account's sessions.
-    await new AccountSessions().endAll(held.email);
-    return { outcome: 'startedOver', stored: password };
+    const left = await db.get(tables.User, { id: held.id });
+    if (!left) {
+      throw new Error('The account that was started over is no longer there.');
+    }
+    return { outcome: 'startedOver', account: left };
+  }
+
+  /**
+   * What the row of an account that is started over holds after, by what this sign-up starts with.
+   * The mark that the account is asked to confirm is said as it is said on a new row
+   * (`EmailConfirmation.asksOfNew`), so a start-over is a making in every cell a making decides.
+   * - From a password: the name and the password.
+   * - From a company: the name, and no password. Where the company proves the address, the address is
+   *   also marked confirmed, and the mailed link's pair and the reset's pair are cleared.
+   */
+  private startedOverCells(account: NewAccount, password: string | undefined): Partial<User> {
+    const cells: Partial<User> = {
+      name: account.name,
+      emailConfirmationAsked: new EmailConfirmation().asksOfNew(account) ? true : null,
+    };
+    if (password !== undefined) {
+      return { ...cells, password };
+    }
+    if (!account.emailVerified) {
+      return { ...cells, password: null };
+    }
+
+    return {
+      ...cells,
+      password: null,
+      emailVerified: true,
+      emailVerificationToken: null,
+      emailVerificationTokenExpiration: null,
+      passwordResetToken: null,
+      passwordResetTokenExpiration: null,
+    };
   }
 
   /**

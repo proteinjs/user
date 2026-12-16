@@ -52,11 +52,12 @@ export type User = SourceRecord & {
   /**
    * True on an account that was asked to confirm its email address as it was made: one made
    * unconfirmed where the product asks for the confirmation (@proteinjs/user-server
-   * `EmailConfirmation`). Written once, by the one place an account's row is made
-   * (`Signup.createAccount`), and by nothing after. Null on every other account: one made before the
-   * product asked, one made confirmed (an invite's), one made where no product asks. Only an account
-   * marked here is ever held back until its address is confirmed, so rows that existed need no
-   * backfill (the `status`/`machine` null-default convention).
+   * `EmailConfirmation`). Written by the one place an account's row is made or started over
+   * (`Signup.createAccount`), which says it the same way both times. Null on every other account:
+   * one made before the product asked, one made confirmed (an invite's, or one a company proves the
+   * address of), one made where no product asks. Only an account marked here is ever held back
+   * until its address is confirmed, so rows that existed need no backfill (the `status`/`machine`
+   * null-default convention).
    */
   emailConfirmationAsked?: boolean | null;
   /** Role names from the roles catalog (see `RolesCatalog`). Written ONLY by the Roles service. */

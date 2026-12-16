@@ -11,6 +11,9 @@ const SHARED_WITH_THE_PASSKEY_LOGIN = ['did-not-finish'] as const satisfies read
  * with the company's key, and the page that began the sign-in puts it into words (a product's own
  * words where they carry its name):
  * - `no-account` — no account uses this sign-in, and none holds the email the company proves;
+ * - `can-create-account` — no account uses this sign-in, none holds the email the company proves,
+ *   and an account may be made here: the page asks first, and one is made only on the person's
+ *   word (the door's third body);
  * - `no-email` — the company shared no email address;
  * - `email-not-proven` — the company does not prove the email address it shared;
  * - `not-joined` — the email address has an account, and the account is not joined to this sign-in;
@@ -25,6 +28,7 @@ const SHARED_WITH_THE_PASSKEY_LOGIN = ['did-not-finish'] as const satisfies read
  */
 export const PROVIDER_SIGN_IN_ENDINGS = [
   'no-account',
+  'can-create-account',
   'no-email',
   'email-not-proven',
   'not-joined',
@@ -58,6 +62,10 @@ export type ProviderSignInBegun =
  * What the route answers a finish: `{}` once a session stands; an ending by its name; a
  * confirmation; or the log-in's own sentence (too many tries; an account that is deactivated or
  * being deleted).
+ *
+ * The making of an account (the door's third body, `{ create: true }`) is answered the same way,
+ * and never a confirmation. Its sentence may also be the one a sign-up reads where the checks
+ * before an account is made refuse it.
  *
  * An ending carries the company's key wherever the sign-in it ends was found: a finish that finds
  * no sign-in to end knows no company, and answers `did-not-finish` alone. It carries nothing of

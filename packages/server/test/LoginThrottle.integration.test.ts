@@ -22,6 +22,7 @@ import { providerSignIn } from '../src/routes/providerSignIn';
 import { SignInCompletion } from '../src/authentication/SignInCompletion';
 import { BlankCredentials } from '../src/authentication/BlankCredentials';
 import { DefaultAdminCredentials } from '../src/authentication/DefaultAdminCredentials';
+import { EmailVerificationToken } from '../src/authentication/EmailVerificationToken';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { PasswordSession } from '../src/authentication/PasswordSession';
 import { AuthChallenges } from '../src/authentication/passkeys/AuthChallenges';
@@ -36,6 +37,7 @@ import { PasskeyEmails } from '../src/emails/PasskeyEmails';
 import { SignInAddedEmails } from '../src/emails/SignInAddedEmails';
 import { AccountDeletion } from '../src/services/AccountDeletion';
 import { Passkeys } from '../src/services/Passkeys';
+import { Signup } from '../src/services/Signup';
 import { productAsksForConfirmation } from './emailConfirmationHarness';
 import { createPassportRequest } from './passportSessionHarness';
 import { PlayedSignInCompany } from './PlayedSignInCompany';
@@ -102,6 +104,13 @@ const testEnv = new UserServerTestEnvironment();
  * real check of a signed answer run and no socket is opened. Read by what each request answers,
  * the cookies it sets and clears, the rows it writes, takes and claims, the ties as they stand,
  * and whether a session was bound.
+ *
+ * And, at the same routes, a sign-in that makes an account (seven cases of that describe): made at
+ * once for a try that began on the sign-up page, asked first on the log-in page and made by the
+ * door's third body, never made where sign-up is not open to the address or the product's check
+ * does not let it through, with what was kept serving one act; and an account that waits, which
+ * such a sign-in starts over. And one case more: a tie that stood is read once more after the
+ * session it reached its account by is saved.
  *
  * And, at the same routes, a sign-in that is to confirm an act of a signed-in person (the last
  * six cases of that describe), where a product says a company confirms a deletion: who may begin
@@ -2724,10 +2733,14 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
       await PlayedSignInCompany.play(google, microsoft, apple);
       turnCompaniesOn();
       objectCache()[AUTHENTICATED_USER_REPO_KEY] = [new UserRepo()];
+      // No invite rule registered: sign-up is open to every address (the library's own default), as
+      // in a deployment that registers none. The suites load src, never the generated source graph.
+      objectCache()[INVITE_RULE_KEY] = [];
       nobodySignedIn();
     });
     afterAll(() => {
       nobodySignedIn();
+      delete objectCache()[INVITE_RULE_KEY];
       delete objectCache()[AUTHENTICATED_USER_REPO_KEY];
       (UserAuth as unknown as { userRepo?: unknown }).userRepo = undefined;
       turnCompaniesOff();
@@ -3052,7 +3065,7 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
       expect((await finish('198.20.4.9', form.jar)).signedInAs).toBe(nora.email);
     });
 
-    it('the finish answers what the joining rules and the one end gave: an ending by its name with the company’s key and no session, with the account’s row left as it was and no tie written, and a declared machine account answered as no account. Where the company shared an address and nobody was signed in, what its answer proved is kept as one row and its value set as a cookie on each of the two log-in routes’ paths and nowhere wider, with the first cookie’s attributes and the row’s life; the address is kept and answered only where the company proves it, and nothing answered carries the cookie’s value or the company’s id for the person. Where the company shared no address, where the account must use a passkey and where the log-in’s own words refuse the account, nothing is kept and no cookie is set. And a browser that is already signed in when it finishes is answered an empty answer with nothing decided and nothing written', async () => {
+    it('the finish answers what the joining rules and the one end gave: an ending by its name with the company’s key and no session, with the account’s row left as it was and no tie written, and a declared machine account answered as no account. Where the company shared an address and nobody was signed in, what its answer proved is kept as one row and its value set as a cookie on each of the two log-in routes’ paths and on the door’s own, and nowhere wider, with the first cookie’s attributes and the row’s life; the address is kept and answered only where the company proves it, and nothing answered carries the cookie’s value or the company’s id for the person. Where the company shared no address, where the account must use a passkey and where the log-in’s own words refuse the account, nothing is kept and no cookie is set. And a browser that is already signed in when it finishes is answered an empty answer with nothing decided and nothing written', async () => {
       /** One sign-in that ends with nobody signed in: what the finish answered, the rows it kept and the cookies it set. */
       const ended = async (ip: string, company: PlayedSignInCompany, claims: Record<string, unknown>) => {
         const known = (await keptRows()).map((row) => row.id);
@@ -3064,7 +3077,7 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
         expect(finished.cookies.filter((cookie) => cookie.act === 'clear')).toHaveLength(2);
         return { jar, finished, rows: (await keptRows()).filter((row) => !known.includes(row.id)) };
       };
-      /** What a finish that kept `holds` left: one row that names no account, and its value on the two log-in routes' paths. */
+      /** What a finish that kept `holds` left: one row that names no account, and its value on the two log-in routes' paths and the door's own. */
       const keptForOneLogIn = (
         outcome: Awaited<ReturnType<typeof ended>>,
         holds: Record<string, string>,
@@ -3077,7 +3090,7 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
         expect(rows[0].payload).toStrictEqual(holds);
         const cookies = setBy(finished);
         expect(cookies.map((cookie) => cookie.options.path).sort()).toEqual(
-          [routes.login.path, routes.passkeyLogin.path].sort()
+          [routes.login.path, routes.passkeyLogin.path, routes.providerSignIn.path].sort()
         );
         const life = rows[0].expiresAt.diff(moment());
         for (const cookie of cookies) {
@@ -3099,21 +3112,26 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
       };
 
       await outsideDevelopment(async () => {
-        // No account holds the address the company proves: kept, with the address.
-        const noAccount = await ended(
-          '198.20.5.1',
-          google,
-          google.person('door-ended-1', { email: 'Door-Nobody@Field.Example', proven: true })
-        );
-        expect(noAccount.finished.sent).toEqual({
-          ending: 'no-account',
-          provider: 'google',
-          sharedEmail: 'Door-Nobody@Field.Example',
-        });
-        keptForOneLogIn(
-          noAccount,
-          { provider: 'google', subject: 'door-ended-1', email: 'Door-Nobody@Field.Example' },
-          'door-ended-1'
+        // No account holds the address the company proves, and sign-up is not open to it: kept, with the address.
+        await whereSignUpIsClosedTo(
+          (address) => address === 'door-nobody@field.example',
+          async () => {
+            const noAccount = await ended(
+              '198.20.5.1',
+              google,
+              google.person('door-ended-1', { email: 'Door-Nobody@Field.Example', proven: true })
+            );
+            expect(noAccount.finished.sent).toEqual({
+              ending: 'no-account',
+              provider: 'google',
+              sharedEmail: 'Door-Nobody@Field.Example',
+            });
+            keptForOneLogIn(
+              noAccount,
+              { provider: 'google', subject: 'door-ended-1', email: 'Door-Nobody@Field.Example' },
+              'door-ended-1'
+            );
+          }
         );
 
         // An address the company does not prove, whether or not an account holds it: kept without
@@ -3555,6 +3573,481 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
       } finally {
         turnCompaniesOn();
       }
+    });
+
+    /** The sign-up page's own address, and the same with the mark of a return in its query. */
+    const SIGN_UP = `/${uiRoutes.auth.signup}`;
+    const RETURNED_TO_SIGN_UP = `${SIGN_UP}?${PROVIDER_RETURN_MARK}`;
+    const INVITE_RULE_KEY = '@proteinjs/user-server/DefaultInviteConfigFactory';
+    const SIGN_UP_CHECK_KEY = '@proteinjs/user-server/DefaultSignupGuard';
+    const SIGN_UP_MAILS_KEY = '@proteinjs/email-server/DefaultSignupConfirmationEmailConfigFactory';
+    /** The suite's own words for the mails of a sign-up: the welcome, which says whether it carries a link, and the one to an address in use. */
+    const WELCOME = { subject: 'The welcome, as the suite words it', withNoLink: 'a welcome with no link' };
+    const IN_USE = 'The mail to an address in use, as the suite words it';
+    /** The sentence the suite's invite rule answers where it requires an invite. */
+    const RULE_SENTENCE = 'The rule of the suite requires an invite of this address.';
+    /** The third body: what a page posts on a person's word that an account is to be made. */
+    const makeAccount = async (ip: string, jar: CookieJar) => await post(ip, { create: true }, jar, {}, providerSignIn);
+    /** The row of the account that holds `email`, if one does. */
+    const accountAt = async (email: string): Promise<User | undefined> =>
+      await getDbAsSystem().get(tables.User, { email: email.toLowerCase() });
+    /** The ties of one account, as the table holds them. */
+    const tiesOf = async (user: Pick<User, 'id'>) =>
+      (await tiesAsTheyStand())
+        .filter((tie) => tie.account === user.id)
+        .map((tie) => ({ provider: tie.provider, subject: tie.subject }));
+    /** Run with `registered` as what a product registered under `key`; what stood there before is put back after. */
+    const whereRegistered = async <Ran>(key: string, registered: unknown[], run: () => Promise<Ran>): Promise<Ran> => {
+      const cache = objectCache();
+      const stood = key in cache ? { was: cache[key] } : undefined;
+      cache[key] = registered;
+      try {
+        return await run();
+      } finally {
+        if (stood) {
+          cache[key] = stood.was;
+        } else {
+          delete cache[key];
+        }
+      }
+    };
+    /**
+     * Run with the mails of a sign-up sent to the process's sink in the suite's own words, and
+     * resolve to each mail sent meanwhile, oldest first.
+     */
+    const mailsDuring = async (run: () => Promise<void>) => {
+      const words = {
+        getConfig: () => ({
+          newUserSubject: WELCOME.subject,
+          existingUserSubject: IN_USE,
+          getNewUserEmailContent: (context?: { verifyEmailLink?: string }) => ({
+            text: context?.verifyEmailLink ? `a welcome with ${context.verifyEmailLink}` : WELCOME.withNoLink,
+          }),
+          getExistingUserEmailContent: () => ({ text: 'an address in use' }),
+        }),
+      };
+      sendMailToTheSink();
+      MailSink.get().clear();
+      try {
+        await whereRegistered(SIGN_UP_MAILS_KEY, [words], run);
+        return MailSink.get()
+          .list()
+          .map((mail) => ({ to: mail.to, subject: mail.subject, text: mail.text }))
+          .reverse();
+      } finally {
+        restoreMail();
+      }
+    };
+    /** Run where the product's invite rule requires an invite of the addresses `closedTo` names, and of no other. */
+    const whereSignUpIsClosedTo = async (closedTo: (address: string) => boolean, run: () => Promise<void>) => {
+      const rule = {
+        getConfig: () => ({ isInviteOnly: false }),
+        getConfigFor: (address: string) =>
+          closedTo(address) ? { isInviteOnly: true, inviteRequiredSentence: RULE_SENTENCE } : { isInviteOnly: false },
+      };
+      await whereRegistered(INVITE_RULE_KEY, [rule], run);
+    };
+
+    it('a person with no account whose company proves their email address, on a try that began on the sign-up page where sign-up is open to it, comes back signed in to a new account: one row that holds no password, with its address confirmed and no confirmation asked of it, and one tie, which stands before the one end of a sign-in is asked; the welcome is mailed with no link, nothing is kept, and the callback sent the browser back to the sign-up page', async () => {
+      const email = 'door-made-1@field.example';
+      const identity = { provider: 'google', subject: 'door-made-person-1' };
+      // Whom the id reaches at the moment the one end of a sign-in is asked to open the session.
+      const reached: (string | undefined)[] = [];
+      const signInAtTheOneEnd = SignInCompletion.prototype.signIn as unknown as (
+        ...args: unknown[]
+      ) => Promise<unknown>;
+      const asked = jest.spyOn(SignInCompletion.prototype, 'signIn').mockImplementation(async function (
+        this: SignInCompletion,
+        ...args: unknown[]
+      ) {
+        reached.push(await new LinkedIdentities().accountOf(identity));
+        return await signInAtTheOneEnd.apply(this, args);
+      } as never);
+      productAsksForConfirmation(true);
+      try {
+        const mails = await mailsDuring(async () => {
+          const { back, finished } = await signIn(
+            '198.20.30.1',
+            google,
+            google.person(identity.subject, { email: 'Door-Made-1@Field.Example', proven: true }),
+            SIGN_UP
+          );
+          sentOn(back, RETURNED_TO_SIGN_UP);
+          expect(finished.sent).toEqual({});
+          expect(finished.signedInAs).toBe(email);
+          expect(finished.saved).toHaveLength(1);
+          expect(finished.saved[0].passport).toEqual({ user: email });
+          expect(setBy(finished)).toEqual([]);
+        });
+
+        const made = await accountAt(email);
+        expect(made).toMatchObject({ email, emailVerified: true });
+        expect(made?.password ?? null).toBeNull();
+        expect(made?.emailConfirmationAsked ?? null).toBeNull();
+        expect(await tiesOf(made as User)).toEqual([identity]);
+        expect(reached).toEqual([made?.id]);
+        expect(mails).toEqual([{ to: [email], subject: WELCOME.subject, text: WELCOME.withNoLink }]);
+      } finally {
+        productAsksForConfirmation(false);
+        asked.mockRestore();
+      }
+    });
+
+    it('the same try begun on the log-in page is answered that an account may be made, and writes nothing but what is kept for it; the third body then makes the account, once, and only in the browser that holds what was kept', async () => {
+      const email = 'door-asked-1@field.example';
+      const identity = { provider: 'google', subject: 'door-asked-person-1' };
+      const tiesBefore = await tiesAsTheyStand();
+      const keptBefore = (await keptRows()).map((row) => row.id);
+
+      const { jar, finished } = await signIn(
+        '198.20.31.1',
+        google,
+        google.person(identity.subject, { email, proven: true })
+      );
+      expect(finished.sent).toEqual({ ending: 'can-create-account', provider: 'google', sharedEmail: email });
+      noSession(finished);
+      expect(await accountAt(email)).toBeUndefined();
+      expect(await tiesAsTheyStand()).toEqual(tiesBefore);
+      const kept = (await keptRows()).filter((row) => !keptBefore.includes(row.id));
+      expect(kept.map((row) => row.payload)).toEqual([{ ...identity, email }]);
+
+      // Another browser, which holds nothing that was kept: nothing is made.
+      const elsewhere = await makeAccount('198.20.31.2', {});
+      expect(elsewhere.sent).toEqual({ ending: 'did-not-finish' });
+      noSession(elsewhere);
+      expect(await accountAt(email)).toBeUndefined();
+
+      // The browser that holds what was kept: the account is made, and the session is its own.
+      const held = { ...jar };
+      await mailsDuring(async () => {
+        const created = await makeAccount('198.20.31.1', jar);
+        expect(created.sent).toEqual({});
+        expect(created.signedInAs).toBe(email);
+        expect(created.saved).toHaveLength(1);
+      });
+      const made = await accountAt(email);
+      expect(await tiesOf(made as User)).toEqual([identity]);
+
+      // What was kept is claimed once: the same value presented again makes nothing and opens nothing.
+      const again = await makeAccount('198.20.31.3', held);
+      expect(again.sent).toEqual({ ending: 'did-not-finish' });
+      noSession(again);
+      expect(await getDbAsSystem().query(tables.User, { email })).toHaveLength(1);
+    });
+
+    it('where sign-up is not open to the address no account is made on either page: a try that began on the log-in page is answered as one that reaches no account, a try that began on the sign-up page is answered the rule’s own sentence, and so is the third body', async () => {
+      const email = 'door-closed-1@field.example';
+      const person = google.person('door-closed-person-1', { email, proven: true });
+      await whereSignUpIsClosedTo(
+        (address) => address === email,
+        async () => {
+          const onLogIn = await signIn('198.20.32.1', google, person);
+          expect(onLogIn.finished.sent).toEqual({ ending: 'no-account', provider: 'google', sharedEmail: email });
+          noSession(onLogIn.finished);
+
+          const onSignUp = await signIn('198.20.32.2', google, person, SIGN_UP);
+          expect(onSignUp.finished.sent).toEqual({ error: RULE_SENTENCE });
+          noSession(onSignUp.finished);
+          expect(setBy(onSignUp.finished)).toEqual([]);
+
+          // What the log-in page's try kept makes no account either: the rule is asked at the making.
+          const created = await makeAccount('198.20.32.1', onLogIn.jar);
+          expect(created.sent).toEqual({ error: RULE_SENTENCE });
+          noSession(created);
+        }
+      );
+      expect(await accountAt(email)).toBeUndefined();
+      expect(await new LinkedIdentities().accountOf({ provider: 'google', subject: 'door-closed-person-1' })).toBe(
+        undefined
+      );
+    });
+
+    it('a sign-up the product’s check refuses makes no account and is answered the check’s sentence, and the check was told that the sign-up arrived through a company; a sign-up the check drops is answered as a try that did not finish; and a check that throws, like a rule that rejects, is answered as no account, with one error line and none of the words that were thrown', async () => {
+      const told: Record<string, unknown>[] = [];
+      let judge: () => unknown = () => ({ verdict: 'allow' });
+      const check = {
+        check: (facts: Record<string, unknown>) => {
+          told.push(facts);
+          return judge();
+        },
+      };
+      const rejects = {
+        getConfig: () => ({ isInviteOnly: false }),
+        getConfigFor: () => {
+          throw new Error('words the rule threw');
+        },
+      };
+      /** One try at an address no account holds, from the page at `landing`: no account is made, no session opens and nothing is kept. */
+      const tried = async (ip: string, name: string, landing: string) => {
+        const { finished } = await signIn(
+          ip,
+          google,
+          google.person(`door-checked-person-${name}`, { email: `Door-Checked-${name}@Field.Example`, proven: true }),
+          landing
+        );
+        noSession(finished);
+        expect(setBy(finished)).toEqual([]);
+        expect(await accountAt(`door-checked-${name}@field.example`)).toBeUndefined();
+        return finished;
+      };
+      /** A try that fails inside: answered as no account, with one error line, and no line or answer in the words `thrown`. */
+      const failedInside = async (ip: string, name: string, landing: string, thrown: string) => {
+        const { answered, errors, others } = await linesDuring(async () => await tried(ip, name, landing));
+        expect(answered.sent).toEqual({ ending: 'no-account', provider: 'google' });
+        expect(errors.filter((line) => line.includes('Sign-in failed'))).toHaveLength(1);
+        expect(`${JSON.stringify(answered.sent)}\n${[...errors, ...others].join('\n')}`).not.toContain(thrown);
+      };
+      await whereRegistered(SIGN_UP_CHECK_KEY, [check], async () => {
+        judge = () => ({ verdict: 'refuse', sentence: 'The sentence of the check of the suite.' });
+        expect((await tried('198.20.33.1', 'refused', SIGN_UP)).sent).toEqual({
+          error: 'The sentence of the check of the suite.',
+        });
+        expect(told).toHaveLength(1);
+        expect(told[0]).toMatchObject({ email: 'door-checked-refused@field.example', arrivedBy: 'provider' });
+        expect([told[0].honeypot, told[0].formToken]).toEqual([undefined, undefined]);
+
+        judge = () => ({ verdict: 'drop' });
+        expect((await tried('198.20.33.2', 'dropped', SIGN_UP)).sent).toEqual({
+          ending: 'did-not-finish',
+          provider: 'google',
+        });
+
+        judge = () => {
+          throw new Error('words the check threw');
+        };
+        await failedInside('198.20.33.3', 'threw', SIGN_UP, 'words the check threw');
+
+        // A rule that rejects: at the making, and where a page that asks first asks whether one may be made.
+        judge = () => ({ verdict: 'allow' });
+        await whereRegistered(INVITE_RULE_KEY, [rejects], async () => {
+          await failedInside('198.20.33.4', 'rejected-at-the-making', SIGN_UP, 'words the rule threw');
+          await failedInside('198.20.33.5', 'rejected-at-the-asking', LOG_IN, 'words the rule threw');
+        });
+      });
+    });
+
+    it('what was kept serves one act: the third body clears its cookie on each of its three paths, whatever follows, and a log-in after it joins nothing; and after a log-in claimed what was kept, the third body makes nothing', async () => {
+      const SHOWN = { [KEPT_FOR_LOG_IN_SHOWN_HEADER]: '1' };
+      const paths = [routes.login.path, routes.passkeyLogin.path, routes.providerSignIn.path].sort();
+      const clearedBy = (answered: Attempt) =>
+        answered.cookies
+          .filter((cookie) => cookie.act === 'clear' && cookie.name === KeptForLogIn.COOKIE)
+          .map((cookie) => cookie.options.path)
+          .sort();
+      /** A try on the log-in page that is answered that an account may be made: its browser's cookies. */
+      const asked = async (ip: string, sub: string, email: string) => {
+        const { jar, finished } = await signIn(ip, google, google.person(sub, { email, proven: true }));
+        expect(finished.sent).toMatchObject({ ending: 'can-create-account' });
+        return jar;
+      };
+
+      // A third body that makes nothing, because sign-up was closed to the address meanwhile: what
+      // was kept is spent all the same, and a log-in that presents it from a page that showed it
+      // joins nothing.
+      const first = { provider: 'google', subject: 'door-one-act-person-1' };
+      const jar = await asked('198.20.34.1', first.subject, 'door-one-act-1@field.example');
+      const presented = { ...jar };
+      await whereSignUpIsClosedTo(
+        () => true,
+        async () => {
+          const refused = await makeAccount('198.20.34.1', jar);
+          expect(refused.sent).toEqual({ error: RULE_SENTENCE });
+          expect(clearedBy(refused)).toEqual(paths);
+          expect(jar).toEqual({});
+        }
+      );
+      const nora = await createAccount('door-one-act-nora@field.example');
+      const loggedIn = await post('198.20.34.2', { email: nora.email, password: RIGHT_PASSWORD }, presented, SHOWN);
+      expect(loggedIn.signedInAs).toBe(nora.email);
+      expect(await new LinkedIdentities().accountOf(first)).toBeUndefined();
+
+      // A log-in claims what was kept: the third body then finds nothing to claim.
+      const other = await asked('198.20.34.3', 'door-one-act-person-2', 'door-one-act-2@field.example');
+      const omar = await createAccount('door-one-act-omar@field.example');
+      const claimed = await post('198.20.34.4', { email: omar.email, password: RIGHT_PASSWORD }, { ...other });
+      expect(claimed.signedInAs).toBe(omar.email);
+      const late = await makeAccount('198.20.34.3', other);
+      expect(late.sent).toEqual({ ending: 'did-not-finish' });
+      expect(clearedBy(late)).toEqual(paths);
+      noSession(late);
+      expect(await accountAt('door-one-act-2@field.example')).toBeUndefined();
+    });
+
+    it('a browser that is already signed in is answered the door’s own empty answer by the third body: nothing is claimed and nothing is made', async () => {
+      const email = 'door-signed-in-1@field.example';
+      const someone = await account('door-signed-in-someone@field.example');
+      const { jar, finished } = await signIn(
+        '198.20.35.1',
+        google,
+        google.person('door-signed-in-person-1', { email, proven: true })
+      );
+      expect(finished.sent).toMatchObject({ ending: 'can-create-account' });
+      const claims = async () => (await keptRows()).map((row) => [row.id, Boolean(row.consumedAt)]);
+      const before = await claims();
+
+      testEnv.actAs(someone);
+      const answered = await makeAccount('198.20.35.1', jar).finally(() => nobodySignedIn());
+      expect(answered.sent).toEqual({});
+      noSession(answered);
+      expect(await claims()).toEqual(before);
+      expect(await accountAt(email)).toBeUndefined();
+    });
+
+    it('where the product asks for the email confirmation, a company that proves an address at an account that waits meets it as an address no account holds, on each page, and the person ends signed in to that same account, started over: its address confirmed, no password, its name replaced, the one new tie and no earlier one, no passkey, no earlier session, and the link mailed before confirms nothing. Begun on the log-in page, the finish answers that an account may be made and changes nothing of the account until the third body. An account that waits and must use a passkey is started over by neither start', async () => {
+      const db = getDbAsSystem();
+      /** An account a sign-up by the form began and never confirmed, with what an earlier try left on it: the row, and the value of its mailed link. */
+      const begunAndLeft = async (email: string) => {
+        const [mail] = await mailsDuring(async () => {
+          await new Signup().createUser({ email, password: 'the password of the earlier try' });
+        });
+        const link = /token=([0-9a-f]{64})/.exec(mail.text ?? '')?.[1] as string;
+        const begun = (await accountAt(email)) as User;
+        await db.update(tables.User, {
+          id: begun.id,
+          name: 'The name of the earlier try',
+          passwordResetToken: 'a-reset-value-of-the-earlier-try',
+          passwordResetTokenExpiration: moment().add(1, 'hour'),
+        });
+        expect(
+          await new LinkedIdentities().tie(begun.id, { provider: 'microsoft', subject: `earlier-${begun.id}` })
+        ).toBe(true);
+        await plantPasskey(begun, `door-waits-credential-${begun.id}`);
+        await db.insert(tables.Session, {
+          sessionId: `door-waits-session-${begun.id}`,
+          session: '{}',
+          expires: moment().add(1, 'day').toDate(),
+          userEmail: email,
+        });
+        expect((await new EmailVerificationToken().resolve(link)).status).toBe('live');
+        return { waiting: (await accountRow(begun)) as User, link };
+      };
+      /** What is left of the earlier try on the account: its ties, its passkeys and its sessions. */
+      const leftOn = async (user: User) => ({
+        ties: (await tiesOf(user)).length,
+        passkeys: (await passkeysOf(user)).length,
+        sessions: (await db.query(tables.Session, { userEmail: user.email })).length,
+      });
+      /** The request that started the account over ended signed in to it, and nothing of the earlier try stays on it. */
+      const startedOver = async (
+        answered: Attempt,
+        before: { waiting: User; link: string },
+        identity: { provider: string; subject: string }
+      ) => {
+        expect(answered.sent).toEqual({});
+        expect(answered.signedInAs).toBe(before.waiting.email);
+        expect(answered.saved).toHaveLength(1);
+        const after = (await accountRow(before.waiting)) as User;
+        expect(after).toMatchObject({ email: before.waiting.email, emailVerified: true, name: '' });
+        expect(after.password ?? null).toBeNull();
+        expect(after.emailConfirmationAsked ?? null).toBeNull();
+        expect([after.emailVerificationToken ?? null, after.passwordResetToken ?? null]).toEqual([null, null]);
+        expect(await tiesOf(after)).toEqual([identity]);
+        expect(await leftOn(after)).toEqual({ ties: 1, passkeys: 0, sessions: 0 });
+        expect((await new EmailVerificationToken().resolve(before.link)).status).toBe('unknown');
+      };
+
+      productAsksForConfirmation(true);
+      try {
+        // Begun on the sign-up page: started over at once, and mailed as a new account is.
+        const onSignUp = await begunAndLeft('door-waits-1@field.example');
+        const first = { provider: 'google', subject: 'door-waits-person-1' };
+        const mails = await mailsDuring(async () => {
+          const { finished } = await signIn(
+            '198.20.36.1',
+            google,
+            google.person(first.subject, { email: 'Door-Waits-1@Field.Example', proven: true }),
+            SIGN_UP
+          );
+          await startedOver(finished, onSignUp, first);
+        });
+        expect(mails).toEqual([
+          { to: ['door-waits-1@field.example'], subject: WELCOME.subject, text: WELCOME.withNoLink },
+        ]);
+
+        // Begun on the log-in page: asked first, as for an address no account holds, and nothing
+        // of the account changes until the third body.
+        const onLogIn = await begunAndLeft('door-waits-2@field.example');
+        const second = { provider: 'google', subject: 'door-waits-person-2' };
+        const { jar, finished } = await signIn(
+          '198.20.36.2',
+          google,
+          google.person(second.subject, { email: onLogIn.waiting.email, proven: true })
+        );
+        expect(finished.sent).toEqual({
+          ending: 'can-create-account',
+          provider: 'google',
+          sharedEmail: onLogIn.waiting.email,
+        });
+        noSession(finished);
+        expect(await accountRow(onLogIn.waiting)).toEqual(onLogIn.waiting);
+        expect(await leftOn(onLogIn.waiting)).toEqual({ ties: 1, passkeys: 1, sessions: 1 });
+        await mailsDuring(async () => {
+          await startedOver(await makeAccount('198.20.36.2', jar), onLogIn, second);
+        });
+
+        // An account that waits and must use a passkey: a company's proof of its address ends as
+        // for any account that has not confirmed it, and a sign-up by the form is answered an
+        // address in use.
+        declareRelyingParty();
+        try {
+          const admin = await createAccount('door-waits-admin@field.example', ['admin']);
+          await db.update(tables.User, { id: admin.id, emailVerified: false, emailConfirmationAsked: true });
+          const adminBefore = await accountRow(admin);
+          await mailsDuring(async () => {
+            const ended = await signIn(
+              '198.20.36.3',
+              google,
+              google.person('door-waits-person-3', { email: admin.email, proven: true }),
+              SIGN_UP
+            );
+            expect(ended.finished.sent).toEqual({
+              ending: 'not-joined',
+              provider: 'google',
+              sharedEmail: admin.email,
+            });
+            noSession(ended.finished);
+            const byTheForm = await new Signup().createUser({
+              email: admin.email,
+              password: 'a password of a later try',
+            });
+            expect(byTheForm.outcome).toBe('exists');
+          });
+          expect(await accountRow(admin)).toEqual(adminBefore);
+        } finally {
+          declareNoRelyingParty();
+        }
+      } finally {
+        productAsksForConfirmation(false);
+      }
+    });
+
+    it('a sign-in that reached its account by a tie that stood reads that tie once more after its session is saved: where the tie no longer reaches the account, the session just made is ended and the try is answered as one that did not finish', async () => {
+      const nora = await account('door-tie-read-again@field.example');
+      const identity = { provider: 'google', subject: 'door-tie-read-again-person-1' };
+      const ties = new LinkedIdentities();
+      expect(await ties.tie(nora.id, identity)).toBe(true);
+
+      // The account's ties are removed while the one end of a sign-in opens the session, as a
+      // sign-up that starts an account over removes them.
+      const signInAtTheOneEnd = SignInCompletion.prototype.signIn as unknown as (
+        ...args: unknown[]
+      ) => Promise<unknown>;
+      const opening = jest.spyOn(SignInCompletion.prototype, 'signIn').mockImplementationOnce(async function (
+        this: SignInCompletion,
+        ...args: unknown[]
+      ) {
+        const refusal = await signInAtTheOneEnd.apply(this, args);
+        await ties.removeAllOf(nora.id);
+        return refusal;
+      } as never);
+      const { finished } = await signIn('198.20.37.1', google, google.person(identity.subject)).finally(() =>
+        opening.mockRestore()
+      );
+
+      // The session was saved for the account, and is ended in the same request.
+      expect(finished.saved[0]?.passport).toEqual({ user: nora.email });
+      expect(finished.sent).toEqual({ ending: 'did-not-finish', provider: 'google' });
+      expect(finished.signedInAs).toBeUndefined();
     });
 
     /** The page the product names for a try that is to confirm an act. */
