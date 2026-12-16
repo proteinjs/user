@@ -40,7 +40,9 @@ describe('Password KDF migration', () => {
       ...fields,
     });
 
-  const userRow = async (email: string) => await getDbAsSystem().get(tables.User, { email });
+  /** The row at `email`, read as one that holds a password: every row of this suite is written with one. */
+  const userRow = async (email: string) =>
+    (await getDbAsSystem().get(tables.User, { email })) as User & { password: string };
 
   it('legacy sha256 row: login succeeds and the row is upgraded in place to argon2id', async () => {
     const legacyHash = sha256Hex('hunter2 was fine in 2004');

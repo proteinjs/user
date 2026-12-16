@@ -52,11 +52,14 @@ export async function judgeCredentials(email: string, password: string): Promise
   // same password check every refusal pays (its verdict discarded), so neither the words nor the
   // timing tell.
   const { user, matches } = await checkPassword(email, password);
-  if (!user || !matches || DefaultAdminCredentials.is(email)) {
+  const hasher = new PasswordHasher();
+  // An account that holds no password (`PasswordHasher.isSet`) is refused as any wrong try is,
+  // whatever the check came to: no re-hash is reached for it, and nothing a session could be made
+  // on is kept.
+  if (!user || !matches || !hasher.isSet(user.password) || DefaultAdminCredentials.is(email)) {
     return { refusal: WRONG_CREDENTIALS };
   }
   const db = getDbAsSystem();
-  const hasher = new PasswordHasher();
 
   // Verify-then-rehash: the just-proven password re-hashes a legacy sha256 row, or one converted
   // in place, into the current format — the only moment the plaintext is available to migrate with.
@@ -89,9 +92,9 @@ export async function judgeCredentials(email: string, password: string): Promise
  * same cost (`PasswordHasher.verifyAgainstNothing`), so a refusal's timing says nothing about
  * the address; a human row still in the legacy sha256 format (verified in microseconds) pays the
  * stand-in too, so a refusal's timing says nothing about whether the account has signed in since
- * the format changed either. The login door also runs it on a throttled try and discards the
- * verdict, so a throttled answer takes as long as a refused password. No side effects (no
- * rehash, no log).
+ * the format changed either; and so does a person's row that holds no password, where nothing is
+ * verified at all. The login door also runs it on a throttled try and discards the verdict, so a
+ * throttled answer takes as long as a refused password. No side effects (no rehash, no log).
  */
 export async function checkPassword(email: string, password: string): Promise<{ user?: User; matches: boolean }> {
   // Fetch by EMAIL ONLY and compare in code — never query by password hash. Query-by-hash

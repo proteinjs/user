@@ -98,12 +98,24 @@ export class PasswordHasher {
   }
 
   /**
+   * Whether a stored value is a password: THE ONE ANSWER to whether an account holds one. A row
+   * holds no password where its password cell is absent, the same reading `verify` gives a row with
+   * no credential: a declared machine account before its credential is minted, and a person's
+   * account that has set none. Whatever asks whether an account holds a password asks here and
+   * tests nothing itself: the log-in's judgment, the owner of a confirmation, the list a signed-in
+   * page is handed, the rule that keeps an account's last passkey, and the machine accounts' list.
+   */
+  isSet(storedHash: string | null | undefined): storedHash is string {
+    return Boolean(storedHash);
+  }
+
+  /**
    * True when a verified credential should be re-written in the current format: legacy sha256, or
    * a legacy value converted in place, under `human` mode. Machine rows never rehash — sha256 IS
-   * their current format.
+   * their current format. An absent value holds nothing to re-write.
    */
-  needsRehash(storedHash: string, mode: PasswordHashMode = 'human'): boolean {
-    if (mode === 'machine') {
+  needsRehash(storedHash: string | null | undefined, mode: PasswordHashMode = 'human'): boolean {
+    if (mode === 'machine' || !this.isSet(storedHash)) {
       return false;
     }
 
@@ -112,11 +124,16 @@ export class PasswordHasher {
 
   /**
    * True when verifying a human row spends no key stretching: the bare legacy sha256, verified in
-   * microseconds. The login pays the stand-in beside such a row (`verifyAgainstNothing`), so its
-   * refusal takes as long as any other. A converted legacy value is verified at the current cost
-   * already, and a machine row's time is not evened out.
+   * microseconds, and an absent value, against which nothing is verified at all. The login pays the
+   * stand-in beside such a row (`verifyAgainstNothing`), so its refusal takes as long as any other.
+   * A converted legacy value is verified at the current cost already, and a machine row's time is
+   * not evened out, with a credential or before its mint.
    */
-  verifiesUnstretched(storedHash: string, mode: PasswordHashMode = 'human'): boolean {
+  verifiesUnstretched(storedHash: string | null | undefined, mode: PasswordHashMode = 'human'): boolean {
+    if (!this.isSet(storedHash)) {
+      return mode === 'human';
+    }
+
     return this.needsRehash(storedHash, mode) && !this.isConverted(storedHash);
   }
 

@@ -31,7 +31,13 @@ export type UserStatus = (typeof USER_STATUSES)[number];
 export type User = SourceRecord & {
   name: string;
   email: string;
-  password: string;
+  /**
+   * The account's password as its one writer stores it (@proteinjs/user-server `PasswordHasher`).
+   * Absent on an account that holds no password: a declared machine account before its credential
+   * is minted, and a person's account that has set none. Whether a row holds one is that class's
+   * answer alone (`PasswordHasher.isSet`): nothing else tests this cell.
+   */
+  password?: string | null;
   passwordResetToken?: string | null;
   passwordResetTokenExpiration?: Moment | null;
   emailVerified: boolean;

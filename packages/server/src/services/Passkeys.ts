@@ -14,6 +14,7 @@ import {
   UserPasskey,
 } from '@proteinjs/user';
 import { SignInMethods } from '../authentication/EnabledSignInMethods';
+import { PasswordHasher } from '../authentication/PasswordHasher';
 import { SecondFactorGate } from '../authentication/SecondFactorGate';
 import { SignedInAccount } from '../authentication/SignedInAccount';
 import { PasskeyResetGuard } from '../authorization/PasskeyResetGuard';
@@ -21,6 +22,7 @@ import { AuthChallenges } from '../authentication/passkeys/AuthChallenges';
 import { PasskeyConfirmations } from '../authentication/passkeys/PasskeyConfirmations';
 import { UserPasskeys } from '../authentication/passkeys/UserPasskeys';
 import { WebAuthnVerifier } from '../authentication/passkeys/WebAuthnVerifier';
+import { LinkedIdentities } from '../authentication/providers/LinkedIdentities';
 import { EmailConfirmation } from './EmailConfirmation';
 
 /**
@@ -36,7 +38,8 @@ import { EmailConfirmation } from './EmailConfirmation';
  * (`mayAdd`) and which passkeys may be removed, from the rules applied here, so a page keeps no
  * copy of either; whether a page may ask the caller to add one right after a log-in
  * (`promptAfterLogin`: the product's registered answer for that prompt, and the account as it
- * stands); and which proofs the caller may give for each act a confirmation is asked for
+ * stands); whether the account holds a password (`passwordSet`, `PasswordHasher.isSet`'s
+ * answer); and which proofs the caller may give for each act a confirmation is asked for
  * (`proofs`: the answer of the confirmations' one owner, `PasskeyConfirmations.proofs`, which is
  * what every act then takes). The
  * first passkey of an account that must use one, added inside a session, takes the first
@@ -45,8 +48,9 @@ import { EmailConfirmation } from './EmailConfirmation';
  * account that must use a passkey confirms with one it holds; an account that need not use one
  * confirms every add, its first too, and every removal, with a passkey it holds or with its
  * password, handed with the act itself. Removing ends the account's other
- * sessions and refuses the last passkey of an account that must use one. Each act is one
- * transaction with its audit row (`UserPasskeys`).
+ * sessions and refuses the last passkey of an account that keeps one (`keepsLast`): an account
+ * that must use a passkey, and one that holds no password and is tied to no company. Each act is
+ * one transaction with its audit row (`UserPasskeys`).
  *
  * A refusal is thrown in words for the caller; none of them says whether a passkey id exists on
  * another account. A step that will be refused is refused BEFORE its challenge is written: an
@@ -82,19 +86,22 @@ export class Passkeys implements PasskeysService {
   private readonly logger = new Logger({ name: 'Passkeys' });
   private readonly digests = new RequestDigests();
   private readonly gate = new SecondFactorGate();
+  private readonly hasher = new PasswordHasher();
   private readonly passkeys = new UserPasskeys();
+  private readonly ties = new LinkedIdentities();
   private readonly confirmations = new PasskeyConfirmations();
   private readonly challenges = new AuthChallenges();
 
   async list(): Promise<PasskeyList> {
     const { account } = await new SignedInAccount().read();
     const passkeys = await this.passkeys.forAccount(account.id);
-    const removable = this.removable(account, passkeys.length);
+    const removable = await this.removable(account, passkeys.length);
     const mayAdd = await this.mayAdd(account);
     return {
       required: this.gate.mustUse(account),
       mayAdd,
       promptAfterLogin: await this.promptAfterLogin(account, mayAdd, passkeys.length),
+      passwordSet: this.hasher.isSet(account.password),
       proofs: await this.proofs(account, passkeys.length),
       passkeys: passkeys.map((passkey) => this.view(passkey, removable)),
     };
@@ -202,7 +209,7 @@ export class Passkeys implements PasskeysService {
       message: 'Passkey added',
       obj: { account: this.digests.account(account.email), passkey: passkey.id },
     });
-    return this.view(passkey, this.removable(account, await this.passkeys.count(account.id)));
+    return this.view(passkey, await this.removable(account, await this.passkeys.count(account.id)));
   }
 
   async rename(id: string, name: string): Promise<void> {
@@ -229,8 +236,9 @@ export class Passkeys implements PasskeysService {
       throw new Error(Passkeys.CONFIRM_FIRST);
     }
 
-    // An account that must use a passkey keeps one: the removal's own transaction counts them.
-    const keepLast = this.gate.mustUse(account);
+    // An account that keeps its last passkey (`keepsLast`) keeps one: the removal's own
+    // transaction counts them.
+    const keepLast = await this.keepsLast(account);
     const outcome = await this.passkeys.remove(account, id, { keepLast, keepSessionId: sessionId });
     if (outcome === 'last') {
       throw new Error(Passkeys.LAST_PASSKEY);
@@ -292,11 +300,27 @@ export class Passkeys implements PasskeysService {
   }
 
   /**
-   * Whether the account may remove one of the `held` passkeys it has: an account that must use a
-   * passkey keeps its last one (the rule `remove` applies inside its own transaction).
+   * Whether the account may remove one of the `held` passkeys it has: an account that keeps its
+   * last passkey (`keepsLast`) may not remove its only one. It is the rule `remove` applies inside
+   * its own transaction, so what the list says of a passkey is what a removal then takes.
    */
-  private removable(account: Parameters<SecondFactorGate['mustUse']>[0], held: number): boolean {
-    return !(this.gate.mustUse(account) && held === 1);
+  private async removable(account: User, held: number): Promise<boolean> {
+    return !(held === 1 && (await this.keepsLast(account)));
+  }
+
+  /**
+   * Whether the account keeps its last passkey: THE ONE ANSWER, asked by the list and by the
+   * removal. An account that must use a passkey keeps one (`SecondFactorGate.mustUse`). So does an
+   * account that holds no password (`PasswordHasher.isSet`) and is tied to no company
+   * (`LinkedIdentities.providersOf`): its last passkey is the one way it has left to log in. The
+   * ties are read only for an account that holds no password.
+   */
+  private async keepsLast(account: User): Promise<boolean> {
+    if (this.gate.mustUse(account)) {
+      return true;
+    }
+
+    return !this.hasher.isSet(account.password) && (await this.ties.providersOf(account.id)).length === 0;
   }
 
   /** A passkey as its owner's list shows it: no key, no credential id. */

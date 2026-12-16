@@ -4,6 +4,7 @@ import { Db, getDbAsSystem } from '@proteinjs/db';
 import { SourceRepository } from '@proteinjs/reflection';
 import { PasswordPolicy, tables, User } from '@proteinjs/user';
 import { executePasswordReset } from '../src/routes/executePasswordReset';
+import { authenticate } from '../src/authentication/authenticate';
 import { DbSessionStore } from '../src/authentication/DbSessionStore';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { PasswordResetToken } from '../src/authentication/PasswordResetToken';
@@ -33,6 +34,7 @@ const testEnv = new UserServerTestEnvironment();
  *   presented value, and nothing is written — and so is a token an earlier release stored in clear;
  * - a live token resets the password once: the row verifies the new password, the token and its
  *   expiry are cleared, and the same token presented again is refused;
+ * - a link mailed to an account that holds no password sets one, and the account logs in with it;
  * - two simultaneous presentations of one token: exactly one 200, and the row verifies only the
  *   winner's password;
  * - an expired token, or a token whose row carries no expiry, is refused;
@@ -139,7 +141,7 @@ const resetStateByEmail = async (): Promise<Record<string, unknown[]>> => {
 };
 
 /** Which of `candidates` the stored password hash verifies. */
-const verifiedPasswords = async (storedHash: string, candidates: string[]): Promise<string[]> => {
+const verifiedPasswords = async (storedHash: User['password'], candidates: string[]): Promise<string[]> => {
   const verified: string[] = [];
   for (const candidate of candidates) {
     if (await new PasswordHasher().verify(storedHash, candidate)) {
@@ -256,6 +258,22 @@ describe('executePasswordReset route', () => {
 
     expect(second.status).toBe(400);
     expect((await userRow(user.id)).password).toBe(afterFirst.password);
+  });
+
+  it('a link mailed to an account that holds no password sets one, and the account then logs in with it', async () => {
+    // A person's row written as the system writes one with no password: the cell is left absent.
+    const bare = await getDbAsSystem().insert(tables.User, {
+      name: 'Reset User',
+      email: 'reset-no-password@test.local',
+      emailVerified: true,
+      roles: [],
+    });
+    const token = await new PasswordResetToken().mint(bare);
+
+    const outcome = await invokeExecute({ token, newPassword: 'a first password' });
+
+    expect(outcome.status).toBe(200);
+    await expect(authenticate('reset-no-password@test.local', 'a first password')).resolves.toBe(true);
   });
 
   it("two simultaneous presentations of one token: exactly one 200, and the row verifies only the winner's password", async () => {
