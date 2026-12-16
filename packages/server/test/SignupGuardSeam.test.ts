@@ -12,7 +12,8 @@ import moment from 'moment';
  * - `drop`: the body is exactly the success shape, no account row, no session — the caller cannot tell;
  * - the invite road never consults the guard: an invited address was chosen by an admin;
  * - the facts the guard receives: the lowercased address, the form's honeypot and render token, the
- *   coarse client-address hash (never the address), the user agent's presence;
+ *   coarse client-address hash (never the address), the user agent's presence, and how the sign-up
+ *   arrived (by the form, said by the route and never read from the body);
  * - the disposable-domain list: a throwaway domain and a subdomain of one refused with the one
  *   sentence before the guard runs; a real domain allowed.
  *
@@ -215,7 +216,7 @@ describe('signup route — the guard seam on the no-invite road', () => {
     expect(guard.received).toEqual([]);
   });
 
-  it('the guard receives the facts: the lowercased address, the honeypot, the render token, the coarse device hash, the user agent', async () => {
+  it('the guard receives the facts: the lowercased address, the honeypot, the render token, the coarse device hash, the user agent, and that the sign-up arrived by the form, whatever its body says of that', async () => {
     const guard = guardAnswering({ verdict: 'allow' });
     setGuard([guard]);
 
@@ -225,6 +226,7 @@ describe('signup route — the guard seam on the no-invite road', () => {
       password: 'pw-facts-1',
       website: '',
       formToken: '1700000000000.abc',
+      arrivedBy: 'provider',
     });
 
     expect(guard.received).toEqual([
@@ -234,6 +236,7 @@ describe('signup route — the guard seam on the no-invite road', () => {
         formToken: '1700000000000.abc',
         clientDevice: new RequestDigests().coarseIp(CLIENT_ADDRESS),
         hasUserAgent: true,
+        arrivedBy: 'form',
       },
     ]);
     // The device is a keyed digest of the address, never the address.

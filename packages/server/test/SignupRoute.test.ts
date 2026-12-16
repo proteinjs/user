@@ -578,6 +578,25 @@ describe('signup route — auto-login after signup', () => {
     expect(askedAbout).toEqual(['someone@mailinator.com']);
   });
 
+  it('an invite rule that rejects makes no account: the sign-up is answered an error, as a failure to make the account is, with no session and no mail', async () => {
+    setInviteConfig([
+      {
+        getConfig: () => ({ isInviteOnly: false }),
+        getConfigFor: async () => {
+          throw new Error('The rule could not be asked.');
+        },
+      },
+    ]);
+
+    const failed = await invokeSignup({ email: 'rule.rejects@test.local', password: 'pw-rule-3' });
+
+    expect(typeof failed.body?.error).toBe('string');
+    expect(failed.loggedInAs).toBeUndefined();
+    expect(failed.sessionEvents).toEqual([]);
+    expect(await getUserRow('rule.rejects@test.local')).toBeUndefined();
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+
   it('a sign-up whose body was not sent as JSON is answered 415 and nothing of it is read: no account, no session, no mail; sent as JSON, it is carried out', async () => {
     const submission = { email: 'not.sent.as.json@test.local', password: 'pw-not-json-1' };
     for (const contentType of ['application/x-www-form-urlencoded', 'text/plain', undefined]) {
