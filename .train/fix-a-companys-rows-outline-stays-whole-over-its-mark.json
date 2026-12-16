@@ -1,0 +1,18 @@
+{
+  "branch": "fix/a-companys-rows-outline-stays-whole-over-its-mark",
+  "packages": [
+    "ui"
+  ],
+  "suites": [
+    "packages/ui/test/authFormsReadTheirFields.test.tsx",
+    "packages/ui/test/authPages.test.tsx",
+    "packages/ui/test/authRedirectReplacesTheAuthPage.test.tsx",
+    "packages/ui/test/forgotPasswordAnswer.test.tsx",
+    "packages/ui/test/loginHonoursReturnTo.test.tsx",
+    "packages/ui/test/loginMessageSeat.test.tsx",
+    "packages/ui/test/passwordResetAutofill.test.tsx",
+    "packages/ui/test/signupAutofill.test.tsx"
+  ],
+  "removes": [],
+  "notes": "The outlined form of the auth pages' button draws what it holds inside its stroke. A company's row is that button, and a product may hand it a mark that stands the button's whole height and carries a ground of its own: the row's stroke now stays whole over such a mark, and nothing of a mark shows outside the row. WHAT CHANGES: one declaration in the outlined form's face of packages/ui/src/auth/AuthButton.tsx, in both of its colorings, which holds the button's content inside its stroke the way its ripple is already held. No mark and no word moves, no size changes, no member is added. NO SECTION: nobody meets this by itself, since a row with such a mark is first met with the release that brings the company's button. NO CASE: it is a look, shown by pictures of the rows on a local copy of a product, light and dark, at a phone's width and at a computer's."
+}
