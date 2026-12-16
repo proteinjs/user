@@ -16,6 +16,7 @@ import {
 } from '@proteinjs/user';
 import { SignInMethods } from '../authentication/EnabledSignInMethods';
 import { PasswordHasher } from '../authentication/PasswordHasher';
+import { PasswordResetLinks } from '../authentication/PasswordResetLinks';
 import { SecondFactorGate } from '../authentication/SecondFactorGate';
 import { SignedInAccount } from '../authentication/SignedInAccount';
 import { PasskeyResetGuard } from '../authorization/PasskeyResetGuard';
@@ -40,9 +41,10 @@ import { EmailConfirmation } from './EmailConfirmation';
  * copy of either; whether a page may ask the caller to add one right after a log-in
  * (`promptAfterLogin`: the product's registered answer for that prompt, and the account as it
  * stands); whether the account holds a password (`passwordSet`, `PasswordHasher.isSet`'s
- * answer); and which proofs the caller may give for each act a confirmation is asked for
- * (`proofs`: the answer of the confirmations' one owner, `PasskeyConfirmations.proofs`, which is
- * what every act then takes). The
+ * answer); whether the caller may ask for the mail that sets one (`maySetPassword`, the one rule
+ * `mailPasswordLink` then applies); and which proofs the caller may give for each act a
+ * confirmation is asked for (`proofs`: the answer of the confirmations' one owner,
+ * `PasskeyConfirmations.proofs`, which is what every act then takes). The
  * first passkey of an account that must use one, added inside a session, takes the first
  * enrollment's own transaction (it adds nothing if the account has gained one since the step
  * began). Every other add, and every removal, asks again first (`PasskeyConfirmations`): an
@@ -62,6 +64,15 @@ import { EmailConfirmation } from './EmailConfirmation';
  * line when its step is begun and one when it ends: added, or refused for its step, for the
  * device's answer or for the credential. Its lines name the account by its digest, as every
  * passkey line does.
+ *
+ * THE MAIL THAT SETS A PASSWORD (`mailPasswordLink`) is for an account that holds none and need
+ * not use a passkey (`maySetPassword`, which the list says and the ask applies). The address is
+ * the session's own account row's, read here: the method takes nothing, and nothing a caller
+ * hands is read. The link is the reset's own, sent by the reset's one sender
+ * (`PasswordResetLinks.forOwnAccount`) under the reset's own limit and gap. The method answers
+ * nothing and throws nothing, whatever happened: an account that may not ask, a caller with no
+ * account row, a link held by the limit or the gap, and a sender that fails are each one line and
+ * the same answer as a link that was mailed.
  */
 export class Passkeys implements PasskeysService {
   /** Any signed-in account: every method acts on the caller's own passkeys alone. */
@@ -106,9 +117,34 @@ export class Passkeys implements PasskeysService {
       mayAdd,
       promptAfterLogin: await this.promptAfterLogin(account, mayAdd, passkeys.length),
       passwordSet: this.hasher.isSet(account.password),
+      maySetPassword: this.maySetPassword(account),
       proofs: await this.proofs(account, passkeys.length),
       passkeys: passkeys.map((passkey) => this.view(passkey, removable)),
     };
+  }
+
+  async mailPasswordLink(): Promise<void> {
+    const account = await new SignedInAccount().account();
+    if (!account || !this.maySetPassword(account)) {
+      this.logger.info({
+        message: 'Password link not mailed',
+        obj: {
+          ...(account ? { account: this.digests.account(account.email) } : {}),
+          reason: account ? 'the account may not set a password by mail' : 'the caller has no account row',
+        },
+      });
+      return;
+    }
+
+    try {
+      await new PasswordResetLinks().forOwnAccount(account);
+    } catch (error: unknown) {
+      this.logger.error({
+        message: 'Password link not mailed',
+        obj: { account: this.digests.account(account.email), reason: 'the sender failed' },
+        error: this.digests.redactError(error) as Error,
+      });
+    }
   }
 
   async beginConfirmation(purpose: PasskeyConfirmationPurpose): Promise<PasskeyConfirmationStep> {
@@ -279,6 +315,15 @@ export class Passkeys implements PasskeysService {
     }
 
     return account.isLoadedFromSource !== true && (await new SignInMethods().passkeysForEveryone());
+  }
+
+  /**
+   * Whether the account may ask for the mail that sets a password: THE ONE ANSWER, said by the
+   * list and applied by the ask. It holds no password (`PasswordHasher.isSet`) and need not use a
+   * passkey (`SecondFactorGate.mustUse`).
+   */
+  private maySetPassword(account: User): boolean {
+    return !this.hasher.isSet(account.password) && !this.gate.mustUse(account);
   }
 
   /**
