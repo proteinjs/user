@@ -38,6 +38,12 @@ export class PlayedSignInCompany {
   static readonly ACT_PAGE = '/account';
   /** The audience a secret signed for Apple names. */
   private static readonly APPLE = 'https://appleid.apple.com';
+  /**
+   * What the product says of an app of its own, while a case has it say anything: that its pages
+   * also run inside one, and the app's scheme where the case has it hand one. It is what `on`
+   * hands, as it stands when the answer is asked.
+   */
+  static appReturn?: { scheme?: unknown };
 
   private static playing: PlayedSignInCompany[] = [];
   private static fetching?: jest.SpyInstance;
@@ -141,7 +147,12 @@ export class PlayedSignInCompany {
             ...(company.sheet && 'parties' in company.sheet ? { sheetParties: company.sheet.parties } : {}),
           };
         }
-        return { siteAddress: PlayedSignInCompany.SITE, providers, actReturnPage: PlayedSignInCompany.ACT_PAGE };
+        return {
+          siteAddress: PlayedSignInCompany.SITE,
+          providers,
+          actReturnPage: PlayedSignInCompany.ACT_PAGE,
+          ...(PlayedSignInCompany.appReturn ? { appReturn: PlayedSignInCompany.appReturn } : {}),
+        };
       },
     };
   }

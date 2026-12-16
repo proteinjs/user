@@ -27,3 +27,18 @@ export const providerCallbackByQuery: Route = {
     await new ProviderSignIn(request, response).callback('query');
   },
 };
+
+/**
+ * `GET /user/provider-app-return`: the one address a sign-in that began inside the product's own
+ * app returns to. The callback sends the window that app opened here, and the device hands that
+ * load to the app, so the address is loaded as a page only by a browser that is no such window.
+ * `ProviderSignIn` answers that load one fixed thing. It is handed the response alone: nothing of
+ * the request is read.
+ */
+export const providerAppReturn: Route = {
+  path: routes.providerAppReturn.path,
+  method: routes.providerAppReturn.method,
+  onRequest: async (_request: any, response): Promise<void> => {
+    ProviderSignIn.appReturn(response);
+  },
+};
