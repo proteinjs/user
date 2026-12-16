@@ -61,6 +61,23 @@ export type EnabledSignInProvider = {
    * is going.
    */
   confirmsDeletion?: boolean;
+  /**
+   * Only where the product's own app raises a sheet of the device's own for this company: the ids
+   * a signed answer of that sheet may be for here, each as the product registered it at the
+   * company. An answer that is for any other id is refused. With none handed the company has no
+   * sheet here: no sign-in begins through one, and no answer of one is taken.
+   */
+  sheetAudiences?: readonly string[];
+  /**
+   * The parties a signed answer of that sheet may name as the one it was issued to, each from the
+   * product's own registration at the company. Where any is handed, an answer that names another
+   * party, or none, is refused. Where none is handed, an answer names no party or the very id it
+   * is for, as an answer this site fetched does. It is read only beside `sheetAudiences`.
+   *
+   * Both are taken only as a list of texts, none of them empty. Where either is handed as
+   * anything else, the company has no sheet here.
+   */
+  sheetParties?: readonly string[];
 };
 
 /** A product's answer to which companies a person can sign in with in this deployment. */
@@ -86,6 +103,16 @@ export type EnabledSignInProviders = {
   actReturnPage?: string;
 };
 
+/**
+ * Who a signed answer of a company's sheet may be for here, as the library takes what the product
+ * handed: the ids it may be for, of which there is at least one, and the parties it may name, of
+ * which there may be none.
+ */
+export type SignInProviderSheet = {
+  audiences: readonly string[];
+  parties: readonly string[];
+};
+
 /** What a sign-in at one company is made with here: its key, and what the product handed for it. */
 export type SignInProviderHere = {
   key: SignInProviderKey;
@@ -101,6 +128,11 @@ export type SignInProviderHere = {
   confirmsDeletion?: true;
   /** Present only where the product named, as a text, the page a sign-in that confirms an act returns to. */
   actReturnPage?: string;
+  /**
+   * Present only where the company has a sheet of the device's own here: the product handed at
+   * least one id a signed answer of that sheet may be for.
+   */
+  sheet?: SignInProviderSheet;
 };
 
 /**
@@ -139,9 +171,10 @@ export interface EnabledSignInMethods extends Loadable {
  * Which companies are on is read through narrow readers over the one answer: the keys alone
  * (`providerKeys`), which is all a page is told; the keys of the companies whose sign-in may
  * confirm a deletion here (`providersConfirmingDeletion`), which is all the confirmations' owner
- * is told; and what a sign-in at one company is made with (`provider`), which is asked where such
- * a sign-in is made and nowhere else. So what writes a page never holds a client's secret or its
- * signing key.
+ * is told; the keys of the companies that have a sheet of the device's own here
+ * (`providersWithSheet`); and what a sign-in at one company is made with (`provider`), which is
+ * asked where such a sign-in is made and nowhere else. So what writes a page never holds a
+ * client's secret or its signing key.
  */
 export class SignInMethods {
   /** The hosts that are this machine itself, as an address names them. */
@@ -178,6 +211,15 @@ export class SignInMethods {
   }
 
   /**
+   * The keys of the companies that have a sheet of the device's own here, in the library's order:
+   * a company that is on, for which the product handed the ids a signed answer of its sheet may be
+   * for. None where the product hands none.
+   */
+  async providersWithSheet(): Promise<SignInProviderKey[]> {
+    return (await this.providersOn()).filter((provider) => provider.sheet).map((provider) => provider.key);
+  }
+
+  /**
    * What a sign-in at the company `key` names is made with here, or undefined where that company is
    * not on. `key` may be any value: whatever is not the key of a company that is on answers undefined.
    */
@@ -194,7 +236,10 @@ export class SignInMethods {
    * - a company confirms a deletion only where the product says so with the value true, and its
    *   own description names where it takes its tokens back (`confirmsDeletion`);
    * - the page a sign-in that confirms an act returns to, as the product named it, where it named
-   *   one as a text.
+   *   one as a text;
+   * - a company has a sheet of the device's own only where the product handed at least one id a
+   *   signed answer of that sheet may be for, and handed those ids, and the parties, as lists of
+   *   texts (`sheetOf`).
    */
   private async providersOn(): Promise<SignInProviderHere[]> {
     const registered = SignInMethods.registered();
@@ -215,6 +260,7 @@ export class SignInMethods {
         continue;
       }
 
+      const sheet = SignInMethods.sheetOf(handed);
       on.push({
         key,
         client: handed.client,
@@ -222,6 +268,7 @@ export class SignInMethods {
         siteOrigin,
         ...(SignInMethods.confirmsDeletion(key, handed) ? { confirmsDeletion: true } : {}),
         ...(actReturnPage ? { actReturnPage } : {}),
+        ...(sheet ? { sheet } : {}),
       });
     }
     return on;
@@ -274,6 +321,25 @@ export class SignInMethods {
    */
   private static confirmsDeletion(key: SignInProviderKey, handed: EnabledSignInProvider): boolean {
     return handed.confirmsDeletion === true && SignInProviderDescriptions.of(key).endpoints.revocation !== undefined;
+  }
+
+  /**
+   * Who a signed answer of the company's sheet may be for here, as the product handed it, or
+   * undefined where the company has no sheet here: where the product handed no id such an answer
+   * may be for, and where it handed the ids, or the parties, as anything but a list of texts that
+   * are not empty. With no parties handed there are none.
+   */
+  private static sheetOf(handed: EnabledSignInProvider): SignInProviderSheet | undefined {
+    const audiences = SignInMethods.textsOf(handed.sheetAudiences);
+    const parties = handed.sheetParties === undefined ? [] : SignInMethods.textsOf(handed.sheetParties);
+    return audiences && audiences.length > 0 && parties ? { audiences, parties } : undefined;
+  }
+
+  /** `handed` where it is a list whose every member is a text that is not empty; undefined for anything else. */
+  private static textsOf(handed: unknown): string[] | undefined {
+    return Array.isArray(handed) && handed.every((one) => typeof one === 'string' && one.length > 0)
+      ? [...handed]
+      : undefined;
   }
 
   /**

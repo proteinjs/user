@@ -5,7 +5,7 @@ import { SignInProviderClient } from '../src/authentication/EnabledSignInMethods
 import { AccountLinking } from '../src/authentication/providers/AccountLinking';
 import { AppleSignInProvider } from '../src/authentication/providers/AppleSignInProvider';
 import { GoogleSignInProvider } from '../src/authentication/providers/GoogleSignInProvider';
-import { IdTokenVerifier, SignedAnswerVerdict } from '../src/authentication/providers/IdTokenVerifier';
+import { IdTokenVerifier, SignedAnswerFor, SignedAnswerVerdict } from '../src/authentication/providers/IdTokenVerifier';
 import { MicrosoftSignInProvider } from '../src/authentication/providers/MicrosoftSignInProvider';
 import {
   ProvenIdentity,
@@ -291,6 +291,108 @@ describe('signing in with a company: its description and the check of its signed
     // For another try: the nonce is the try's own.
     expect(await fromGoogle({ nonce: 'the-nonce-of-another-try' })).toEqual(refusedFor(REFUSALS.nonce));
     expect(await fromGoogle({ nonce: undefined })).toEqual(refusedFor(REFUSALS.nonce));
+  });
+
+  it('a signed answer that was handed, and not fetched, is checked as a fetched one is and exchanged for nothing: it is taken only for one of the ids it may be for and for no second one; where parties were handed it names one of them, and where none was it names no party or the very id it is for; it repeats the whole nonce it was asked with, and one that carries none is refused; and an answer outside its time, of another issuer, of another signer or of another algorithm is refused for the reason a fetched one is', async () => {
+    const APP = 'the-app-of-this-site-at-the-company';
+    const NONCE = 'the-nonce-the-sheet-was-asked-with';
+    const FOR_EITHER: SignedAnswerFor = { audiences: [APP, CLIENT.clientId] };
+    const FROM_A_PARTY: SignedAnswerFor = { audiences: [APP], parties: ['the-app-as-registered', 'its-other-build'] };
+    const asked = google.asked.length;
+    /** The check of an answer that was handed: Google's, for the app, repeating the nonce, but for what `claims` say. */
+    const handed = async (claims: Claims = {}, mayBeFor = FOR_EITHER, nonce = NONCE, key = googleKey) =>
+      await new IdTokenVerifier().checkHanded(
+        atGoogle,
+        mayBeFor,
+        await key.sign(googleAnswer({ aud: APP, nonce: NONCE, ...claims })),
+        nonce
+      );
+
+    // The answer these rows start from verifies, for either id it may be for, and proves what a fetched one does.
+    expect(proven(await handed())).toEqual({
+      personKey: '110169484474386276334',
+      email: 'nora@gmail.com',
+      emailProven: true,
+    });
+    expect((await handed({ aud: CLIENT.clientId })).verified).toBe(true);
+    expect((await handed({ aud: [APP] })).verified).toBe(true);
+
+    // Who it is for: an id that was not handed, a second id beside one that was, no id at all; and with no id handed, none is taken.
+    expect(await handed({ aud: 'another-app-at-the-company' })).toEqual(refusedFor(REFUSALS.audience));
+    expect(await handed({ aud: [APP, CLIENT.clientId] })).toEqual(refusedFor(REFUSALS.audience));
+    expect(await handed({ aud: [APP, 'another-app-at-the-company'] })).toEqual(refusedFor(REFUSALS.audience));
+    expect(await handed({ aud: undefined })).toEqual(refusedFor(REFUSALS.audience));
+    expect(await handed({}, { audiences: [] })).toEqual(refusedFor(REFUSALS.audience));
+    // The website's one client is not an id a handed answer may be for, unless it was handed as one.
+    expect(await handed({ aud: CLIENT.clientId }, { audiences: [APP] })).toEqual(refusedFor(REFUSALS.audience));
+
+    // The party it names, where none was handed: no party, or the very id the answer is for, and no other id.
+    expect((await handed({ azp: APP })).verified).toBe(true);
+    expect(await handed({ azp: CLIENT.clientId })).toEqual(refusedFor(REFUSALS.audience));
+    expect(await handed({ azp: 'the-app-as-registered' })).toEqual(refusedFor(REFUSALS.audience));
+    expect((await handed({ azp: APP }, { audiences: [APP], parties: [] })).verified).toBe(true);
+
+    // Where parties were handed: one of them, and neither another party, nor the answer's own id, nor none.
+    expect((await handed({ azp: 'the-app-as-registered' }, FROM_A_PARTY)).verified).toBe(true);
+    expect((await handed({ azp: 'its-other-build' }, FROM_A_PARTY)).verified).toBe(true);
+    expect(await handed({ azp: 'another-party' }, FROM_A_PARTY)).toEqual(refusedFor(REFUSALS.party));
+    expect(await handed({ azp: APP }, FROM_A_PARTY)).toEqual(refusedFor(REFUSALS.party));
+    expect(await handed({}, FROM_A_PARTY)).toEqual(refusedFor(REFUSALS.party));
+    expect(await handed({ azp: ['the-app-as-registered'] }, FROM_A_PARTY)).toEqual(refusedFor(REFUSALS.party));
+    // A party that was handed does not stand in for an id: the audience is asked first.
+    expect(await handed({ aud: 'the-app-as-registered', azp: 'the-app-as-registered' }, FROM_A_PARTY)).toEqual(
+      refusedFor(REFUSALS.audience)
+    );
+
+    // The nonce, whole: another try's, one a character short, one a character long, none, and none asked with.
+    expect(await handed({ nonce: 'the-nonce-of-another-try' })).toEqual(refusedFor(REFUSALS.nonce));
+    expect(await handed({ nonce: NONCE.slice(0, -1) })).toEqual(refusedFor(REFUSALS.nonce));
+    expect(await handed({ nonce: `${NONCE}x` })).toEqual(refusedFor(REFUSALS.nonce));
+    expect(await handed({ nonce: undefined })).toEqual(refusedFor(REFUSALS.nonce));
+    expect(await handed({ nonce: '' }, FOR_EITHER, '')).toEqual(refusedFor(REFUSALS.nonce));
+    expect(await handed({ nonce: undefined }, FOR_EITHER, '')).toEqual(refusedFor(REFUSALS.nonce));
+
+    // Its time, its issuer, its signer and its algorithm, as for an answer this site fetched.
+    expect(await handed({ exp: now() - 90 })).toEqual(refusedFor(REFUSALS.time));
+    expect(await handed({ exp: undefined })).toEqual(refusedFor(REFUSALS.time));
+    expect(await handed({ iss: 'https://accounts.google.com.example' })).toEqual(refusedFor(REFUSALS.issuer));
+    expect(await handed({}, FOR_EITHER, NONCE, stranger)).toEqual(refusedFor(REFUSALS.signature));
+    expect(
+      await new IdTokenVerifier().checkHanded(
+        atGoogle,
+        FOR_EITHER,
+        await stranger.sign(googleAnswer({ aud: APP, nonce: NONCE }), { as: 'google-1' }),
+        NONCE
+      )
+    ).toEqual(refusedFor(REFUSALS.signature));
+    expect(
+      await new IdTokenVerifier().checkHanded(
+        atMicrosoft,
+        FOR_EITHER,
+        await forAnotherAlgorithm.sign(microsoftAnswer({ aud: APP, nonce: NONCE })),
+        NONCE
+      )
+    ).toEqual(refusedFor(REFUSALS.signature));
+    expect(
+      (
+        await new IdTokenVerifier().checkHanded(
+          atMicrosoft,
+          FOR_EITHER,
+          await forEveryTenant.sign(microsoftAnswer({ aud: APP, nonce: NONCE })),
+          NONCE
+        )
+      ).verified
+    ).toBe(true);
+
+    // The company's keys are read at an address that may be called, and nowhere else.
+    const elsewhere = new GoogleSignInProvider().at({ ...google.endpoints, keys: 'http://google.test/keys' });
+    expect(
+      await new IdTokenVerifier().checkHanded(elsewhere, FOR_EITHER, await googleKey.sign(googleAnswer()), NONCE)
+    ).toEqual(refusedFor(REFUSALS.address));
+
+    // Nothing was exchanged: the company was asked for its keys, and for nothing else.
+    expect(exchangesSince(google, asked)).toEqual([]);
+    expect(google.asked.slice(asked).filter((request) => request.address !== google.endpoints.keys)).toEqual([]);
   });
 
   it('Google proves an email only at gmail.com or for an account of an organization it hosts, and only where it says it verified the address', async () => {

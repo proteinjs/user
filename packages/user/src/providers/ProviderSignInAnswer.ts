@@ -53,12 +53,22 @@ export type ProviderSignInEnding = (typeof PROVIDER_SIGN_IN_ENDINGS)[number];
 export type ProviderConfirmedAct = 'delete';
 
 /**
- * What the route answers a start: the company's address for the page to go to; `{}` for a browser
- * that is already signed in and named no act; the ending `did-not-finish` for a start that was to
- * confirm an act and is not begun; or the log-in's own sentence (too many tries).
+ * What a sheet of the device's own is asked with, for a sign-in that began through one (a start
+ * that carries `sheet: true`): the nonce the sheet's signed answer must repeat and, where this
+ * site's own client at the company is one of the ids that answer may be for, that client's id. A
+ * page hands both to the product's own app, which raises the sheet.
+ */
+export type ProviderSheetAsk = { nonce: string; clientId?: string };
+
+/**
+ * What the route answers a start: the company's address for the page to go to; what a sheet of
+ * the device's own is asked with, for a start that asked for one; `{}` for a browser that is
+ * already signed in and named no act; the ending `did-not-finish` for a start that was to confirm
+ * an act and is not begun; or the log-in's own sentence (too many tries).
  */
 export type ProviderSignInBegun =
   | { address: string }
+  | { sheet: ProviderSheetAsk }
   | Record<string, never>
   | { ending: ProviderSignInEnding }
   | { error: string };

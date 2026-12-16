@@ -19,6 +19,16 @@ export type ReturnedTry = {
   mayTakeTokensBack?: boolean;
 };
 
+/**
+ * Who a signed answer may be for: the ids it may be for, of which its one audience must be one,
+ * and the parties it may name as the one it was issued to. With no party handed, an answer names
+ * no party or the very id it is for.
+ */
+export type SignedAnswerFor = {
+  audiences: readonly string[];
+  parties?: readonly string[];
+};
+
 /** Why a company's answer was refused: one entry of the importer's own closed list. */
 export type SignedAnswerRefusal = (typeof IdTokenVerifier.REFUSALS)[keyof typeof IdTokenVerifier.REFUSALS];
 
@@ -63,6 +73,17 @@ type RemoteKeys = ReturnType<TokenLibrary['createRemoteJWKSet']>;
  * The library is asked for everything it has an option for. Written here is only what it has
  * none for: the single audience, the nonce, and the issuer of the key.
  *
+ * A SIGNED ANSWER THAT WAS HANDED (`checkHanded`) is one this site did not fetch: the answer of a
+ * sheet of the device's own, which a page hands on. Nothing is exchanged for it: no code is
+ * redeemed, no secret is made or sent, and no token is held or taken back. It is checked by the
+ * same check as a fetched answer, with the same algorithm, against the same description, at the
+ * company's keys address. What differs is who it may be for, which the caller hands: its one
+ * audience is one of the ids the product handed for such an answer, and no other; where the
+ * product handed the parties such an answer may name, it names one of them, and an answer that
+ * names another party, or none, is refused; where it handed none, the answer names no party or
+ * the very id it is for. Its nonce is the one the sheet was asked with: an answer that carries no
+ * nonce is refused.
+ *
  * The exchange is one POST with a limit of ten seconds that follows no redirect. It hands the
  * company the try's code verifier only where the company's address for the try carried the
  * challenge of it. From what comes back only the signed answer is read: any other token there is
@@ -96,6 +117,7 @@ export class IdTokenVerifier {
     keyIssuer: 'the answer is signed by a key of another issuer',
     issuer: 'the answer names another issuer',
     audience: 'the answer is for another site',
+    party: 'the answer names no party that it may name',
     time: 'the answer is outside its time',
     nonce: 'the answer is for another try',
     person: 'the answer names no person',
@@ -153,11 +175,37 @@ export class IdTokenVerifier {
       return IdTokenVerifier.refused(exchanged.reason);
     }
 
-    const verdict = await this.check(provider, keysAddress, client.clientId, exchanged.signedAnswer, returned.nonce);
+    const verdict = await this.check(
+      provider,
+      keysAddress,
+      { audiences: [client.clientId] },
+      exchanged.signedAnswer,
+      returned.nonce
+    );
     if (verdict.verified) {
       this.heldForTakeBack = exchanged.accessToken;
     }
     return verdict;
+  }
+
+  /**
+   * Check a signed answer that was handed to this site and not fetched by it. `provider` is the
+   * description of the company the try was begun with, `mayBeFor` who the product says such an
+   * answer may be for here, and `nonce` the value the answer must repeat. Nothing is exchanged,
+   * no secret is made, and nothing is held for `takeTokensBack`.
+   */
+  async checkHanded(
+    provider: SignInProvider,
+    mayBeFor: SignedAnswerFor,
+    signedAnswer: string,
+    nonce: string
+  ): Promise<SignedAnswerVerdict> {
+    const keysAddress = IdTokenVerifier.callable(provider.endpoints.keys);
+    if (!keysAddress) {
+      return IdTokenVerifier.refused(IdTokenVerifier.REFUSALS.address);
+    }
+
+    return await this.check(provider, keysAddress, mayBeFor, signedAnswer, nonce);
   }
 
   /**
@@ -330,11 +378,14 @@ export class IdTokenVerifier {
     }
   }
 
-  /** The check of a signed answer against the company's description. */
+  /**
+   * The check of a signed answer against the company's description, for who `mayBeFor` says it
+   * may be for: one check, for an answer this site fetched and for one that was handed.
+   */
   private async check(
     provider: SignInProvider,
     keysAddress: URL,
-    clientId: string,
+    mayBeFor: SignedAnswerFor,
     signedAnswer: string,
     nonce: string
   ): Promise<SignedAnswerVerdict> {
@@ -352,7 +403,7 @@ export class IdTokenVerifier {
       const { payload, protectedHeader } = await jose.jwtVerify(signedAnswer, keys, {
         algorithms: ['RS256'],
         issuer: issuers,
-        audience: clientId,
+        audience: [...mayBeFor.audiences],
         clockTolerance: IdTokenVerifier.CLOCK_TOLERANCE_SECONDS,
         requiredClaims: ['exp'],
       });
@@ -365,8 +416,9 @@ export class IdTokenVerifier {
     if (!provider.keySignsFor(key, claims)) {
       return IdTokenVerifier.refused(IdTokenVerifier.REFUSALS.keyIssuer);
     }
-    if (!IdTokenVerifier.isForThisSiteAlone(claims, clientId)) {
-      return IdTokenVerifier.refused(IdTokenVerifier.REFUSALS.audience);
+    const notFor = IdTokenVerifier.notFor(claims, mayBeFor);
+    if (notFor) {
+      return IdTokenVerifier.refused(notFor);
     }
     if (nonce.length === 0 || claims.nonce !== nonce) {
       return IdTokenVerifier.refused(IdTokenVerifier.REFUSALS.nonce);
@@ -419,13 +471,26 @@ export class IdTokenVerifier {
   }
 
   /**
-   * What the library has no option for, of who an answer is for. The library holds the answer's
-   * audience to this site's client; this holds that the answer names no second audience, and
-   * that its authorized party, where it names one, is the same client.
+   * What the library has no option for, of who an answer is for: why the answer is refused, or
+   * nothing where it is for who it may be for. The library holds the answer's audience to one of
+   * the ids it may be for; this holds that the answer names no second audience, and the party it
+   * may name. Where parties were handed, the answer names one of them: another party, or none, is
+   * refused. Where none was, its authorized party, where it names one, is the very id it is for:
+   * for an answer this site fetched, this site's one client.
    */
-  private static isForThisSiteAlone(claims: SignedAnswerClaims, clientId: string): boolean {
+  private static notFor(claims: SignedAnswerClaims, mayBeFor: SignedAnswerFor): SignedAnswerRefusal | undefined {
     const { aud, azp } = claims;
-    return (!Array.isArray(aud) || aud.length === 1) && (azp === undefined || azp === clientId);
+    if (Array.isArray(aud) && aud.length !== 1) {
+      return IdTokenVerifier.REFUSALS.audience;
+    }
+
+    const parties = mayBeFor.parties ?? [];
+    if (parties.length > 0) {
+      return typeof azp === 'string' && parties.includes(azp) ? undefined : IdTokenVerifier.REFUSALS.party;
+    }
+
+    const itsOwn = Array.isArray(aud) ? aud[0] : aud;
+    return azp === undefined || azp === itsOwn ? undefined : IdTokenVerifier.REFUSALS.audience;
   }
 
   /** What a refusal by the library was about, by the library's own code for it. Nothing else of what it raised is read. */

@@ -119,11 +119,18 @@ const testEnv = new UserServerTestEnvironment();
  * and is answered one ending, whatever the address held; and a person whose account waits comes
  * back to it by the company's button, with a try that began on the email confirmation's page.
  *
- * And, at the same routes, a sign-in that is to confirm an act of a signed-in person (the last
- * six cases of that describe), where a product says a company confirms a deletion: who may begin
- * one, what its row holds and how long it lasts, what its finish hands and to whom, that the
- * deletion takes the confirmation once, what the company is asked to take back and when, and what
- * the mail of a deletion is handed.
+ * And, at the same routes, a sign-in that is to confirm an act of a signed-in person (six cases of
+ * that describe), where a product says a company confirms a deletion: who may begin one, what its
+ * row holds and how long it lasts, what its finish hands and to whom, that the deletion takes the
+ * confirmation once, what the company is asked to take back and when, and what the mail of a
+ * deletion is handed.
+ *
+ * And, at the door's own path, a sign-in through a sheet of the device's own (two cases of that
+ * describe), where a product hands the ids such a sheet's signed answer may be for: what its start
+ * writes, sets and answers, that its answer is taken once, in the browser that began the try, and
+ * signs the person in or makes an account as every sign-in with a company does; and each answer
+ * that is refused, the roads a product did not hand, and that such a try and one that goes to the
+ * company's page are never finished in each other's way.
  */
 
 const WRONG = 'User name or password incorrect';
@@ -4084,7 +4091,70 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
     const namedBeside = (firstName: unknown, lastName: unknown) =>
       JSON.stringify({ name: { firstName, lastName }, email: 'the-fields-own@field.example' });
 
-    it('a person who signs up with a company that sent their name beside its answer has that name on the account that is made: made at once from the sign-up page, made by the third body from what was kept, and where the sign-up starts a waiting account over; the name is in no address the browser is sent to, no cookie and no answer; a name sent beside the answer of a company whose description names none is not read; and a sign-in that reaches an account that exists writes no name', async () => {
+    /** An id of the product's own app at a company, as a product registers one there: what a sheet's signed answer may be for. */
+    const appAt = (company: PlayedSignInCompany) => `the-app-of-this-site-at-${company.provider}`;
+    /** The rows of tries through a sheet of the device's own, as the table holds them. */
+    const sheetRows = async () =>
+      (await getDbAsSystem().query(tables.AuthChallenge, {})).filter((row) => row.kind === 'provider_sheet');
+    /**
+     * Run with Apple on beside the two, and with the product handing, for each company named, who
+     * a signed answer of that company's sheet may be for. What was handed is taken back after.
+     */
+    const whereSheetsAreHanded = async (
+      handed: [PlayedSignInCompany, NonNullable<PlayedSignInCompany['sheet']>][],
+      run: () => Promise<void>
+    ) => {
+      objectCache()[SIGN_IN_METHODS_KEY] = [PlayedSignInCompany.on(google, microsoft, apple)];
+      for (const [company, sheet] of handed) {
+        company.sheet = sheet;
+      }
+      try {
+        await run();
+      } finally {
+        for (const [company] of handed) {
+          company.sheet = undefined;
+        }
+        turnCompaniesOn();
+      }
+    };
+    /** The start of a try through a sheet: the tap of a company's button where the product's own app raises that company's sheet. */
+    const beginSheet = async (
+      ip: string,
+      company: PlayedSignInCompany,
+      jar: CookieJar = {},
+      landing: unknown = LOG_IN
+    ) => {
+      const begun = await post(ip, { provider: company.provider, landing, sheet: true }, jar, {}, providerSignIn);
+      return { jar, begun, asked: begun.sent?.sheet as { nonce: string; clientId?: string } };
+    };
+    /** The fourth body: what the page posts once the sheet has answered, with `beside` beside the signed answer. */
+    const answerSheet = async (
+      ip: string,
+      jar: CookieJar,
+      sheetAnswer: unknown,
+      beside: Record<string, unknown> = {}
+    ) => await post(ip, { sheetAnswer, ...beside }, jar, {}, providerSignIn);
+    /**
+     * A whole sign-in through a sheet: the start, and the company's signed answer for `claims`,
+     * for the first id the product handed for its sheet, handed on in the browser that began the
+     * try. `says` is what the answer says in place of that, and `beside` what the page hands on
+     * beside it.
+     */
+    const sheetSignIn = async (
+      ip: string,
+      company: PlayedSignInCompany,
+      claims: Record<string, unknown>,
+      landing: unknown = LOG_IN,
+      says: Record<string, unknown> = {},
+      beside: Record<string, unknown> = {}
+    ) => {
+      const { jar, begun, asked } = await beginSheet(ip, company, {}, landing);
+      const [audience] = company.sheet?.audiences as string[];
+      const answer = await company.sheetAnswers(audience, asked.nonce, claims, says);
+      return { jar, begun, asked, answer, finished: await answerSheet(ip, jar, answer, beside) };
+    };
+
+    it('a person who signs up with a company that sent their name beside its answer has that name on the account that is made: made at once from the sign-up page, made by the third body from what was kept, and where the sign-up starts a waiting account over; the name is in no address the browser is sent to, no cookie and no answer; a name sent beside the answer of a company whose description names none is not read; a sign-in that reaches an account that exists writes no name; and all of it holds for a name a page hands on beside the signed answer of a sheet of the device’s own', async () => {
       objectCache()[SIGN_IN_METHODS_KEY] = [PlayedSignInCompany.on(google, microsoft, apple)];
       const field = namedBeside('Zofia', 'Quill');
       /** What a browser was handed, answer by answer: what each answered, where it was sent on, and the cookies it then held. */
@@ -4188,14 +4258,92 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
           expect(reached.finished.sent).toEqual({});
           expect(reached.finished.signedInAs).toBe(nora.email);
           expect((await accountRow(nora))?.name).toBe('Company Person');
+
+          // THE SAME BY A SHEET OF THE DEVICE'S OWN, whose page hands on the name's two parts beside
+          // the signed answer, in the body's one member for them.
+          apple.sheet = { audiences: [appAt(apple)] };
+          google.sheet = { audiences: [google.client.clientId] };
+          /** A whole try through a company's sheet from the page at `landing`, with `name` handed on beside the signed answer. */
+          const bySheet = async (
+            ip: string,
+            company: PlayedSignInCompany,
+            claims: Record<string, unknown>,
+            landing: string,
+            name: unknown
+          ) => {
+            const tried = await sheetSignIn(ip, company, claims, landing, {}, { name });
+            handed.push([tried.begun.sent, tried.begun.headers]);
+            handed.push([tried.finished.sent, tried.finished.headers, { ...tried.jar }]);
+            return tried;
+          };
+
+          // Begun on the sign-up page: the account is made at once, and its name is made of the two
+          // parts as the parts a company sent are, each with its ends trimmed and no control character.
+          const sixth = 'door-named-6@field.example';
+          const bySheetAtOnce = await bySheet(
+            '198.20.40.6',
+            apple,
+            apple.person('door-named-person-6', { email: sixth, proven: true }),
+            SIGN_UP,
+            { first: ' Zo\u0000fia ', last: 'Quill', middle: 'Elsewhere' }
+          );
+          expect(bySheetAtOnce.finished.sent).toEqual({});
+          expect(bySheetAtOnce.finished.signedInAs).toBe(sixth);
+          expect((await accountAt(sixth))?.name).toBe('Zofia Quill');
+
+          // Begun on the log-in page: asked first, with no name in the answer, and the third body
+          // makes the account from what was kept, with the name.
+          const seventh = 'door-named-7@field.example';
+          const bySheetAsked = await bySheet(
+            '198.20.40.7',
+            apple,
+            apple.person('door-named-person-7', { email: seventh, proven: true }),
+            LOG_IN,
+            { first: 'Zofia', last: 'Quill' }
+          );
+          expect(bySheetAsked.finished.sent).toEqual({
+            ending: 'can-create-account',
+            provider: 'apple',
+            sharedEmail: seventh,
+          });
+          const bySheetCreated = await makeAccount('198.20.40.7', bySheetAsked.jar);
+          handed.push([bySheetCreated.sent, bySheetCreated.headers, { ...bySheetAsked.jar }]);
+          expect(bySheetCreated.sent).toEqual({});
+          expect((await accountAt(seventh))?.name).toBe('Zofia Quill');
+
+          // A company whose description names no name beside its answer: the same member is not read.
+          const eighth = 'door-named-8@field.example';
+          const bySheetElsewhere = await bySheet(
+            '198.20.40.8',
+            google,
+            google.person('door-named-person-8', { email: eighth, proven: true }),
+            SIGN_UP,
+            { first: 'Zofia', last: 'Quill' }
+          );
+          expect(bySheetElsewhere.finished.signedInAs).toBe(eighth);
+          expect((await accountAt(eighth))?.name).toBe('');
+
+          // A member of any other shape is no name, and the sign-in goes on.
+          const ninth = 'door-named-9@field.example';
+          const bySheetUnshaped = await bySheet(
+            '198.20.40.9',
+            apple,
+            apple.person('door-named-person-9', { email: ninth, proven: true }),
+            SIGN_UP,
+            'Zofia Quill'
+          );
+          expect(bySheetUnshaped.finished.signedInAs).toBe(ninth);
+          expect((await accountAt(ninth))?.name).toBe('');
         });
 
         // Nothing a browser was handed carries the name: no answer, no address, no cookie.
         const carried = JSON.stringify(handed);
-        expect(handed).toHaveLength(16);
+        expect(handed).toHaveLength(25);
         expect(carried).not.toContain('Zofia');
         expect(carried).not.toContain('Quill');
       } finally {
+        apple.sheet = undefined;
+        google.sheet = undefined;
         turnCompaniesOn();
       }
     });
@@ -5025,6 +5173,503 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
 
         expect((await getDbAsSystem().get(tables.User, { id: nora.id })).status).toBe('deactivated');
         expect(deletionMailsOf(nora)).toEqual(['handed: ["Apple"]']);
+      });
+    });
+
+    it('a person who taps a company’s button where the product’s own app raises a sheet of the device’s own is signed in by that sheet’s signed answer, and the browser goes to no page of the company: the start, told by one member read as a plain yes, writes one row of a kind of its own that names no account, holds the company, a nonce and the page, and lasts five minutes at most, sets the try’s one cookie and answers what the sheet is asked with, with this site’s client only where the sheet’s answer may be for it; the answer, handed on in the browser that began the try, is taken once, with nothing exchanged at the company, and signs the person in to the account its id reaches; and where it reaches none the person meets what every sign-in with a company meets: the joining rules, an account made at once on the sign-up page, and the question first on the log-in page', async () => {
+      await whereSheetsAreHanded(
+        [
+          [google, { audiences: [google.client.clientId] }],
+          [apple, { audiences: [appAt(apple)] }],
+        ],
+        async () => {
+          const nora = await account('door-sheet-nora@field.example');
+          const sub = 'door-sheet-person-1';
+          const tiesBefore = (await tiesAsTheyStand()).map((tie) => tie.id);
+          const written = async () =>
+            (await tiesAsTheyStand())
+              .filter((tie) => !tiesBefore.includes(tie.id))
+              .map((tie) => ({ account: tie.account, provider: tie.provider, subject: tie.subject }));
+          const exchanged = () => google.exchanges.length + apple.exchanges.length;
+          const exchangedBefore = exchanged();
+          const toThePage = await triesAsTheyStand();
+          const knownSheets = (await sheetRows()).map((row) => row.id);
+          const aNonce = expect.stringMatching(/^[0-9a-f]{64}$/);
+
+          // THE START answers what the sheet is asked with, and nothing beside it. Google's sheet is
+          // asked in the name of this site's own client there, which is an id its answer may be for.
+          const landing = '/login?from=a-page';
+          const { jar, begun, asked } = await beginSheet('198.20.60.1', google, {}, landing);
+          expect(begun.sent).toEqual({ sheet: { nonce: aNonce, clientId: google.client.clientId } });
+          noSession(begun);
+
+          // One row of a kind of its own, found by the try's token: it names no account, holds the
+          // company, the nonce and the page, and lasts five minutes at most.
+          const [row, ...others] = (await sheetRows()).filter((made) => !knownSheets.includes(made.id));
+          expect(others).toEqual([]);
+          expect(row.userId ?? null).toBeNull();
+          expect(row.consumedAt ?? null).toBeNull();
+          expect(row.payload).toStrictEqual({ provider: 'google', nonce: asked.nonce, landing });
+          const life = row.expiresAt.diff(moment());
+          expect(life).toBeGreaterThan(240_000);
+          expect(life).toBeLessThanOrEqual(300_000);
+          expect(await triesAsTheyStand()).toEqual(toThePage);
+
+          // One cookie, which is the cookie of every try: the try's token, on the door's own path,
+          // for the try's five minutes at most. Nothing answered carries the token.
+          expect(begun.cookies).toHaveLength(1);
+          const cookie = begun.cookies[0];
+          const ofEveryTry = (await begin('198.20.60.2', google)).begun.cookies[0];
+          expect({ act: cookie.act, name: cookie.name, options: { ...cookie.options, maxAge: 0 } }).toEqual({
+            act: 'set',
+            name: ofEveryTry.name,
+            options: { ...ofEveryTry.options, maxAge: 0 },
+          });
+          expect(cookie.options.maxAge).toBeGreaterThan(240_000);
+          expect(cookie.options.maxAge).toBeLessThanOrEqual(300_000);
+          expect(row.tokenHash).toBe(digestOf(jar[cookie.name]));
+          expect(JSON.stringify(begun.sent)).not.toContain(jar[cookie.name]);
+
+          // Apple's sheet is asked with the nonce alone: this site's client there is no id its
+          // answer may be for. And anything but a plain yes asks for no sheet: the company's address
+          // is answered, as for every try that goes to the company's page.
+          expect((await beginSheet('198.20.60.3', apple)).begun.sent).toEqual({ sheet: { nonce: aNonce } });
+          for (const said of ['true', 1, { yes: true }]) {
+            const notASheet = { provider: 'google', landing: LOG_IN, sheet: said };
+            expect(Object.keys((await post('198.20.60.3', notASheet, {}, {}, providerSignIn)).sent)).toEqual([
+              'address',
+            ]);
+          }
+
+          // THE ANSWER, in another browser, which holds no try: nothing is taken, and the try stays open.
+          const answer = await google.sheetAnswers(
+            google.client.clientId,
+            asked.nonce,
+            google.person(sub, { email: 'Door-Sheet-Nora@Field.Example', proven: true })
+          );
+          const elsewhere = await answerSheet('198.20.60.4', {}, answer);
+          expect(elsewhere.sent).toEqual({ ending: 'did-not-finish' });
+          noSession(elsewhere);
+          expect((await getDbAsSystem().get(tables.AuthChallenge, { id: row.id })).consumedAt ?? null).toBeNull();
+
+          // In the browser that began the try: the person is signed in to the account that holds the
+          // address the company proves, and is tied. The try's cookie goes with the answer, and the
+          // company was asked to exchange nothing.
+          const held = { ...jar };
+          const finished = await answerSheet('198.20.60.1', jar, answer);
+          expect(finished.sent).toEqual({});
+          expect(finished.signedInAs).toBe(nora.email);
+          expect(finished.saved).toHaveLength(1);
+          expect(finished.saved[0].passport).toEqual({ user: nora.email });
+          expect(finished.cookies.map((each) => [each.act, each.name])).toEqual([['clear', cookie.name]]);
+          expect(jar).toEqual({});
+          expect(await written()).toEqual([{ account: nora.id, provider: 'google', subject: sub }]);
+          expect(exchanged()).toBe(exchangedBefore);
+
+          // Once: the same answer with the same cookie again takes nothing.
+          const again = await answerSheet('198.20.60.5', held, answer);
+          expect(again.sent).toEqual({ ending: 'did-not-finish' });
+          noSession(again);
+
+          // From then on the tie decides, whatever address the company shares.
+          const byTheTie = await sheetSignIn('198.20.60.6', google, google.person(sub));
+          expect(byTheTie.finished.sent).toEqual({});
+          expect(byTheTie.finished.signedInAs).toBe(nora.email);
+          expect(await written()).toEqual([{ account: nora.id, provider: 'google', subject: sub }]);
+
+          // WHERE NO ACCOUNT IS REACHED, the joining rules answer as they do for every sign-in with a
+          // company: an address at an account that has not confirmed it joins nothing.
+          const unconfirmed = await account('door-sheet-unconfirmed@field.example');
+          await getDbAsSystem().update(tables.User, { id: unconfirmed.id, emailVerified: false });
+          const notJoined = await sheetSignIn(
+            '198.20.60.7',
+            google,
+            google.person('door-sheet-person-2', { email: unconfirmed.email, proven: true })
+          );
+          expect(notJoined.finished.sent).toEqual({
+            ending: 'not-joined',
+            provider: 'google',
+            sharedEmail: unconfirmed.email,
+          });
+          noSession(notJoined.finished);
+          expect(
+            await new LinkedIdentities().accountOf({ provider: 'google', subject: 'door-sheet-person-2' })
+          ).toBeUndefined();
+
+          await mailsDuring(async () => {
+            // An address no account holds, on a try that began on the sign-up page: the account is
+            // made at once, with no password and its one tie.
+            const first = 'door-sheet-made-1@field.example';
+            const atOnce = await sheetSignIn(
+              '198.20.60.8',
+              apple,
+              apple.person('door-sheet-person-3', { email: first, proven: true }),
+              SIGN_UP
+            );
+            expect(atOnce.finished.sent).toEqual({});
+            expect(atOnce.finished.signedInAs).toBe(first);
+            const made = (await accountAt(first)) as User;
+            expect(made.password ?? null).toBeNull();
+            expect(await tiesOf(made)).toEqual([{ provider: 'apple', subject: 'door-sheet-person-3' }]);
+
+            // The same on a try that began on the log-in page: asked first, and made by the third body.
+            const second = 'door-sheet-made-2@field.example';
+            const askedFirst = await sheetSignIn(
+              '198.20.60.9',
+              apple,
+              apple.person('door-sheet-person-4', { email: second, proven: true })
+            );
+            expect(askedFirst.finished.sent).toEqual({
+              ending: 'can-create-account',
+              provider: 'apple',
+              sharedEmail: second,
+            });
+            noSession(askedFirst.finished);
+            expect(await accountAt(second)).toBeUndefined();
+            const created = await makeAccount('198.20.60.9', askedFirst.jar);
+            expect(created.sent).toEqual({});
+            expect(created.signedInAs).toBe(second);
+          });
+          expect(exchanged()).toBe(exchangedBefore);
+        }
+      );
+    });
+
+    it('where the product hands no sheet for a company, a start that asks for one and the body that carries a sheet’s answer are each answered as a path that does not exist, behind the door’s own questions, with nothing begun or claimed; a signed answer is taken only for the try whose cookie the browser holds, inside that try’s five minutes, for an id and from a party the product handed, repeating that try’s own nonce and no other row’s, and of at most 4,096 characters, and each answer that is refused has spent its try; a try through a sheet and a try that goes to the company’s page are never finished in each other’s way; a browser that is already signed in stays the person it was; the start and the answer each count against the client; and a start that names an act begins no try through a sheet', async () => {
+      const nora = await account('door-sheet-rows@field.example');
+      const claims = (sub: string) => google.person(sub, { email: nora.email, proven: true });
+      const notThere = (answered: Attempt) => {
+        expect(answered.status).toBe(404);
+        expect(answered.sent).toBeUndefined();
+        noSession(answered);
+      };
+      /** What a try that did not finish is answered: with the company's key once its row named it. */
+      const didNotFinish = (answered: Attempt, provider?: string) => {
+        expect(answered.sent).toEqual(provider ? { ending: 'did-not-finish', provider } : { ending: 'did-not-finish' });
+        noSession(answered);
+      };
+      /** The rows of tries through a sheet, and whether each was claimed, in a fixed order. */
+      const sheetsAsTheyStand = async () =>
+        (await sheetRows())
+          .map((row) => ({ id: row.id, claimed: Boolean(row.consumedAt) }))
+          .sort((a, b) => a.id.localeCompare(b.id));
+
+      // NO SHEET IS HANDED FOR ANY COMPANY, as this describe stands: the start's member and the
+      // body of a sheet's answer are each a path that does not exist, with one line and nothing written.
+      const sheetsBefore = await sheetsAsTheyStand();
+      const triesBefore = await triesAsTheyStand();
+      const notBegun = await linesDuring(async () => await beginSheet('198.20.61.1', google));
+      notThere(notBegun.answered.begun);
+      expect(notBegun.answered.begun.cookies).toEqual([]);
+      expect(notBegun.others.filter((line) => line.includes('Sign-in refused'))).toHaveLength(1);
+      notThere(await answerSheet('198.20.61.1', {}, 'a-signed-answer'));
+      expect(await sheetsAsTheyStand()).toEqual(sheetsBefore);
+      expect(await triesAsTheyStand()).toEqual(triesBefore);
+      // The start's own questions are asked first, in their order: a browser that is already signed
+      // in is answered the door's own empty answer, and a company that is not on its own refusal.
+      testEnv.actAs(nora);
+      try {
+        expect((await beginSheet('198.20.61.2', google)).begun.sent).toEqual({});
+      } finally {
+        nobodySignedIn();
+      }
+      const notOn = (await beginSheet('198.20.61.2', apple)).begun;
+      expect([notOn.status, notOn.sent]).toEqual([200, { error: expect.any(String) }]);
+
+      await whereSheetsAreHanded(
+        [
+          [google, { audiences: [google.client.clientId] }],
+          [apple, { audiences: [appAt(apple)] }],
+        ],
+        async () => {
+          const ofGoogle = { audiences: [google.client.clientId] };
+          const signed = async (nonce: string, sub: string, says: Record<string, unknown> = {}) =>
+            await google.sheetAnswers(google.client.clientId, nonce, claims(sub), says);
+
+          // A sheet is handed for one company and not for another: the other's start does not exist.
+          // And what is handed is taken only as lists of texts that are not empty: handed as
+          // anything else, the company has no sheet here.
+          notThere((await beginSheet('198.20.61.3', microsoft)).begun);
+          const notTaken = [
+            { audiences: [] },
+            { audiences: google.client.clientId },
+            { audiences: [google.client.clientId, ''] },
+            { audiences: [google.client.clientId], parties: 'a-party' },
+            { audiences: [google.client.clientId], parties: [7] },
+          ];
+          for (const handed of notTaken) {
+            google.sheet = handed;
+            notThere((await beginSheet('198.20.61.3', google)).begun);
+          }
+          google.sheet = ofGoogle;
+
+          /**
+           * One try through Google's sheet that is answered with what `answers` resolves to, which
+           * the door refuses: it is answered as a try that did not finish, with the company's key
+           * and no session, and it has spent its try: the answer the try was owed, handed on after
+           * it with the same cookie, finds no try.
+           */
+          const refused = async (
+            ip: string,
+            sub: string,
+            answers: (asked: { nonce: string }) => Promise<unknown> | unknown
+          ) => {
+            const { jar, asked } = await beginSheet(ip, google);
+            const held = { ...jar };
+            const owed = await signed(asked.nonce, sub);
+            didNotFinish(await answerSheet(ip, jar, await answers(asked)), 'google');
+            expect(jar).toEqual({});
+            didNotFinish(await answerSheet(ip, held, owed));
+          };
+
+          // FOR AN ID THE PRODUCT DID NOT HAND: here the id of the product's own app, which is one
+          // only where the product hands it.
+          await refused(
+            '198.20.61.4',
+            'door-sheet-rows-1',
+            async ({ nonce }) => await signed(nonce, 'door-sheet-rows-1', { aud: appAt(google) })
+          );
+
+          // THE NONCE is the claimed row's own, whole: an answer that carries none, one that repeats
+          // the nonce of another try through a sheet, and one that repeats the nonce of a try that
+          // goes to the company's page are each refused; and the try whose nonce was borrowed still
+          // takes its own answer.
+          await refused(
+            '198.20.61.5',
+            'door-sheet-rows-2',
+            async ({ nonce }) => await signed(nonce, 'door-sheet-rows-2', { nonce: undefined })
+          );
+          const another = await beginSheet('198.20.61.6', google);
+          await refused(
+            '198.20.61.6',
+            'door-sheet-rows-3',
+            async () => await signed(another.asked.nonce, 'door-sheet-rows-3')
+          );
+          const toThePage = await begin('198.20.61.7', google);
+          const pagesNonce = new URL(toThePage.address).searchParams.get('nonce') as string;
+          await refused('198.20.61.7', 'door-sheet-rows-4', async () => await signed(pagesNonce, 'door-sheet-rows-4'));
+          const anothersOwn = await answerSheet(
+            '198.20.61.6',
+            another.jar,
+            await signed(another.asked.nonce, 'door-sheet-rows-3')
+          );
+          expect(anothersOwn.signedInAs).toBe(nora.email);
+
+          // OUTSIDE ITS TIME, and SIGNED BY ANOTHER COMPANY under this one's name.
+          await refused(
+            '198.20.61.8',
+            'door-sheet-rows-5',
+            async ({ nonce }) => await signed(nonce, 'door-sheet-rows-5', { exp: Math.floor(Date.now() / 1000) - 90 })
+          );
+          await refused(
+            '198.20.61.9',
+            'door-sheet-rows-6',
+            async ({ nonce }) =>
+              await microsoft.sheetAnswers(google.client.clientId, nonce, claims('door-sheet-rows-6'), {
+                iss: 'https://accounts.google.com',
+              })
+          );
+
+          // NO SIGNED ANSWER: nothing, something that is no text, and an empty text.
+          for (const nothing of [null, 42, ['a-signed-answer'], { answer: 'a-signed-answer' }, '']) {
+            await refused('198.20.61.10', 'door-sheet-rows-7', () => nothing);
+          }
+
+          // AT MOST 4,096 CHARACTERS: the longest answer that fits is taken, and a longer one is
+          // read as nothing.
+          /** The longest signed answer of at most `most` characters for the nonce, made long by a claim of its own. */
+          const longestOf = async (most: number, nonce: string, sub: string) => {
+            const padded = async (filler: number) => await signed(nonce, sub, { filler: 'x'.repeat(filler) });
+            let filler = Math.floor(((most - (await padded(0)).length) * 3) / 4) - 4;
+            let answer = await padded(filler);
+            for (let next = await padded(filler + 1); next.length <= most; next = await padded(filler + 1)) {
+              answer = next;
+              filler++;
+            }
+            return answer;
+          };
+          const fits = await beginSheet('198.20.61.11', google);
+          const longest = await longestOf(4_096, fits.asked.nonce, 'door-sheet-rows-8');
+          expect(longest.length).toBeGreaterThan(4_092);
+          expect(longest.length).toBeLessThanOrEqual(4_096);
+          expect((await answerSheet('198.20.61.11', fits.jar, longest)).signedInAs).toBe(nora.email);
+          await refused('198.20.61.12', 'door-sheet-rows-9', async ({ nonce }) => {
+            const longer = await longestOf(4_100, nonce, 'door-sheet-rows-9');
+            expect(longer.length).toBeGreaterThan(4_096);
+            return longer;
+          });
+
+          // THE PARTY. Where the product handed the parties a sheet's answer may name, an answer
+          // from one of them is taken, and one from another party, or from none, is refused. Where
+          // it handed none, an answer names no party, as every answer above, or the id it is for.
+          google.sheet = { ...ofGoogle, parties: [appAt(google)] };
+          const fromAParty = await sheetSignIn('198.20.61.13', google, claims('door-sheet-rows-10'), LOG_IN, {
+            azp: appAt(google),
+          });
+          expect(fromAParty.finished.signedInAs).toBe(nora.email);
+          await refused(
+            '198.20.61.14',
+            'door-sheet-rows-11',
+            async ({ nonce }) => await signed(nonce, 'door-sheet-rows-11', { azp: 'another-party-at-the-company' })
+          );
+          await refused(
+            '198.20.61.15',
+            'door-sheet-rows-12',
+            async ({ nonce }) => await signed(nonce, 'door-sheet-rows-12')
+          );
+          google.sheet = ofGoogle;
+          await refused(
+            '198.20.61.16',
+            'door-sheet-rows-13',
+            async ({ nonce }) => await signed(nonce, 'door-sheet-rows-13', { azp: appAt(google) })
+          );
+
+          // FIVE MINUTES, read at their edge with only the clock held still: a second before them
+          // the answer is still taken, and a second past them it finds no try.
+          const start = Date.now();
+          jest.useFakeTimers({ now: start, doNotFake: TIMERS_LEFT_RUNNING });
+          try {
+            const known = (await sheetRows()).map((row) => row.id);
+            const early = await beginSheet('198.20.61.17', google);
+            const late = await beginSheet('198.20.61.18', google);
+            const begunNow = (await sheetRows()).filter((made) => !known.includes(made.id));
+            expect(begunNow.map((row) => row.expiresAt.valueOf())).toEqual([start + 300_000, start + 300_000]);
+            jest.setSystemTime(start + 299_000);
+            const inTime = await answerSheet(
+              '198.20.61.17',
+              early.jar,
+              await signed(early.asked.nonce, 'door-sheet-rows-14')
+            );
+            expect(inTime.signedInAs).toBe(nora.email);
+            jest.setSystemTime(start + 301_000);
+            didNotFinish(
+              await answerSheet('198.20.61.18', late.jar, await signed(late.asked.nonce, 'door-sheet-rows-15'))
+            );
+          } finally {
+            jest.useRealTimers();
+          }
+
+          // A TRY THAT GOES TO THE COMPANY'S PAGE IS NOT FINISHED AS A SHEET'S. Its browser, which
+          // holds both of its cookies, hands on a signed answer that repeats its nonce: no row is
+          // taken or claimed, and the try is still its own browser's to finish, in its own way.
+          const paged = await begin('198.20.61.19', google);
+          const back = await carryBack(
+            '198.20.61.19',
+            google,
+            await google.sendsBack(paged.address, claims('door-sheet-rows-16')),
+            paged.jar
+          );
+          const asReturned = await triesAsTheyStand();
+          const sheetsThen = await sheetsAsTheyStand();
+          const asASheets = await signed(
+            new URL(paged.address).searchParams.get('nonce') as string,
+            'door-sheet-rows-16'
+          );
+          didNotFinish(await answerSheet('198.20.61.19', { ...paged.jar }, asASheets));
+          expect(await triesAsTheyStand()).toEqual(asReturned);
+          expect(await sheetsAsTheyStand()).toEqual(sheetsThen);
+          expect((await finish('198.20.61.19', paged.jar)).signedInAs).toBe(nora.email);
+
+          // A TRY THROUGH A SHEET IS NOT FINISHED AS ONE THAT WENT TO THE COMPANY'S PAGE, nor as what
+          // was kept for one log-in. Its token, presented as either of such a try's two cookies, as
+          // both, and as the cookie of what was kept, claims nothing and leaves the try open for its
+          // own answer.
+          const [tryCookie, answerCookie] = [setBy(paged.begun)[0].name, setBy(back)[0].name];
+          const bySheet = await beginSheet('198.20.61.20', google);
+          const token = bySheet.jar[tryCookie];
+          const open = await sheetsAsTheyStand();
+          const presentedAs = [
+            { [tryCookie]: token },
+            { [answerCookie]: token },
+            { [tryCookie]: token, [answerCookie]: token },
+          ];
+          for (const cookies of presentedAs) {
+            didNotFinish(await finish('198.20.61.20', { ...cookies }));
+            didNotFinish(await makeAccount('198.20.61.20', { ...cookies, [KeptForLogIn.COOKIE]: token }));
+          }
+          expect(await sheetsAsTheyStand()).toEqual(open);
+          const itsOwn = await answerSheet(
+            '198.20.61.20',
+            bySheet.jar,
+            await signed(bySheet.asked.nonce, 'door-sheet-rows-17')
+          );
+          expect(itsOwn.signedInAs).toBe(nora.email);
+
+          // A BROWSER THAT IS ALREADY SIGNED IN when its sheet answers stays the person it was:
+          // nothing is decided or written for the account the answer would have reached.
+          const omar = await account('door-sheet-rows-omar@field.example');
+          const waiting = await beginSheet('198.20.61.21', google);
+          const waitingsAnswer = await signed(waiting.asked.nonce, 'door-sheet-rows-18');
+          const ties = await tiesAsTheyStand();
+          testEnv.actAs(omar);
+          const signedIn = await answerSheet('198.20.61.21', waiting.jar, waitingsAnswer).finally(() =>
+            nobodySignedIn()
+          );
+          expect(signedIn.sent).toEqual({});
+          noSession(signedIn);
+          expect(await tiesAsTheyStand()).toEqual(ties);
+
+          // THE SHEET IS NO LONGER HANDED WHEN ITS ANSWER ARRIVES. For this company alone, while
+          // another still has one: the body is a path that does not exist, and the try is spent.
+          const orphan = await beginSheet('198.20.61.22', google);
+          const orphansAnswer = await signed(orphan.asked.nonce, 'door-sheet-rows-19');
+          const orphansCookies = { ...orphan.jar };
+          google.sheet = undefined;
+          notThere(await answerSheet('198.20.61.22', orphan.jar, orphansAnswer));
+          google.sheet = ofGoogle;
+          didNotFinish(await answerSheet('198.20.61.22', orphansCookies, orphansAnswer));
+          // For every company: the body is a path that does not exist with nothing claimed, so the
+          // try still takes its answer once a sheet is handed again.
+          const left = await beginSheet('198.20.61.23', google);
+          const leftsAnswer = await signed(left.asked.nonce, 'door-sheet-rows-20');
+          const leftsCookies = { ...left.jar };
+          const applesSheet = apple.sheet;
+          google.sheet = undefined;
+          apple.sheet = undefined;
+          notThere(await answerSheet('198.20.61.23', left.jar, leftsAnswer));
+          google.sheet = ofGoogle;
+          apple.sheet = applesSheet;
+          expect((await answerSheet('198.20.61.23', leftsCookies, leftsAnswer)).signedInAs).toBe(nora.email);
+
+          // THE CLIENT'S WINDOW: after forty-nine tries that are not successes the start is the
+          // fiftieth, and the answer is told to wait in the log-in's own words, with its cookie
+          // cleared and its try left as it was; the next start is told the same, and writes nothing.
+          const client = () => '198.20.61.24';
+          expect(await errors(49, client, () => '', '')).toEqual(Array(49).fill(BLANK));
+          const fiftieth = await beginSheet(client(), google);
+          expect(Object.keys(fiftieth.begun.sent)).toEqual(['sheet']);
+          const fiftiethsAnswer = await signed(fiftieth.asked.nonce, 'door-sheet-rows-21');
+          const counted = await sheetsAsTheyStand();
+          const toldToWait = await answerSheet(client(), fiftieth.jar, fiftiethsAnswer);
+          expect(toldToWait.sent).toEqual({ error: THROTTLED });
+          noSession(toldToWait);
+          expect(fiftieth.jar).toEqual({});
+          const next = await beginSheet(client(), google);
+          expect(next.begun.sent).toEqual({ error: THROTTLED });
+          expect(next.begun.cookies).toEqual([]);
+          expect(await sheetsAsTheyStand()).toEqual(counted);
+        }
+      );
+
+      // A START THAT NAMES AN ACT BEGINS NO TRY THROUGH A SHEET, also for a company that has one: a
+      // sign-in that is to confirm an act goes to the company's own page, and one that is not begun
+      // is answered as it always is.
+      await whereAppleConfirmsADeletion(async () => {
+        apple.sheet = { audiences: [appAt(apple)] };
+        try {
+          const pia = await createAccount('door-sheet-rows-pia@field.example');
+          await tieTo(pia, apple, 'door-sheet-rows-pia-1');
+          const sheets = await sheetsAsTheyStand();
+          testEnv.actAs(pia);
+          const toConfirm = await beginToConfirm('198.20.61.25', apple, { sheet: true });
+          expect(Object.keys(toConfirm.begun.sent)).toEqual(['address']);
+          nobodySignedIn();
+          const byNobody = await beginToConfirm('198.20.61.25', apple, { sheet: true });
+          expect(byNobody.begun.sent).toEqual({ ending: 'did-not-finish' });
+          expect(await sheetsAsTheyStand()).toEqual(sheets);
+        } finally {
+          apple.sheet = undefined;
+        }
       });
     });
   });

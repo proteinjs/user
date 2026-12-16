@@ -132,6 +132,32 @@ export type ClaimedProviderTry = {
 };
 
 /**
+ * The row's `payload` for a try at signing in with a company through a sheet of the device's own:
+ * the company chosen, the nonce the sheet is asked with, and the page the try began on.
+ */
+type ProviderSheetPayload = {
+  provider: SignInProviderKey;
+  nonce: string;
+  landing: string;
+};
+
+/** A try through a sheet of the device's own, as it was begun: the values its start hands on, and when the try lapses. */
+export type MintedProviderSheet = {
+  /** The try's token, for the browser that began the try. */
+  token: string;
+  /** The value the sheet is asked with, which its signed answer must repeat. */
+  nonce: string;
+  expiresAt: Moment;
+};
+
+/** A try through a sheet of the device's own that a claim took: spent by the claim, whatever happens next. */
+export type ClaimedProviderSheet = {
+  provider: SignInProviderKey;
+  nonce: string;
+  landing: string;
+};
+
+/**
  * The row's `payload` for the confirmation that a sign-in with a company earned a signed-in
  * person: the company, the act as a challenge's purpose, and the session, as a challenge made
  * inside a session names it. Nothing of the company's answer.
@@ -246,6 +272,15 @@ export type ClaimedSessionChallenge = SessionChallengeMemo & { challenge: string
  * try that earned it would have, never later. `claimProviderConfirmation` is THE claim, by its
  * value and as its holder. None of the methods above answers a row of this kind, and this pair
  * answers no row of theirs.
+ *
+ * A TRY AT SIGNING IN WITH A COMPANY THROUGH A SHEET OF THE DEVICE'S OWN (`mintProviderSheet`) is
+ * a row that names no account, in a kind of its own. It holds the company, a nonce minted here,
+ * which the sheet is asked with and its signed answer must repeat, and the page the try began on.
+ * No value of it travels to the company: the row is written under the digest of the try's token,
+ * which stays in the browser that began the try. It lives five minutes from its start, and
+ * nothing later moves that time. `claimProviderSheet` is THE claim, by that token, so a try takes
+ * one answer: the nonce a claim hands on is the claimed row's own and no other row's. None of the
+ * methods above answers a row of this kind, and this pair answers no row of theirs.
  */
 export class AuthChallenges {
   /** The life of a challenge made inside a session, from its minting. */
@@ -258,6 +293,8 @@ export class AuthChallenges {
   private static readonly CONFIRMING_TRY_LIFE_MINUTES = 5;
   /** The life of what a company's answer proved, kept for one log-in, from its minting. */
   private static readonly KEPT_FOR_LOG_IN_LIFE_MINUTES = 10;
+  /** The life of a try at signing in with a company through a sheet of the device's own, from its start. */
+  private static readonly PROVIDER_SHEET_LIFE_MINUTES = 5;
   /** The kind of a try at signing in with a company until its answer is taken, and the kind it is of after. */
   private static readonly PROVIDER_TRY_BEGUN: AuthChallengeKind = 'provider_sign_in';
   private static readonly PROVIDER_TRY_ANSWERED: AuthChallengeKind = 'provider_sign_in_answered';
@@ -265,6 +302,8 @@ export class AuthChallenges {
   private static readonly KEPT_FOR_LOG_IN: AuthChallengeKind = 'kept_for_log_in';
   /** The kind of the confirmation that a sign-in with a company earned a signed-in person. */
   private static readonly PROVIDER_CONFIRMATION: AuthChallengeKind = 'provider_confirmation';
+  /** The kind of a try at signing in with a company through a sheet of the device's own. */
+  private static readonly PROVIDER_SHEET: AuthChallengeKind = 'provider_sheet';
 
   /** Mint a challenge; resolves to its token — the only time the token exists on the server. */
   async mint(challenge: AuthChallengeMint): Promise<string> {
@@ -625,6 +664,42 @@ export class AuthChallenges {
   async claimKeptForLogIn(presented: unknown): Promise<KeptForLogInPayload | undefined> {
     const row = await this.take(presented, AuthChallenges.KEPT_FOR_LOG_IN);
     return row?.payload as KeptForLogInPayload | undefined;
+  }
+
+  /**
+   * Begin a try at signing in with the company `provider` through a sheet of the device's own: one
+   * row that names no account, in a kind of its own, written under the digest of the try's token.
+   * It holds the company, a nonce minted here, and `landing`, the page the try began on. It lives
+   * five minutes from here, and nothing later moves that time. Resolves to the token and the nonce
+   * (each minted here, the only time it exists on the server) and to the moment the try lapses.
+   */
+  async mintProviderSheet(provider: SignInProviderKey, landing: string): Promise<MintedProviderSheet> {
+    const token = MailedTokenValue.mint();
+    const nonce = MailedTokenValue.mint();
+    const payload: ProviderSheetPayload = { provider, nonce, landing };
+    const expiresAt = moment().add(AuthChallenges.PROVIDER_SHEET_LIFE_MINUTES, 'minutes');
+    await getDbAsSystem().insert(tables.AuthChallenge, {
+      kind: AuthChallenges.PROVIDER_SHEET,
+      tokenHash: MailedTokenValue.digest(token),
+      payload,
+      expiresAt,
+    });
+    return { token, nonce, expiresAt };
+  }
+
+  /**
+   * Claim a try through a sheet of the device's own: by its token through THE claim (`take`), in
+   * its own kind. Resolves to the company, the nonce and the landing the row holds, or undefined
+   * when there is nothing to claim: everything `take` refuses, a second claim among them.
+   */
+  async claimProviderSheet(presented: unknown): Promise<ClaimedProviderSheet | undefined> {
+    const row = await this.take(presented, AuthChallenges.PROVIDER_SHEET);
+    if (!row) {
+      return undefined;
+    }
+
+    const { provider, nonce, landing } = row.payload as ProviderSheetPayload;
+    return { provider, nonce, landing };
   }
 
   /**
