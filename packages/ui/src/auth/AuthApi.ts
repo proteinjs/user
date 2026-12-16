@@ -83,6 +83,12 @@ export type ProviderSignInFinish =
   | { status: 'neither'; line?: string };
 
 /**
+ * What that door answered the making of an account, where a finish ended on the name that says one
+ * may be made: what a finish is answered, read the same way, and never a confirmation.
+ */
+export type ProviderAccountCreation = Exclude<ProviderSignInFinish, { status: 'confirmed' }>;
+
+/**
  * What one answer of a sign-in door says, as its one reader reads it (`AuthApi.doorSays`):
  * - `open` — the session is open;
  * - `step` — a passkey step the page can run, with the door's line when one came beside it;
@@ -286,14 +292,26 @@ export class AuthApi {
     }
 
     const answered = answer.says === 'neither' ? answer.answered : undefined;
-    const ending = this.endingOf(answered, PROVIDER_SIGN_IN_ENDINGS);
-    if (!ending) {
-      return this.confirmationOf(answered) ?? { status: 'neither', line: answer.line };
+    return this.endedOf(answered) ?? this.confirmationOf(answered) ?? { status: 'neither', line: answer.line };
+  }
+
+  /**
+   * Make the account a finish said may be made, from a person's tap: one member that says an account
+   * is to be made, and nothing else, sent as JSON to that sign-in's door, which reads what it needs
+   * from cookies of its own. It is answered as a finish is and read as one, by the class's one
+   * reader: the session is open on the door's own empty answer and on nothing else; a name of the
+   * door's own closed list is that ending, with the company's key and the shared email address as a
+   * finish hands them on; and everything else is neither, with the door's own sentence when it sent
+   * one. No answer to it is a confirmation.
+   */
+  async createAccountByProviderSignIn(): Promise<ProviderAccountCreation> {
+    const answer = await this.doorSays(await this.post({ create: true }, { door: routes.providerSignIn }));
+    if (answer.says === 'open') {
+      return { status: 'open' };
     }
 
-    const provider = SIGN_IN_PROVIDER_KEYS.find((key) => key === answered?.provider);
-    const sharedEmail = this.textOf(answered?.sharedEmail);
-    return { status: 'ended', ending, ...(provider ? { provider } : {}), ...(sharedEmail ? { sharedEmail } : {}) };
+    const answered = answer.says === 'neither' ? answer.answered : undefined;
+    return this.endedOf(answered) ?? { status: 'neither', line: answer.line };
   }
 
   /**
@@ -481,6 +499,25 @@ export class AuthApi {
   ): Ending | undefined {
     const named = answered?.ending;
     return endings.find((ending) => ending === named);
+  }
+
+  /**
+   * The ending an answer of the door of a sign-in with a company names, held to that door's own
+   * closed list, as it is handed on: with the company's key only where the answer names a company
+   * the library knows, and with the email address the company shared only where the answer carries
+   * one as text. An answer that names no ending of the list is none.
+   */
+  private endedOf(
+    answered: Record<string, unknown> | undefined
+  ): Extract<ProviderSignInFinish, { status: 'ended' }> | undefined {
+    const ending = this.endingOf(answered, PROVIDER_SIGN_IN_ENDINGS);
+    if (!ending) {
+      return undefined;
+    }
+
+    const provider = SIGN_IN_PROVIDER_KEYS.find((key) => key === answered?.provider);
+    const sharedEmail = this.textOf(answered?.sharedEmail);
+    return { status: 'ended', ending, ...(provider ? { provider } : {}), ...(sharedEmail ? { sharedEmail } : {}) };
   }
 
   /**

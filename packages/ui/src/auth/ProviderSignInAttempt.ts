@@ -1,6 +1,7 @@
 import { PROVIDER_RETURN_MARK } from '@proteinjs/user';
 import type { ProviderConfirmedAct, ProviderSignInEnding, SignInProviderKey } from '@proteinjs/user';
 import { AuthApi, ProviderSignInFinish } from './AuthApi';
+import type { SignInPage } from './AuthPageProduct';
 import { SignInEndings } from './SignInEndings';
 
 /**
@@ -17,19 +18,25 @@ export type ProviderSignInStart =
 /**
  * What a sign-in with a company came to, once the company sent the browser back to the page:
  * - `open`: the session is open, and the page loads its landing anew;
- * - `kept`: no session, and a log-in that follows on this page can join the sign-in to the account
- *   it opens: `line` names the company, for the page's message place;
+ * - `kept`: no session, and a log-in that follows can join the sign-in to the account it opens:
+ *   `line` names the company, for the message place of a page a person can log in on;
+ * - `canCreate`: no session, no account uses the sign-in, and one may be made: the page asks first.
+ *   `question` is the one line under the question's title, which names the company. `kept` is the
+ *   line of what the sign-in kept for one log-in, for the message place where the person chooses
+ *   to log in another way;
  * - `confirmed`: the sign-in was to confirm an act of the signed-in person, and did: `confirmation`
  *   is the one value the page hands on with that act, at once, and keeps nowhere;
  * - `ended`: no session and no confirmation: `sentence` is the one sentence for the page's message
  *   place, and there is none where the person declined on the company's own page, and none where
- *   the browser did not come back from a company at all.
+ *   the browser did not come back from a company at all. `asksToLogIn` says that the sentence asks
+ *   the person to log in the way they usually do: it is for a page a person can log in on.
  */
 export type ProviderSignInReturn =
   | { status: 'open' }
   | { status: 'kept'; line: string }
+  | { status: 'canCreate'; question: string; kept: string }
   | { status: 'confirmed'; provider: SignInProviderKey; confirmation: string }
-  | { status: 'ended'; sentence?: string };
+  | { status: 'ended'; sentence?: string; asksToLogIn?: true };
 
 /**
  * ONE SIGN-IN WITH A COMPANY, AS A PAGE RUNS IT: two halves, with the company's own page between
@@ -60,6 +67,17 @@ export type ProviderSignInReturn =
  * door carries no address the company does not prove, so the one ending of such an address is one
  * by its name, and its line names the company alone.
  *
+ * THE PAGE THE TRY BEGAN ON. A page a person can log in or sign up on says which it is as it
+ * finishes (`finish`, `create`), and an ending's sentence is asked with it (`SignInEndings`). A try
+ * that began on the sign-up page is a person making an account: the line of what was kept is said
+ * to them only at the one ending where their email address already has an account, and at every
+ * other ending that would say it on the log-in page the ending's own sentence is said instead.
+ *
+ * WHERE AN ACCOUNT MAY BE MADE. The door ends a finish on a name of its own where no account uses
+ * the sign-in and one may be made, and the page asks before one is made (`canCreate`). One more
+ * half makes it, from the person's tap (`create`): it hands the door the one word that says so,
+ * the door reads the sign-in from the same cookies, and what it answers is read as a finish's is.
+ *
  * A SIGN-IN THAT IS TO CONFIRM AN ACT of the signed-in person is the same two halves. Its start
  * names the act (`begin`, with `act`), from a product's own page, and the company sends the
  * browser back to that page. Its finish answers the confirmation the sign-in earned (`confirmed`),
@@ -67,10 +85,10 @@ export type ProviderSignInReturn =
  * company has a sentence of its own (`SignInEndings`).
  */
 export class ProviderSignInAttempt {
-  /** The name of a sign-in whose company shared an email address it does not prove, as the door spells it. */
-  private static readonly EMAIL_NOT_PROVEN: ProviderSignInEnding = 'email-not-proven';
   /** The name of a sign-in the person declined on the company's own page, as the door spells it. */
   private static readonly CANCELLED: ProviderSignInEnding = 'cancelled';
+  /** The name of a sign-in whose email address has an account that is not joined to it, as the door spells it. */
+  private static readonly NOT_JOINED: ProviderSignInEnding = 'not-joined';
 
   constructor(
     private readonly api: AuthApi = new AuthApi(),
@@ -97,36 +115,70 @@ export class ProviderSignInAttempt {
     }
   }
 
-  /** Finish the sign-in the browser came back from, and resolve to what it came to. */
-  async finish(): Promise<ProviderSignInReturn> {
+  /**
+   * Finish the sign-in the browser came back from, and resolve to what it came to. `page` is the
+   * page that finishes it, where it is one a person can log in or sign up on: the page the try
+   * began on.
+   */
+  async finish(page?: SignInPage): Promise<ProviderSignInReturn> {
     try {
       // The mark comes off the address before the door is asked. Where the address holds no mark this
       // return was finished already, and the door is asked nothing.
       if (!ProviderSignInAttempt.takeTheMarkOff()) {
         return { status: 'ended' };
       }
-      const finished = await this.api.finishProviderSignIn();
-      if (finished.status === 'open' || finished.status === 'confirmed') {
-        return finished;
-      }
-
-      return finished.status === 'ended' ? this.endedBy(finished) : this.endedOn(finished.line);
+      return this.cameTo(await this.api.finishProviderSignIn(), page);
     } catch (error: unknown) {
       return this.endedOnAFailure(error);
     }
   }
 
-  /** What an ending the door named comes to on the page: nothing said, the line of what was kept, or the ending's sentence. */
-  private endedBy(ended: Extract<ProviderSignInFinish, { status: 'ended' }>): ProviderSignInReturn {
+  /**
+   * Make the account a finish said may be made (`canCreate`), from a person's tap, and resolve to
+   * what that came to, as a finish does. `page` is the page the question stands on, as `finish`
+   * takes it.
+   */
+  async create(page?: SignInPage): Promise<ProviderSignInReturn> {
+    try {
+      return this.cameTo(await this.api.createAccountByProviderSignIn(), page);
+    } catch (error: unknown) {
+      return this.endedOnAFailure(error);
+    }
+  }
+
+  /** What the door's answer to a finish, or to the making of an account, comes to on the page. */
+  private cameTo(answered: ProviderSignInFinish, page?: SignInPage): ProviderSignInReturn {
+    if (answered.status === 'open' || answered.status === 'confirmed') {
+      return answered;
+    }
+
+    return answered.status === 'ended' ? this.endedBy(answered, page) : this.endedOn(answered.line);
+  }
+
+  /**
+   * What an ending the door named comes to on the page: nothing said, the question of whether an
+   * account is made, the line of what was kept, or the ending's sentence.
+   */
+  private endedBy(ended: Extract<ProviderSignInFinish, { status: 'ended' }>, page?: SignInPage): ProviderSignInReturn {
     const { ending, provider, sharedEmail } = ended;
     if (ending === ProviderSignInAttempt.CANCELLED) {
       return { status: 'ended' };
     }
-    if (provider && (sharedEmail || ending === ProviderSignInAttempt.EMAIL_NOT_PROVEN)) {
+    if (provider && ending === SignInEndings.CAN_CREATE_ACCOUNT) {
+      return {
+        status: 'canCreate',
+        question: this.endings.sentence(ending, provider, page),
+        kept: this.endings.keptForLogIn(provider, sharedEmail),
+      };
+    }
+    if (provider && ProviderSignInAttempt.aLogInCanFollow(ended, page)) {
       return { status: 'kept', line: this.endings.keptForLogIn(provider, sharedEmail) };
     }
 
-    return { status: 'ended', sentence: this.endings.sentence(ending, provider) };
+    const sentence = this.endings.sentence(ending, provider, page);
+    return ending === SignInEndings.PASSWORD_FIRST
+      ? { status: 'ended', sentence, asksToLogIn: true }
+      : { status: 'ended', sentence };
   }
 
   /** A half that ended on the door's own sentence, or, where it sent none, as a try that did not finish. */
@@ -137,6 +189,19 @@ export class ProviderSignInAttempt {
   /** A half whose request failed: the limit in front of the door says the throttle's own words; a request that got no answer says none. */
   private endedOnAFailure(error: unknown): { status: 'ended'; sentence: string } {
     return this.endedOn(AuthApi.isTooManyAttempts(error) ? AuthApi.TOO_MANY_ATTEMPTS : undefined);
+  }
+
+  /**
+   * Whether the page says the line of what was kept at an ending: the ending carries the email
+   * address the company shared, or is the one of an address the company does not prove. For a try
+   * that began on the sign-up page it is said only where that address already has an account.
+   */
+  private static aLogInCanFollow(
+    ended: Extract<ProviderSignInFinish, { status: 'ended' }>,
+    page?: SignInPage
+  ): boolean {
+    const kept = !!ended.sharedEmail || ended.ending === SignInEndings.EMAIL_NOT_PROVEN;
+    return page === 'sign-up' ? kept && ended.ending === ProviderSignInAttempt.NOT_JOINED : kept;
   }
 
   /**

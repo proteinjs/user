@@ -1,6 +1,6 @@
 import { SIGN_IN_PROVIDER_NAMES } from '@proteinjs/user';
 import type { PasskeyLoginEnding, ProviderSignInEnding, SignInProviderKey } from '@proteinjs/user';
-import { AuthPageProduct, AuthPageProducts } from './AuthPageProduct';
+import { AuthPageProduct, AuthPageProducts, SignInPage } from './AuthPageProduct';
 
 /** A sentence of the library's own: one that stands as it is, or one built from a company's name as a sentence says it. */
 type OwnSentence = string | ((company: string) => string);
@@ -17,8 +17,15 @@ type OwnSentence = string | ((company: string) => string);
  * copy of any of these. Where the try was a sign-in with a company, a sentence may name that company:
  * the product is handed its key, and the library's own is built from its name.
  *
+ * A SENTENCE IS ASKED WITH THE PAGE THE TRY BEGAN ON, where the page that asks says which it is: an
+ * ending may say another sentence on the sign-up page than on the log-in page, since what a person
+ * can do next is not the same on the two. The product is handed that page, and the library's own
+ * sentence for the sign-up page stands before its sentence for every page.
+ *
  * The line a page says where a log-in can follow a sign-in with a company is here too
- * (`keptForLogIn`): at those endings it stands where the ending's sentence would.
+ * (`keptForLogIn`): at those endings it stands where the ending's sentence would. And so is the one
+ * line of the question a page asks where no account uses a company's sign-in and one may be made:
+ * it is that ending's sentence, and it stands under the question's title.
  */
 export class SignInEndings {
   /** The name of a try that is over without an answer to check, as the doors spell it. */
@@ -30,6 +37,13 @@ export class SignInEndings {
    * account of the company than the one that person's account is joined to, as its door spells it.
    */
   static readonly OTHER_ACCOUNT: ProviderSignInEnding = 'other-account';
+  /** The name of a sign-in whose company shared an email address it does not prove, as the door spells it. */
+  static readonly EMAIL_NOT_PROVEN: ProviderSignInEnding = 'email-not-proven';
+  /**
+   * The name of a sign-in with a company that no account uses, where one may be made, as its door
+   * spells it: the page asks before one is made.
+   */
+  static readonly CAN_CREATE_ACCOUNT: string = 'can-create-account';
 
   /** The library's own sentences, by an ending's name. None of them names a product. */
   private static readonly OWN = new Map<string, OwnSentence>([
@@ -39,16 +53,31 @@ export class SignInEndings {
       (company) => `This account can’t log in with ${company}. Log in below the way you usually do.`,
     ],
     [SignInEndings.OTHER_ACCOUNT, (company) => `That’s not the ${company} account you use here. Try again.`],
+    [SignInEndings.CAN_CREATE_ACCOUNT, (company) => `No account uses this ${company} sign-in.`],
+  ]);
+
+  /**
+   * The library's own sentences for a try that began on the sign-up page, by the name of an ending
+   * that says another sentence there than on every other page. None of them names a product.
+   */
+  private static readonly OWN_ON_SIGN_UP = new Map<string, OwnSentence>([
+    [
+      SignInEndings.EMAIL_NOT_PROVEN,
+      (company) => `${company} didn’t confirm your email address. Sign up with your email instead.`,
+    ],
   ]);
 
   constructor(private readonly product: AuthPageProduct | undefined = AuthPageProducts.registered()) {}
 
   /**
    * The sentence for the ending `ending` names. `provider` is the key of the company whose sign-in
-   * ended so, where it was a sign-in with a company and its door named one.
+   * ended so, where it was a sign-in with a company and its door named one. `page` is the page the
+   * try began on, where the page that asks says which it is.
    */
-  sentence(ending: string, provider?: SignInProviderKey): string {
-    return this.ofTheProduct(ending, provider) ?? this.own(ending, provider) ?? this.forATryThatDidNotFinish();
+  sentence(ending: string, provider?: SignInProviderKey, page?: SignInPage): string {
+    return (
+      this.ofTheProduct(ending, provider, page) ?? this.own(ending, provider, page) ?? this.forATryThatDidNotFinish()
+    );
   }
 
   /**
@@ -65,17 +94,19 @@ export class SignInEndings {
   }
 
   /** The product's sentence for an ending, when it handed one that says something. */
-  private ofTheProduct(ending: string, provider?: SignInProviderKey): string | undefined {
-    const handed = this.product?.endingSentence?.(ending, provider);
+  private ofTheProduct(ending: string, provider?: SignInProviderKey, page?: SignInPage): string | undefined {
+    const handed = this.product?.endingSentence?.(ending, provider, page);
     return typeof handed === 'string' && handed.trim() ? handed : undefined;
   }
 
   /**
-   * The library's own sentence for an ending, when it has one that can be said: a sentence built
-   * from a company's name is said only where the company is known.
+   * The library's own sentence for an ending, when it has one that can be said: the one for the
+   * sign-up page where the try began there and the ending has one of its own for it, else the one
+   * for every page. A sentence built from a company's name is said only where the company is known.
    */
-  private own(ending: string, provider?: SignInProviderKey): string | undefined {
-    const sentence = SignInEndings.OWN.get(ending);
+  private own(ending: string, provider?: SignInProviderKey, page?: SignInPage): string | undefined {
+    const sentence =
+      (page === 'sign-up' ? SignInEndings.OWN_ON_SIGN_UP.get(ending) : undefined) ?? SignInEndings.OWN.get(ending);
     if (typeof sentence !== 'function') {
       return sentence;
     }
