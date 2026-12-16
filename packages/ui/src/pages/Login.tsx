@@ -172,14 +172,16 @@ const LoginComponent: React.FC = () => {
         <AuthMessageLine message={tries.said} />
         {/* The landing, loaded anew under the session the log-in made (LoginForm). This page shows the
             passkey prompt: where a person is to be asked, the form hands over the add it began. And it
-            hosts the slot of other ways to log in, under the form's button, and says whether the place
-            above the fields draws the line of what a sign-in with a company kept for one log-in. */}
+            hosts the slot of other ways to log in, under the form's button, says whether the place
+            above the fields draws the line of what a sign-in with a company kept for one log-in, and
+            hands the rows what a try that is finished on this page needs of it. */}
         <LoginForm
           destination={landing}
           onSecondStep={passkey.open}
           onPasskeyPrompt={(begun) => passkey.prompt(begun, new PasskeyPrompt('Log in'))}
           tries={tries}
           keptForLogInShown={tries.keptForLogInShown}
+          inPlace={returning.inPlace}
         />
         <Box sx={{ display: 'flex', justifyContent: 'center', mt: 3 }}>
           <AuthQuietLink href={`/${uiRoutes.auth.forgotPassword}`}>Forgot password?</AuthQuietLink>

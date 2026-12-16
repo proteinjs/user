@@ -8,6 +8,7 @@ import {
   PasskeyRegistration,
   PasskeyRequestOptions,
   ProviderConfirmedAct,
+  ProviderSheetAsk,
   ProviderSignInEnding,
   SIGN_IN_PROVIDER_KEYS,
   SignInProviderKey,
@@ -67,6 +68,18 @@ export type ProviderSignInBegin =
   | { status: 'neither'; line?: string };
 
 /**
+ * What that door answered a start that asked for a sheet of the device's own:
+ * - `sheet`: what the sheet is asked with, as the door answered it (`ProviderSheetAsk`): the
+ *   product's own app raises the sheet with it, and the browser goes nowhere;
+ * - `signedIn`: the door's own empty answer, as a start is answered it;
+ * - `neither`: anything else, with the door's own sentence when the answer carries one.
+ */
+export type ProviderSheetBegin =
+  | { status: 'sheet'; ask: ProviderSheetAsk }
+  | { status: 'signedIn' }
+  | { status: 'neither'; line?: string };
+
+/**
  * What that door answered a finish, once the company has sent the browser back:
  * - `open`: the session is open;
  * - `ended`: no session, and an ending by its name, from the door's own closed list; with the
@@ -96,12 +109,19 @@ export type ProviderSignInFinish =
 export type ProviderAccountCreation = Exclude<ProviderSignInFinish, { status: 'confirmed' }>;
 
 /**
+ * What that door answered what a sheet of the device's own answered: what a finish is answered,
+ * read the same way, and never a confirmation.
+ */
+export type ProviderSheetAnswered = Exclude<ProviderSignInFinish, { status: 'confirmed' }>;
+
+/**
  * What one answer of a sign-in door says, as its one reader reads it (`AuthApi.doorSays`):
  * - `open` — the session is open;
  * - `step` — a passkey step the page can run, with the door's line when one came beside it;
  * - `neither` — anything else, with the door's line when the answer carries one, and the answer
  *   itself (`answered`) when it is a 200 whose body is a plain object: its asker reads there what it
- *   knows of its own door (the options a begin answers, a company's address, an ending's name).
+ *   knows of its own door (the options a begin answers, a company's address, what a sheet is asked
+ *   with, an ending's name).
  */
 type SignInDoorAnswer =
   | { says: 'open' }
@@ -261,13 +281,19 @@ export class AuthApi {
    *
    * With `act`, the sign-in is to confirm that act of the signed-in person, and the body carries
    * it as a third member. With none the body is the two members alone.
+   *
+   * With `returnsToApp`, the page runs inside the product's own app, which opens the company's
+   * address in a window of the system's own: the body carries one more member, `app`, which says
+   * that the sign-in returns to that app. The address the door answers is then that window's to
+   * open, and the browser does not go there.
    */
   async beginProviderSignIn(
     provider: SignInProviderKey,
     landing: string,
-    act?: ProviderConfirmedAct
+    act?: ProviderConfirmedAct,
+    returnsToApp = false
   ): Promise<ProviderSignInBegin> {
-    const body = act ? { provider, landing, act } : { provider, landing };
+    const body = { provider, landing, ...(act ? { act } : {}), ...(returnsToApp ? { app: true } : {}) };
     const answer = await this.doorSays(await this.post(body, { door: routes.providerSignIn }));
     if (answer.says === 'open') {
       return { status: 'signedIn' };
@@ -278,12 +304,37 @@ export class AuthApi {
   }
 
   /**
+   * Begin a sign-in with a company through a sheet of the device's own, from a person's tap: the
+   * start, with one more member, `sheet`, which asks for what the sheet is asked with in place of
+   * the company's address. Resolves with that only where the answer carries it as an object whose
+   * nonce is text, with the client's id where the answer carries one as text, and with nothing else
+   * of it; on the door's own empty answer no sign-in began; and everything else is neither, with
+   * the door's own sentence when it sent one. An address is neither here, and so is the answer of
+   * a door that hands no sheet for the company.
+   */
+  async beginProviderSheet(provider: SignInProviderKey, landing: string): Promise<ProviderSheetBegin> {
+    const body = { provider, landing, sheet: true };
+    const answer = await this.doorSays(await this.post(body, { door: routes.providerSignIn }));
+    if (answer.says === 'open') {
+      return { status: 'signedIn' };
+    }
+
+    const ask = answer.says === 'neither' ? this.sheetAskOf(answer.answered?.sheet) : undefined;
+    return ask ? { status: 'sheet', ask } : { status: 'neither', line: answer.line };
+  }
+
+  /**
    * Finish a sign-in with a company, once the company has sent the browser back to the page: an
    * empty object, sent as JSON to that sign-in's door, which reads what it needs from cookies of its
    * own. The session is open on the door's own empty answer and on nothing else; a name of the door's
    * own closed list (`PROVIDER_SIGN_IN_ENDINGS`) is that ending; the door's own answer of a
    * confirmation is that confirmation; and everything else is neither, with the door's own sentence
    * when it sent one.
+   *
+   * With `handed`, the company sent a window of the system's own back to the product's own app, in
+   * place of the browser to the page: the body carries that one member, which is the value the app
+   * took from that window's own result, as the app handed it to the page. The door reads the rest
+   * from the same cookie of its own, and its answer is read the same way.
    *
    * An ending is handed on with the company's key only where the answer names a company the library
    * knows, and with the email address the company shared, and the address a mail went to, each only
@@ -292,8 +343,9 @@ export class AuthApi {
    * A confirmation is read only from the door's own answer of one (`confirmationOf`): the value as
    * text, the key of a company the library knows, and nothing beside the two.
    */
-  async finishProviderSignIn(): Promise<ProviderSignInFinish> {
-    const answer = await this.doorSays(await this.post({}, { door: routes.providerSignIn }));
+  async finishProviderSignIn(handed?: string): Promise<ProviderSignInFinish> {
+    const body = handed === undefined ? {} : { handed };
+    const answer = await this.doorSays(await this.post(body, { door: routes.providerSignIn }));
     if (answer.says === 'open') {
       return { status: 'open' };
     }
@@ -312,13 +364,23 @@ export class AuthApi {
    * one. No answer to it is a confirmation.
    */
   async createAccountByProviderSignIn(): Promise<ProviderAccountCreation> {
-    const answer = await this.doorSays(await this.post({ create: true }, { door: routes.providerSignIn }));
-    if (answer.says === 'open') {
-      return { status: 'open' };
-    }
+    return await this.answeredAsAFinish({ create: true });
+  }
 
-    const answered = answer.says === 'neither' ? answer.answered : undefined;
-    return this.endedOf(answered) ?? { status: 'neither', line: answer.line };
+  /**
+   * Hand the door what a sheet of the device's own answered, for a sign-in that began through one
+   * (`beginProviderSheet`): the sheet's signed answer, as text, and the two parts of the person's
+   * name where the device gave them, each only where it is text. Nothing else is sent, and a name
+   * with neither part is not sent at all. The door reads the sign-in from a cookie of its own. It
+   * is answered as a finish is and read as one, by the class's one reader, as the making of an
+   * account is. No answer to it is a confirmation.
+   */
+  async answerProviderSheet(
+    signedAnswer: string,
+    name?: { first?: string; last?: string }
+  ): Promise<ProviderSheetAnswered> {
+    const given = this.nameOf(name);
+    return await this.answeredAsAFinish({ sheetAnswer: signedAnswer, ...(given ? { name: given } : {}) });
   }
 
   /**
@@ -448,6 +510,23 @@ export class AuthApi {
   }
 
   /**
+   * One body at the door of a sign-in with a company that is answered as a finish is, and never a
+   * confirmation: the making of an account, and what a sheet of the device's own answered. The
+   * session is open on the door's own empty answer and on nothing else; a name of the door's own
+   * closed list is that ending, as a finish hands it on (`endedOf`); and everything else is
+   * neither, with the door's own sentence when it sent one.
+   */
+  private async answeredAsAFinish(body: object): Promise<Exclude<ProviderSignInFinish, { status: 'confirmed' }>> {
+    const answer = await this.doorSays(await this.post(body, { door: routes.providerSignIn }));
+    if (answer.says === 'open') {
+      return { status: 'open' };
+    }
+
+    const answered = answer.says === 'neither' ? answer.answered : undefined;
+    return this.endedOf(answered) ?? { status: 'neither', line: answer.line };
+  }
+
+  /**
    * The ONE reader of what an answer of a sign-in door says — the password step's, the passkey
    * step's, the log-in by a passkey alone and a sign-in with a company alike, so "the session is
    * open" has one meaning in this class.
@@ -549,6 +628,29 @@ export class AuthApi {
     return answered && confirmation && provider && Object.keys(answered).length === 2
       ? { status: 'confirmed', provider, confirmation }
       : undefined;
+  }
+
+  /**
+   * What a sheet of the device's own is asked with, as a start's answer carries it: an object whose
+   * nonce is text that is not blank, with the client's id where it carries one as text. Anything
+   * else is none, and nothing else of it is handed on.
+   */
+  private sheetAskOf(value: unknown): ProviderSheetAsk | undefined {
+    const sheet = this.plainObjectOf(value);
+    const nonce = this.textOf(sheet?.nonce);
+    const clientId = this.textOf(sheet?.clientId);
+    return nonce ? { nonce, ...(clientId ? { clientId } : {}) } : undefined;
+  }
+
+  /**
+   * The two parts of a person's name as a sheet of the device's own gave them, each only where it
+   * is text that is not blank. A name with neither part is none.
+   */
+  private nameOf(value: unknown): { first?: string; last?: string } | undefined {
+    const name = this.plainObjectOf(value);
+    const first = this.textOf(name?.first);
+    const last = this.textOf(name?.last);
+    return first || last ? { ...(first ? { first } : {}), ...(last ? { last } : {}) } : undefined;
   }
 
   /** The passkey step an answer of the door carries, when it carries one in the step's shape. */

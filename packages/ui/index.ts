@@ -15,6 +15,9 @@ export * from './src/auth/AuthMessagePanel';
 export * from './src/auth/AuthFormFields';
 // The product's part in the Log in and Sign up pages (its closed state's words), registered by the product.
 export * from './src/auth/AuthPageProduct';
+// The reader of what the server wrote into those pages at load, exported so a product asks the one
+// reader which companies a person can sign in with here, where its own part depends on that.
+export { SignInPageFacts } from './src/auth/SignInPageFacts';
 export type { AuthFieldErrors } from './src/auth/AuthValidation';
 // What a navigation to the login page may carry (`{ message }`, the page's message seat).
 export type { LoginLocationState } from './src/pages/Login';

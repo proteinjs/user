@@ -285,14 +285,16 @@ const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
           <AuthLayout title={WORDS.logInFirstTitle}>
             <AuthMessageLine message={tries.said} />
             {/* This page shows no passkey prompt: the person came to confirm an address. Its form hosts
-                the companies' rows alone, and says whether the place above the fields draws the line of
-                what a sign-in with a company kept for one log-in. */}
+                the companies' rows alone, says whether the place above the fields draws the line of
+                what a sign-in with a company kept for one log-in, and hands the rows what a try that is
+                finished on this screen needs of it. */}
             <LoginForm
               destination={destination}
               onSecondStep={passkey.open}
               onPasskeyPrompt={null}
               tries={hosted}
               keptForLogInShown={tries.keptForLogInShown}
+              inPlace={returning.inPlace}
               companiesAlone
             />
           </AuthLayout>
