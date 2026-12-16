@@ -153,6 +153,21 @@ type FollowedProof = { provider: SignInProviderKey; proved: ProvenIdentity; arri
  * try's answer: no second making is tried. An account that was made is handed to the one end of
  * every sign-in by the same method a reached account is (`handed`), and is answered as one is.
  *
+ * A NAME BESIDE THE ANSWER. A company whose description says that the person's name may come
+ * beside its answer (`SignInProvider.nameBesideAnswer`) is read for one at the callback, once its
+ * answer has been held to the form that company answers in and has verified. No other company
+ * is. The name is read from the one field the description names (`nameSent`): a text of at most
+ * `NAME_FIELD_MAX_LENGTH` characters, read as data, of which the two members the description
+ * names are taken and nothing else, each only where it is a text of at most
+ * `NAME_PART_MAX_LENGTH` characters. Control characters are taken out of each part and its ends
+ * trimmed, and the parts that stand are joined by one space. A field of any other shape is no
+ * name, and the try goes on without one. The name is kept with what the answer proved, in the
+ * try's row and in the row of what is kept for one log-in, and nowhere else: no line, no address,
+ * no cookie and no answer of this door carries it. It proves nothing and decides nothing. It is
+ * handed to the one place an account's row is made, with everything else the making starts with,
+ * so it names an account only as that account is made or started over: a sign-in that reaches an
+ * account that exists writes nothing of it.
+ *
  * A SIGN-IN THAT IS TO CONFIRM AN ACT of a signed-in person runs on the same three requests, and
  * logs nobody in. Its start carries a third member, `act`, and is answered only for a browser
  * that is signed in, for the session's own account and never one the body names, and only where
@@ -298,6 +313,17 @@ export class ProviderSignIn {
   private static readonly CODE_MAX_LENGTH = 4_096;
   private static readonly ERROR_MAX_LENGTH = 64;
   private static readonly ISSUER_MAX_LENGTH = 255;
+  /**
+   * The most characters the field that carries a person's name may have, and the most each part of
+   * the name may have as it stands in that field's data; a longer one is read as nothing.
+   */
+  private static readonly NAME_FIELD_MAX_LENGTH = 1_024;
+  private static readonly NAME_PART_MAX_LENGTH = 100;
+  /**
+   * A control character (Unicode's own class of them), wherever it stands. Constructed, not a
+   * literal: the compiler's target reads no class of characters by its name, and Node does.
+   */
+  private static readonly CONTROL_CHARACTERS = new RegExp('\\p{Cc}', 'gu');
   /** The most characters the name of an act may have, as a start hands it; a longer one is read as nothing. */
   private static readonly ACT_MAX_LENGTH = 32;
   /** The one act at whose confirmation the company is told that the account is going. */
@@ -643,8 +669,9 @@ export class ProviderSignIn {
    *   as a try that did not finish; a rule or a guard that fails is one error line and the answer
    *   `no-account`;
    * - the one place an account's row is made makes the account (`Signup.createUser`): it starts
-   *   with the company's id for the person, which is its first tie, and with whether the company
-   *   proves the address. A making that throws is one error line and the answer `no-account`;
+   *   with the company's id for the person, which is its first tie, with whether the company
+   *   proves the address, and with the name the company sent beside its answer, where it sent
+   *   one. A making that throws is one error line and the answer `no-account`;
    * - an account that was made, or a waiting one that was started over, is handed to the one end
    *   of every sign-in (`handed`);
    * - where the making answered that the address is in use, the joining rules are asked again,
@@ -672,6 +699,7 @@ export class ProviderSignIn {
     try {
       making = await new Signup().createUser({
         email,
+        ...(proved.name !== undefined ? { name: proved.name } : {}),
         provider: { identity: { provider, subject: proved.personKey }, emailProven: proved.emailProven === true },
       });
     } catch {
@@ -754,7 +782,8 @@ export class ProviderSignIn {
    * (`KEPT_FOR_LOG_IN_AT`) and the company shared an email address, what the answer proved is kept
    * for one log-in and its value set as a cookie on each of its paths (`KeptForLogIn`). The address
    * is kept, and answered, only where the company proves it; the value and the company's id for
-   * the person are never answered. A third body keeps nothing: what it claimed was kept once.
+   * the person are never answered. A name that came beside the answer is kept with them, and is
+   * never answered. A third body keeps nothing: what it claimed was kept once.
    */
   private async ended(
     ending: ProviderSignInEnding,
@@ -773,6 +802,7 @@ export class ProviderSignIn {
       provider,
       subject: proved.personKey,
       ...(email ? { email } : {}),
+      ...(proved.name !== undefined ? { name: proved.name } : {}),
     });
     for (const path of KeptForLogIn.PATHS) {
       this.cookie(KeptForLogIn.COOKIE, path, { value: kept.token, expiresAt: kept.expiresAt });
@@ -850,7 +880,9 @@ export class ProviderSignIn {
    * What the answer to a taken try came to. The company is the one the try's row names, and the
    * answer is judged by that company's description alone: the form it must arrive in, the issuer
    * it may name beside its code, the word of a person who declined, and the check of the signed
-   * answer its code is exchanged for.
+   * answer its code is exchanged for. Where the answer verified, the name the company sent beside
+   * it is kept with what it proved (`nameSent`): the last thing read, and never of an answer that
+   * came in another form than its company answers in.
    */
   private async judged(
     answered: AnsweredProviderTry,
@@ -899,7 +931,8 @@ export class ProviderSignIn {
       await this.tellOfTheDeletion(importer, description, here, answered.confirming, verdict.proven);
     }
 
-    return { proved: verdict.proven };
+    const name = this.nameSent(description, arrivedIn);
+    return { proved: name === undefined ? verdict.proven : { ...verdict.proven, name } };
   }
 
   /**
@@ -953,14 +986,53 @@ export class ProviderSignIn {
       return undefined;
     }
 
-    const sent = arrivedIn === 'form_post' ? this.request.body : this.request.query;
-    const fields: Record<string, unknown> = typeof sent === 'object' && sent !== null ? sent : {};
+    const fields = this.fieldsSent(arrivedIn);
     return {
       carried: ProviderSignIn.text(fields.state, ProviderSignIn.CARRIED_MAX_LENGTH),
       code: ProviderSignIn.text(fields.code, ProviderSignIn.CODE_MAX_LENGTH),
       error: ProviderSignIn.text(fields.error, ProviderSignIn.ERROR_MAX_LENGTH),
       issuer: ProviderSignIn.text(fields.iss, ProviderSignIn.ISSUER_MAX_LENGTH),
     };
+  }
+
+  /**
+   * The person's name as the company sent it beside its answer, or undefined where it sent none
+   * that is read. Asked only of an answer that arrived in the form its company answers in
+   * (`judged`). It is read only for a company whose description says a name may come beside its
+   * answer, from the one field the description names, where that field is a text of at most
+   * `NAME_FIELD_MAX_LENGTH` characters that reads as data. Of that data the two members the
+   * description names are taken, and the name is made of them as it is of any two parts that
+   * were sent (`nameOf`). Nothing else of the field is read, and a field of any other shape is no
+   * name.
+   */
+  private nameSent(description: SignInProvider, arrivedIn: ProviderAnswerForm): string | undefined {
+    const named = description.nameBesideAnswer;
+    if (named === undefined) {
+      return undefined;
+    }
+
+    const field = ProviderSignIn.text(this.fieldsSent(arrivedIn)[named.field], ProviderSignIn.NAME_FIELD_MAX_LENGTH);
+    if (field === undefined) {
+      return undefined;
+    }
+
+    let data: unknown;
+    try {
+      data = JSON.parse(field);
+    } catch {
+      return undefined;
+    }
+
+    return ProviderSignIn.nameOf(named.parts.map((members) => ProviderSignIn.memberAt(data, members)));
+  }
+
+  /**
+   * The fields of the company's answer, from where the form it arrived in puts them: the address
+   * of a GET, or the posted form of a POST. Nothing where the request holds none.
+   */
+  private fieldsSent(arrivedIn: ProviderAnswerForm): Record<string, unknown> {
+    const sent = arrivedIn === 'form_post' ? this.request.body : this.request.query;
+    return typeof sent === 'object' && sent !== null ? sent : {};
   }
 
   /** Whether the request says its body is a urlencoded form and declares a length of at most `FORM_MAX_BYTES`. */
@@ -1090,11 +1162,17 @@ export class ProviderSignIn {
   /**
    * What a claimed row of what was kept for one log-in says the company proved of the person: the
    * company's id for them, and the email address, which the row holds only where the company
-   * proves it.
+   * proves it; with the person's name, where the row holds one.
    */
   private static provedIn(kept: KeptForLogInPayload): ProvenIdentity {
     const email = typeof kept.email === 'string' && kept.email.length > 0 ? kept.email : undefined;
-    return { personKey: kept.subject, ...(email ? { email } : {}), emailProven: email !== undefined };
+    const name = typeof kept.name === 'string' && kept.name.length > 0 ? kept.name : undefined;
+    return {
+      personKey: kept.subject,
+      ...(email ? { email } : {}),
+      emailProven: email !== undefined,
+      ...(name ? { name } : {}),
+    };
   }
 
   /** `landing` with the mark of a return added to its query, and nothing else of it changed. */
@@ -1133,11 +1211,51 @@ export class ProviderSignIn {
           personKey: proved.personKey,
           ...(typeof proved.email === 'string' && proved.email ? { email: proved.email } : {}),
           emailProven: proved.emailProven === true,
+          ...(typeof proved.name === 'string' && proved.name ? { name: proved.name } : {}),
         },
       };
     }
 
     return { ending: ending === 'cancelled' ? 'cancelled' : 'did-not-finish' };
+  }
+
+  /**
+   * A person's name, from its parts as they were sent, in the order they are said: each part that
+   * stands (`namePart`), joined to the next by one space. Undefined where no part stands.
+   */
+  private static nameOf(sent: readonly unknown[]): string | undefined {
+    const parts = sent
+      .map((part) => ProviderSignIn.namePart(part))
+      .filter((part): part is string => part !== undefined);
+    return parts.length > 0 ? parts.join(' ') : undefined;
+  }
+
+  /**
+   * One part of a person's name, from what was sent as that part: a text of at most
+   * `NAME_PART_MAX_LENGTH` characters as it was sent, with its control characters taken out and
+   * its ends trimmed. Undefined for anything else, and for a part with nothing left in it.
+   */
+  private static namePart(sent: unknown): string | undefined {
+    const part = ProviderSignIn.text(sent, ProviderSignIn.NAME_PART_MAX_LENGTH)
+      ?.replace(ProviderSignIn.CONTROL_CHARACTERS, '')
+      .trim();
+    return part ? part : undefined;
+  }
+
+  /**
+   * What stands in `data` where `members` lead, each the name of a member of what the one before
+   * it led to. Undefined where the way ends early: at something that holds no members (a text, a
+   * number, nothing), or at a member that is not there.
+   */
+  private static memberAt(data: unknown, members: readonly string[]): unknown {
+    let at: unknown = data;
+    for (const member of members) {
+      if (typeof at !== 'object' || at === null) {
+        return undefined;
+      }
+      at = (at as Record<string, unknown>)[member];
+    }
+    return at;
   }
 
   /** The reason a line carries for an ending the joining rules gave. */

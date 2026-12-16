@@ -65,6 +65,8 @@ const testEnv = new UserServerTestEnvironment();
  * - a sign-in at a company that makes an account: one made at once, one made by the door's third
  *   body, a sign-up the product's check refuses or drops, a rule that rejects in words that name the
  *   address, and a third body with nothing kept;
+ * - a sign-in at a company that sent the person's name beside its answer, on those same roads: the
+ *   capture holds nothing of the name or of the field it came in;
  * - a sign-in at a company that is to confirm an act of a signed-in person: a start that is not
  *   begun, a finish that hands nothing, a company that did not take its tokens back, and a
  *   confirmation that is not taken; the same capture holds nothing of the confirmation, of a token
@@ -812,6 +814,124 @@ describe('no e-mail address reaches the server log', () => {
       }
     } finally {
       PlayedSignInCompany.stop();
+      cache['@proteinjs/user-server/EnabledSignInMethods'] = [];
+      cache['@proteinjs/user-server/DefaultSignupGuard'] = [];
+      cache['@proteinjs/user-server/DefaultInviteConfigFactory'] = inviteRule;
+    }
+  });
+
+  it(`a sign-in at a company that sent the person's name beside its answer: no line carries the name, or anything else of the field it came in, where the account is made at once, where the page asks first and the door's third body makes it, where the product's check refuses the sign-up, and where the making fails inside`, async () => {
+    // This case plays the company with a key of its own: the keys kept from an earlier case are let go.
+    (IdTokenVerifier as unknown as { KEY_SETS: Map<string, unknown> }).KEY_SETS.clear();
+    const apple = new PlayedSignInCompany('apple');
+    await PlayedSignInCompany.play(apple);
+    const cache = objectCache();
+    const inviteRule = cache['@proteinjs/user-server/DefaultInviteConfigFactory'];
+    cache['@proteinjs/user-server/EnabledSignInMethods'] = [PlayedSignInCompany.on(apple)];
+    // The product's check refuses one address, and its invite rule rejects another.
+    cache['@proteinjs/user-server/DefaultSignupGuard'] = [
+      {
+        check: (facts: { email: string }) =>
+          facts.email.includes('refused')
+            ? { verdict: 'refuse', sentence: 'The sentence of the check of the suite.' }
+            : { verdict: 'allow' },
+      },
+    ];
+    cache['@proteinjs/user-server/DefaultInviteConfigFactory'] = [
+      {
+        getConfig: () => ({ isInviteOnly: false }),
+        getConfigFor: (email: string) => {
+          if (email.includes('raised')) {
+            throw new Error('raised by the rule of the suite');
+          }
+          return { isInviteOnly: false };
+        },
+      },
+    ];
+    testEnv.actAs(guestUser as never);
+    // The field as the company posts it beside its code: the name's two parts, and an address of the field's own.
+    const field = JSON.stringify({
+      name: { firstName: 'Zofia', lastName: 'Quill' },
+      email: 'logs-named-in-the-field@field.example',
+    });
+    /** One request of a browser that holds `jar`: its cookies ride the request and follow what the response sets and clears. */
+    const ask = async (
+      route: { onRequest: (request: never, response: never) => Promise<void> },
+      jar: Record<string, string>,
+      body: unknown,
+      headers: Record<string, string> = {}
+    ): Promise<any> => {
+      let sent: any;
+      const response: any = {
+        status: () => response,
+        set: () => response,
+        end: () => undefined,
+        send: (answer: unknown) => {
+          sent = answer;
+        },
+        cookie: (name: string, value: string) => {
+          jar[name] = value;
+        },
+        clearCookie: (name: string) => {
+          delete jar[name];
+        },
+      };
+      const { request } = await createPassportRequest({
+        body,
+        query: {},
+        headers,
+        cookies: { ...jar },
+        socket: { remoteAddress: '198.18.20.15' },
+        app: { get: () => false },
+      });
+      await route.onRequest(request as never, response as never);
+      return sent;
+    };
+    /** One try that began on the page at `landing`, from its start to its finish, with the field posted beside the company's answer. */
+    const tried = async (person: string, email: string, landing: string, jar: Record<string, string> = {}) => {
+      const begun = await ask(providerSignIn, jar, { provider: 'apple', landing });
+      const answer = await apple.sendsBack(begun.address, apple.person(person, { email, proven: true }));
+      const posted = { ...answer, user: field };
+      await ask(providerCallback, jar, posted, {
+        'content-type': 'application/x-www-form-urlencoded',
+        'content-length': String(Buffer.byteLength(new URLSearchParams(posted).toString())),
+      });
+      return await ask(providerSignIn, jar, {});
+    };
+
+    try {
+      const log = await LogCapture.during(async () => {
+        // Made at once for a try that began on the sign-up page.
+        expect(await tried('logs-named-person-1', 'logs-named-1@field.example', '/signup')).toEqual({});
+        // Asked first on the log-in page, and made by the third body.
+        const jar: Record<string, string> = {};
+        expect(await tried('logs-named-person-2', 'logs-named-2@field.example', '/login', jar)).toMatchObject({
+          ending: 'can-create-account',
+        });
+        expect(await ask(providerSignIn, jar, { create: true })).toEqual({});
+        // A sign-up the check refuses, and one whose rule rejects.
+        expect(await tried('logs-named-person-3', 'logs-named-refused@field.example', '/signup')).toEqual({
+          error: expect.any(String),
+        });
+        expect(await tried('logs-named-person-4', 'logs-named-raised@field.example', '/signup')).toMatchObject({
+          ending: 'no-account',
+        });
+      });
+
+      // The name was in hand on these roads: the two accounts that were made carry it.
+      for (const address of ['logs-named-1@field.example', 'logs-named-2@field.example']) {
+        expect((await getDbAsSystem().get(tables.User, { email: address }))?.name).toBe('Zofia Quill');
+      }
+      // And the roads wrote their lines, none of which carries the name or anything else of its field.
+      expect(log.linesContaining('Sign-in refused').lines.length).toBeGreaterThan(0);
+      expect(log.linesContaining('Sign-in failed').lines.length).toBeGreaterThan(0);
+      for (const never of ['Zofia', 'Quill', 'firstName', 'logs-named-in-the-field']) {
+        expect(log.text).not.toContain(never);
+      }
+    } finally {
+      PlayedSignInCompany.stop();
+      // The keys this case's company was played with are let go, for the case that plays the company next.
+      (IdTokenVerifier as unknown as { KEY_SETS: Map<string, unknown> }).KEY_SETS.clear();
       cache['@proteinjs/user-server/EnabledSignInMethods'] = [];
       cache['@proteinjs/user-server/DefaultSignupGuard'] = [];
       cache['@proteinjs/user-server/DefaultInviteConfigFactory'] = inviteRule;
