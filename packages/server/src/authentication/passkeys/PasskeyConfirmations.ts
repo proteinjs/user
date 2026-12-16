@@ -38,9 +38,10 @@ export type PasswordVerdict = 'right' | 'wrong' | 'limit';
  * confirmation an act on an account's own sign-in asks before it runs: adding a passkey, removing
  * one, an admin's reset of another person's, and the deletion of the account. The proof is one of
  * the account's own passkeys or, for an account that need not use a passkey, before it adds a
- * passkey, removes one or deletes the account, the account's password, or, before it deletes the
- * account, a sign-in with a company the account is joined to. Which of them it was handed, and
- * whether the account may give it, is said here and nowhere else.
+ * passkey, removes one or deletes the account, the account's password, or a sign-in with a
+ * company the account is joined to: before it deletes the account where it holds a password, and
+ * before any of the three where it holds none. Which of them it was handed, and whether the
+ * account may give it, is said here and nowhere else.
  *
  * WHICH PROOFS AN ACCOUNT MAY GIVE FOR AN ACT is one answer (`proofs`). A signed-in page is
  * handed it for its own account (`PasskeysService.list`), and every refusal here asks it: a
@@ -98,9 +99,13 @@ export class PasskeyConfirmations {
    */
   static readonly WRONG_PASSWORD = 'Password incorrect';
 
-  /** The acts the account's password is a proof of, for an account that may give it. */
+  /**
+   * The acts of a person on their own account: what the account's password is a proof of, for an
+   * account that may give it, and what a sign-in with a company is a proof of, for an account
+   * that holds no password.
+   */
   private static readonly PASSWORD_ACTS: readonly string[] = ['add', 'remove', 'delete'];
-  /** The one act a sign-in with a company is a proof of, for an account that may give it. */
+  /** The one act a sign-in with a company is a proof of, for an account that holds a password. */
   private static readonly PROVIDER_ACT = 'delete';
   /** What a refusal's line names a change of the password by. */
   private static readonly PASSWORD_CHANGE = 'change-password';
@@ -199,10 +204,15 @@ export class PasskeyConfirmations {
    * - A passkey, where the account holds one.
    * - Its password, for an add, a removal and a deletion, where the account need not use a
    *   passkey (`SecondFactorGate.mustUse`) and holds a password.
-   * - A sign-in with a company, for a deletion alone, where the account need not use a passkey,
-   *   is tied to that company (`LinkedIdentities.providersOf`), and the company may confirm a
-   *   deletion here (`SignInMethods.providersConfirmingDeletion`: it is on, the product says so,
-   *   and its description names where it takes its tokens back).
+   * - A sign-in with a company, where the account need not use a passkey and is tied to that
+   *   company (`LinkedIdentities.providersOf`), by whether the account holds a password
+   *   (`PasswordHasher.isSet`):
+   *   - an account that holds one, for a deletion alone, and only a company that may confirm such
+   *     a deletion here (`SignInMethods.providersConfirmingDeletion`: it is on, the product says
+   *     it confirms here, and its description names where it takes its tokens back);
+   *   - an account that holds none, for an add, a removal and a deletion, and every company that
+   *     may confirm here (`SignInMethods.providersConfirming`: it is on, and the product says it
+   *     confirms here).
    * `held` is how many passkeys the account has, where the caller has read them; they are counted
    * here otherwise.
    */
@@ -306,22 +316,37 @@ export class PasskeyConfirmations {
 
   /**
    * The companies whose sign-in `account` may give as the proof of `act`: the part of `proofs`
-   * that names a company, in the library's order. None for any act but a deletion, and none for
-   * an account that must use a passkey. The account's ties are read only where a company may
-   * confirm a deletion here at all.
+   * that names a company, in the library's order. None for an account that must use a passkey.
+   * An account that holds a password may give one for a deletion alone, and only a company that
+   * may confirm such a deletion here. An account that holds none may give one for each act its
+   * password would confirm if it held one, and every company that may confirm here. The account's
+   * ties are read only where a company may confirm the act here at all.
    */
   private async providersFor(account: ConfirmingAccount, act: string): Promise<SignInProviderKey[]> {
-    if (act !== PasskeyConfirmations.PROVIDER_ACT || this.gate.mustUse(account)) {
+    if (this.gate.mustUse(account)) {
       return [];
     }
 
-    const here = await this.methods.providersConfirmingDeletion();
+    const here = await this.providersConfirming(act, this.holdsPassword(account));
     if (here.length === 0) {
       return [];
     }
 
     const tiedTo = await this.ties.providersOf(account.id);
     return here.filter((provider) => tiedTo.includes(provider));
+  }
+
+  /**
+   * The companies that may confirm `act` here for an account that holds a password
+   * (`holdsPassword`) or holds none, whatever the account is tied to: the product's answer, read
+   * through its two narrow readers (`SignInMethods`).
+   */
+  private async providersConfirming(act: string, holdsPassword: boolean): Promise<SignInProviderKey[]> {
+    if (holdsPassword) {
+      return act === PasskeyConfirmations.PROVIDER_ACT ? await this.methods.providersConfirmingDeletion() : [];
+    }
+
+    return PasskeyConfirmations.PASSWORD_ACTS.includes(act) ? await this.methods.providersConfirming() : [];
   }
 
   /**

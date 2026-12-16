@@ -32,7 +32,9 @@ export type PasskeyView = {
  * The proofs an account may give that the person at its session is its own, for one act: one of
  * the account's own passkeys (`passkey`), its password (`password`), and a sign-in with a company
  * the account is joined to (`providers`: the keys of the companies it may give, in the library's
- * order, and none where it may give no company).
+ * order, and none where it may give no company). An account that holds no password may give a
+ * company for an add, a removal and the deletion of the account; an account that holds one, for
+ * the deletion alone.
  */
 export type AccountProofs = { passkey: boolean; password: boolean; providers: SignInProviderKey[] };
 
@@ -128,6 +130,11 @@ export type PasskeyAddOccasion = 'promptAfterLogin';
  * passkey and nothing else: it is refused a password whatever was typed, and so is an account
  * that holds no password.
  *
+ * AN ACCOUNT THAT HOLDS NO PASSWORD and need not use a passkey may also confirm an add or a
+ * removal by signing in again with a company it is joined to, where the product says that
+ * company confirms here: the confirmation that sign-in earned (`ProviderConfirmation`) is handed
+ * with the act itself, as a password is.
+ *
  * WHICH PROOFS AN ACCOUNT MAY GIVE is the server's alone to say, and `list().proofs` says it for
  * the caller's own account, act by act: for an add, a removal, the deletion of the account
  * (`AccountDeletionService`) and a reset of another person's passkeys (`PasskeyAdminService`).
@@ -156,14 +163,15 @@ export interface PasskeysService extends Service {
   /**
    * Begin adding a passkey: the step the device's sheet answers by creating one. An account that
    * must use a passkey needs a confirmation made for `{ act: 'add' }` when it already has one. An
-   * account that need not use one needs that confirmation or its password for every add, its
-   * first too. Refused for an account that may not add one (`list().mayAdd`).
+   * account that need not use one needs a proof its list names for an add (`list().proofs.add`),
+   * for every add, its first too: that confirmation, its password, or the confirmation a sign-in
+   * with a company earned. Refused for an account that may not add one (`list().mayAdd`).
    *
    * `occasion` says what begins the add (`PasskeyAddOccasion`). It only narrows the step's
    * options and confirms nothing.
    */
   beginAdd(
-    confirmation?: PasskeyConfirmation | PasswordConfirmation,
+    confirmation?: PasskeyConfirmation | PasswordConfirmation | ProviderConfirmation,
     occasion?: PasskeyAddOccasion
   ): Promise<PasskeyAddStep>;
   /** Finish adding: `token` is the add step's, `registration` the device's answer. Resolves to the new passkey. */
@@ -172,10 +180,11 @@ export interface PasskeysService extends Service {
   rename(id: string, name: string): Promise<void>;
   /**
    * Remove one of the caller's passkeys, with a confirmation made for removing exactly that one
-   * or, for an account that need not use a passkey, with its password. The last passkey of an
-   * account that must use one is refused, and so is the last passkey of an account that holds no
-   * password and is tied to no company. Every OTHER session of the account ends; the one that
-   * removed it stays.
+   * or, for an account that need not use a passkey, with another proof its list names for a
+   * removal (`list().proofs.remove`): its password, or the confirmation a sign-in with a company
+   * earned. The last passkey of an account that must use one is refused, and so is the last
+   * passkey of an account that holds no password and is tied to no company. Every OTHER session
+   * of the account ends; the one that removed it stays.
    */
-  remove(id: string, confirmation: PasskeyConfirmation | PasswordConfirmation): Promise<void>;
+  remove(id: string, confirmation: PasskeyConfirmation | PasswordConfirmation | ProviderConfirmation): Promise<void>;
 }

@@ -260,9 +260,11 @@ type FollowedProof = { provider: SignInProviderKey; proved: ProvenIdentity; arri
  * (`PasskeyConfirmations.proofs`). A start that is not begun writes no row, sets no cookie and is
  * answered the ending `did-not-finish`. The try's row names the account, the act and the session
  * (`AuthChallenges.mintProviderTry`), and lives five minutes. Its landing may also be the one page
- * the product names for such a try (`EnabledSignInProviders.actReturnPage`). The callback is the
- * same callback: it reads no session and opens none. Each of the three requests is counted
- * against the client as every request here is, and no session opens to forgive one.
+ * the product names for such a try (`EnabledSignInProviders.actReturnPage`). The company's
+ * address for it carries what the company's description asks of such a try
+ * (`SignInProvider.confirmingAsk`). The callback is the same callback: it reads no session and
+ * opens none. Each of the three requests is counted against the client as every request here is,
+ * and no session opens to forgive one.
  *
  * ITS FINISH IS A ROAD OF ITS OWN (`confirmed`), told from a log-in's by the try's row alone,
  * never by anything of the request. It answers a confirmation only where the browser is signed
@@ -602,11 +604,15 @@ export class ProviderSignIn {
 
     const landing = ProviderSignIn.landingOf(body.landing, here.actReturnPage);
     const began = { userId: account.id, sessionId, act };
-    return this.begun(here, await this.challenges.mintProviderTry(here.key, landing, began, returnsToApp));
+    return this.begun(here, await this.challenges.mintProviderTry(here.key, landing, began, returnsToApp), true);
   }
 
-  /** A try that was begun: its token set as a cookie, and the company's address for it answered. */
-  private begun(here: SignInProviderHere, attempt: MintedProviderTry): ProviderSignInBegun {
+  /**
+   * A try that was begun: its token set as a cookie, and the company's address for it answered.
+   * `toConfirmAnAct` says the try is to confirm an act of a signed-in person, which the company's
+   * description is told as it builds the address.
+   */
+  private begun(here: SignInProviderHere, attempt: MintedProviderTry, toConfirmAnAct = false): ProviderSignInBegun {
     this.cookie(ProviderSignIn.TRY_COOKIE, routes.providerSignIn.path, {
       value: attempt.token,
       expiresAt: attempt.expiresAt,
@@ -618,6 +624,7 @@ export class ProviderSignIn {
         carriedValue: attempt.carried,
         nonce: attempt.nonce,
         codeVerifier: attempt.codeVerifier,
+        ...(toConfirmAnAct ? { confirmsAnAct: true as const } : {}),
       }),
     };
   }
