@@ -3,6 +3,7 @@ import { getDbAsSystem } from '@proteinjs/db';
 import { Logger } from '@proteinjs/logger';
 import { Session } from '@proteinjs/server-api';
 import {
+  PROVIDER_APP_RETURN_MEMBER,
   PROVIDER_RETURN_MARK,
   ProviderConfirmedAct,
   ProviderSignInBegun,
@@ -104,7 +105,8 @@ type FollowedProof = { provider: SignInProviderKey; proved: ProvenIdentity; arri
  * THE FINISH, `POST /user/provider-sign-in` with an empty body, which the page posts when it
  * comes back with the mark. The try is claimed only where both cookies are presented and both
  * name it (`AuthChallenges.claimProviderTry`): nothing of the request's body is read for it. So a
- * session opens only in a browser that both began the try and carried the company's answer. What
+ * session opens only in a browser that both began the try and carried the company's answer. (A
+ * try that returns to the product's own app is finished another way, said further down.) What
  * the answer proved then goes to ONE place (`completed`): the joining rules say which account the
  * sign-in reaches (`AccountLinking`), and the one end of every sign-in opens the session
  * (`SignInCompletion.signIn`). The finish is answered `{}` once a session stands, `{ ending }` (a
@@ -217,6 +219,40 @@ type FollowedProof = { provider: SignInProviderKey; proved: ProvenIdentity; arri
  * sheet and a try that goes to the company's page are rows of two kinds, each claimed by its own
  * method alone: neither is ever finished in the other's way.
  *
+ * A SIGN-IN THAT RETURNS TO THE PRODUCT'S OWN APP. A page that runs inside the product's own app
+ * cannot take a person to the company's page itself: the app opens the company's address in a
+ * window of the device's own, which keeps other cookies than the page does. So the browser that
+ * began such a try never carries the company's answer, and the try is finished another way. It
+ * runs only where the product says its pages also run inside an app of its own
+ * (`EnabledSignInProviders.appReturn`).
+ * - ITS START is the start, with one more member of its body, `app`, read as a plain yes, behind
+ *   the start's own questions in their order. The try's row holds that it returns to an app
+ *   (`AuthChallenges.mintProviderTry`). Nothing else of a body says where a try returns: a
+ *   scheme, a form or an address in it is not read.
+ * - THE CALLBACK is the same callback, to its last step. For such a row it sets NO cookie, and
+ *   sends the window to ONE address, written whole (`toTheApp`): this site's declared origin, the
+ *   door's own fixed path (`routes.providerAppReturn`), and the try's second one-time value as
+ *   the one member of its query (`PROVIDER_APP_RETURN_MEMBER`). It carries no landing, no
+ *   company, no code and nothing of the answer. The device hands that address to the app that
+ *   opened the window. Where the product handed its app's scheme, the address is that scheme with
+ *   the same path and member after it. Which of the two it is, is the product's own answer, never
+ *   anything of a request.
+ * - THE DOOR'S OWN FIXED ADDRESS is no page. A browser that loads it is answered ONE FIXED THING,
+ *   whatever the request carries and whatever is on (`appReturn`): a 303 with no body to the
+ *   log-in page with no mark, never stored, that names no referrer. Nothing of the request is
+ *   read, no line is written and nothing is counted.
+ * - ITS FINISH is the finish, with one member of its body, `handed`: the value the app took from
+ *   the window's own result. The finish presents ONE value to the claim: the body's member where
+ *   the body carries one, else the answer's cookie; never both, and never one after the other.
+ *   The try's token is the cookie's, as for every try. The two roads are then told apart by the
+ *   claimed row alone: a row that returns to an app opens only where the value came in the body,
+ *   and any other row only where it came in the cookie. Any other pair opens nothing: the try is
+ *   spent, its one line, and the ending of a try that did not finish. What follows is what
+ *   follows every finish, the road of a try that is to confirm an act among it.
+ * Where the product hands no return to an app, the start's member and the finish's member are each
+ * answered 404, as a path that does not exist, with one line; and a try that was begun before
+ * sends its window to the log-in page with no mark, sets no cookie, and lapses.
+ *
  * A SIGN-IN THAT IS TO CONFIRM AN ACT of a signed-in person runs on the same three requests, and
  * logs nobody in. Its start carries a third member, `act`, and is answered only for a browser
  * that is signed in, for the session's own account and never one the body names, and only where
@@ -319,6 +355,8 @@ export class ProviderSignIn {
     noSheet: 'no sheet of the device is handed here',
     noSheetTry: 'the answer of a sheet finds no open try',
     noSignedAnswer: 'the answer of a sheet carries no signed answer',
+    noAppReturn: 'the product hands no return to an app',
+    otherRoad: 'the finish came by the other road than its try returns by',
   } as const;
 
   /**
@@ -445,7 +483,7 @@ export class ProviderSignIn {
       return;
     }
 
-    this.sent(await this.finish());
+    this.sent(await this.finish(body));
   }
 
   /**
@@ -462,6 +500,23 @@ export class ProviderSignIn {
       // A 303, so the browser asks for the page with a GET whichever way it arrived here; no body; never stored.
       this.response.status(303).set('Cache-Control', 'no-store').set('Location', sendTo).end();
     }
+  }
+
+  /**
+   * `GET /user/provider-app-return`: what the door's own fixed address answers a browser that
+   * loads it as a page. ONE FIXED THING, whatever the request carries and whatever is on: a 303
+   * with no body to the log-in page with no mark, never stored, that names no referrer. It is
+   * handed the response alone, so nothing of a request can be read here; it writes no line and
+   * counts nothing. The answer is ended with nothing written: an answer that has no body has no
+   * type, so what a server writes over the headers of a document leaves this one's as they are.
+   */
+  static appReturn(response: any): void {
+    response
+      .status(303)
+      .set('Cache-Control', 'no-store')
+      .set('Referrer-Policy', 'no-referrer')
+      .set('Location', ProviderSignIn.LOG_IN_PAGE)
+      .end();
   }
 
   /**
@@ -492,8 +547,17 @@ export class ProviderSignIn {
     if (body.sheet === true) {
       return await this.sheetBegun(here, body.landing);
     }
+    // A start that asks to return to the product's own app says so the same way. Where the product
+    // hands no such return, the road does not exist: nothing is begun.
+    const returnsToApp = body.app === true;
+    if (returnsToApp && !(await this.appReturnHanded({ provider: here.key }))) {
+      return ProviderSignIn.NOT_THERE;
+    }
 
-    return this.begun(here, await this.challenges.mintProviderTry(here.key, ProviderSignIn.landingOf(body.landing)));
+    return this.begun(
+      here,
+      await this.challenges.mintProviderTry(here.key, ProviderSignIn.landingOf(body.landing), undefined, returnsToApp)
+    );
   }
 
   /**
@@ -501,9 +565,13 @@ export class ProviderSignIn {
    * counted against the client as every start is. It is begun only for an account that is signed
    * in, the session's own and never one the body names, and only where the confirmations' one
    * owner says that account may give the company for the act. A start that is not begun writes no
-   * row and sets no cookie: its one line, and the ending of a try that did not finish.
+   * row and sets no cookie: its one line, and the ending of a try that did not finish. Such a try
+   * returns to the product's own app as every try does, by the same one member of the body and
+   * behind these questions: where the product hands no such return, nothing is begun.
    */
-  private async startToConfirm(body: Record<string, unknown>): Promise<ProviderSignInBegun> {
+  private async startToConfirm(
+    body: Record<string, unknown>
+  ): Promise<ProviderSignInBegun | typeof ProviderSignIn.NOT_THERE> {
     if (await this.throttled()) {
       return { error: SignInThrottle.ANSWER };
     }
@@ -527,11 +595,14 @@ export class ProviderSignIn {
       return { ending: 'did-not-finish' };
     }
 
+    const returnsToApp = body.app === true;
+    if (returnsToApp && !(await this.appReturnHanded({ provider: here.key, account }))) {
+      return ProviderSignIn.NOT_THERE;
+    }
+
     const landing = ProviderSignIn.landingOf(body.landing, here.actReturnPage);
-    return this.begun(
-      here,
-      await this.challenges.mintProviderTry(here.key, landing, { userId: account.id, sessionId, act })
-    );
+    const began = { userId: account.id, sessionId, act };
+    return this.begun(here, await this.challenges.mintProviderTry(here.key, landing, began, returnsToApp));
   }
 
   /** A try that was begun: its token set as a cookie, and the company's address for it answered. */
@@ -580,20 +651,42 @@ export class ProviderSignIn {
     };
   }
 
-  /** The finish: the try the two cookies name is claimed, and what its answer proved is completed. */
-  private async finish(): Promise<ProviderSignInFinished> {
+  /**
+   * The finish: the try is claimed, and what its answer proved is completed. The try's token is
+   * its cookie's. ONE second value is presented to the claim: the member `handed` of the body
+   * where the body carries one, which is how a try that returns to the product's own app is
+   * finished; else the answer's cookie. Never both, and never one after the other. Which of the
+   * two roads a try is finished by is then the claimed row's alone to say: a row that returns to an
+   * app is finished only by a value that came in the body, and any other row only by one that came
+   * in the cookie. Any other pair has spent the try and opens nothing: its one line, and the
+   * ending of a try that did not finish.
+   */
+  private async finish(body: unknown): Promise<ProviderSignInFinished | typeof ProviderSignIn.NOT_THERE> {
     // One finish a try: both cookies go with the request that presents them, whatever follows.
     const token = this.request.cookies?.[ProviderSignIn.TRY_COOKIE];
-    const second = this.request.cookies?.[ProviderSignIn.ANSWER_COOKIE];
+    const inTheBody = typeof body === 'object' && body !== null && 'handed' in body;
+    const second = inTheBody
+      ? (body as Record<string, unknown>).handed
+      : this.request.cookies?.[ProviderSignIn.ANSWER_COOKIE];
     this.cookie(ProviderSignIn.TRY_COOKIE, routes.providerSignIn.path);
     this.cookie(ProviderSignIn.ANSWER_COOKIE, routes.providerSignIn.path);
     if (await this.throttled()) {
       return { error: SignInThrottle.ANSWER };
     }
+    // Where the product hands no return to an app, the finish's member is a road that does not
+    // exist: nothing is claimed.
+    if (inTheBody && !(await this.appReturnHanded())) {
+      return ProviderSignIn.NOT_THERE;
+    }
 
     const claimed = await this.challenges.claimProviderTry(second, token);
     if (!claimed) {
       this.refused(ProviderSignIn.REFUSALS.nothingToClaim);
+      return { ending: 'did-not-finish' };
+    }
+    // The road is the row's alone: the claim has spent a try that was presented by the other one.
+    if ((claimed.returnsToApp === true) !== inTheBody) {
+      this.refused(ProviderSignIn.REFUSALS.otherRoad, { provider: claimed.provider });
       return { ending: 'did-not-finish' };
     }
     // A try that was to confirm an act goes a road of its own, told from any other by its row alone.
@@ -1101,7 +1194,9 @@ export class ProviderSignIn {
   /**
    * The callback's work: resolves to the address the browser is sent on to. Until a try is taken
    * nothing is written and no cookie is set. Once one is, this browser is handed the second value
-   * and sent back to the page the try began on, whatever the answer came to.
+   * and sent back to the page the try began on, whatever the answer came to. For a try that
+   * returns to the product's own app, the browser is the window that app opened: it is handed no
+   * cookie, and is sent to the app's one address (`toTheApp`).
    */
   private async carriedBack(arrivedIn: ProviderAnswerForm): Promise<string> {
     const logInPage = ProviderSignIn.marked(ProviderSignIn.LOG_IN_PAGE);
@@ -1133,12 +1228,40 @@ export class ProviderSignIn {
     if (!(await this.challenges.keepProviderAnswer(answered.second, kept).catch(() => false))) {
       this.failed(ProviderSignIn.REFUSALS.notKept, { provider: answered.provider });
     }
+    // Which road a try returns by is its own row's to say, never anything of this request.
+    if (answered.returnsToApp) {
+      return await this.toTheApp(answered);
+    }
 
     this.cookie(ProviderSignIn.ANSWER_COOKIE, routes.providerSignIn.path, {
       value: answered.second,
       expiresAt: answered.expiresAt,
     });
     return ProviderSignIn.marked(answered.landing);
+  }
+
+  /**
+   * WHERE THE WINDOW OF A TRY THAT RETURNS TO THE PRODUCT'S OWN APP IS SENT, once the try's answer
+   * was taken and kept: ONE address, written whole, with the try's second one-time value as the
+   * one member of its query (`PROVIDER_APP_RETURN_MEMBER`) and nothing else. It carries no
+   * landing, no company, no code and nothing of the answer, and no cookie is set for such a try.
+   * The address is this site's declared origin with the door's own fixed path
+   * (`routes.providerAppReturn`), which the device hands to the app that opened the window; or,
+   * where the product handed its app's scheme, that scheme with the same path after it. Which of
+   * the two is the product's own answer (`SignInMethods.appReturn`).
+   *
+   * Where the product no longer hands a return to an app, no value leaves here: the window is sent
+   * to the log-in page with no mark, the try's one line is written, and the try lapses.
+   */
+  private async toTheApp(answered: AnsweredProviderTry): Promise<string> {
+    const appReturn = await this.methods.appReturn();
+    if (!appReturn) {
+      this.refused(ProviderSignIn.REFUSALS.noAppReturn, { provider: answered.provider });
+      return ProviderSignIn.LOG_IN_PAGE;
+    }
+
+    const from = appReturn.scheme ? `${appReturn.scheme}:/` : appReturn.siteOrigin;
+    return `${from}${routes.providerAppReturn.path}?${PROVIDER_APP_RETURN_MEMBER}=${answered.second}`;
   }
 
   /**
@@ -1316,6 +1439,20 @@ export class ProviderSignIn {
   /** Whether the product has any company on here. It reads nothing of the request. */
   private async anyCompanyOn(): Promise<boolean> {
     return (await this.methods.providerKeys()).length > 0;
+  }
+
+  /**
+   * Whether the product hands a return to an app of its own. Where it hands none, a body that asked
+   * for that road asked for one that does not exist: its one line is written here, and `about` is
+   * what the line names. It reads nothing of the request.
+   */
+  private async appReturnHanded(about: RefusedTry = {}): Promise<boolean> {
+    if (await this.methods.appReturn()) {
+      return true;
+    }
+
+    this.refused(ProviderSignIn.REFUSALS.noAppReturn, about);
+    return false;
   }
 
   /**

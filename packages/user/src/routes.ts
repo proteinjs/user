@@ -37,6 +37,12 @@ export const routes: { [name: string]: { path: string; method: 'get' | 'post' | 
    * gave one, the two parts of the person's name (`{ first, last }`). It is answered as a finish is.
    * A start that names an act begins no such sign-in. Where the product hands no sheet for the
    * company, both are answered 404.
+   *
+   * A page that runs inside the product's own app, which opens the company's address in a window of
+   * the device's own, may begin with one more member, `app: true`, with an act or without. Once the
+   * company has answered, that window is sent to `routes.providerAppReturn` in place of the page,
+   * and the page finishes with `{ handed }` in place of the empty body: the value the app took from
+   * that window's own result. Where the product hands no return to an app, both are answered 404.
    */
   providerSignIn: { path: '/user/provider-sign-in', method: 'post' },
   /**
@@ -44,11 +50,21 @@ export const routes: { [name: string]: { path: string; method: 'get' | 'post' | 
    * src/routes/providerCallback.ts): by POST for a company that answers with a posted form, and by
    * GET at the same path (`providerCallbackByQuery`) for one that answers in the address. It opens
    * no session and answers with no page of its own: the browser is sent on, to the page the
-   * sign-in began on with `PROVIDER_RETURN_MARK` in its query, or to the log-in page.
+   * sign-in began on with `PROVIDER_RETURN_MARK` in its query, or to the log-in page; or, for a
+   * sign-in that began inside the product's own app, to `providerAppReturn`.
    */
   providerCallback: { path: '/user/provider-callback', method: 'post' },
   /** `providerCallback`, for a company that answers in the address: the same path, by GET. */
   providerCallbackByQuery: { path: '/user/provider-callback', method: 'get' },
+  /**
+   * The one address a sign-in that began inside the product's own app returns to (user-server
+   * src/routes/providerCallback.ts). `providerCallback` sends the window the app opened here, at
+   * this site's declared origin, with the sign-in's second one-time value as the one member of the
+   * query (`PROVIDER_APP_RETURN_MEMBER`), and the device hands that load to the app. A browser
+   * that loads the address as a page is answered one fixed thing, whatever the address carries and
+   * whatever is on: it is sent on to the log-in page, and nothing of the request is read.
+   */
+  providerAppReturn: { path: '/user/provider-app-return', method: 'get' },
   signup: { path: '/user/signup', method: 'post' },
   initiatePasswordReset: { path: '/user/initiate-password-reset', method: 'post' },
   executePasswordReset: { path: '/user/execute-password-reset', method: 'post' },
@@ -87,6 +103,14 @@ export type VerifyEmailState = 'confirmed' | 'logInFirst' | 'expired' | 'invalid
  * nothing. The page takes it off its address before it finishes.
  */
 export const PROVIDER_RETURN_MARK = 'provider-return';
+
+/**
+ * The one member of the address a sign-in returns to the product's own app by
+ * (`routes.providerAppReturn`): the key of the query that carries the sign-in's second one-time
+ * value. The app takes the value from the result of the window it opened and hands it to the
+ * page, which posts it as the finish's one member, `handed`. No page reads it from an address.
+ */
+export const PROVIDER_APP_RETURN_MEMBER = 'return_token';
 
 /**
  * Avatar-photo URL contract (server route: user-server src/routes/avatar.ts): the path is stable

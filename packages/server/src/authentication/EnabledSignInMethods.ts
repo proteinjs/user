@@ -101,6 +101,30 @@ export type EnabledSignInProviders = {
    * page, and such a sign-in then returns to the log-in page.
    */
   actReturnPage?: string;
+  /**
+   * Only where the product's pages also run inside an app of its own, which opens a company's
+   * address in a window of the device's own: that a sign-in begun there may return to that app. A
+   * company's answer then sends that window to one address of this site, `siteAddress` with a
+   * fixed path of the library's own, which the device hands to the app. It is the deployment's
+   * own, declared and never read from a request. With none handed, no sign-in returns to an app.
+   *
+   * `scheme` is the app's own scheme. Where one is handed, in a scheme's own shape, the return is
+   * written under that scheme in place of this site's address: for a development build of the
+   * app, which cannot be handed an address of this site. A product hands one there and nowhere
+   * else, and a scheme in any other shape is not taken.
+   */
+  appReturn?: { scheme?: string };
+};
+
+/**
+ * Where a sign-in that began inside the product's own app returns to, as the library takes what
+ * the product handed.
+ */
+export type SignInAppReturn = {
+  /** This site's own origin, from the address the product declared (scheme, host, port; no trailing slash). */
+  siteOrigin: string;
+  /** The app's own scheme: present only where the product handed one in a scheme's own shape. */
+  scheme?: string;
 };
 
 /**
@@ -174,11 +198,14 @@ export interface EnabledSignInMethods extends Loadable {
  * is told; the keys of the companies that have a sheet of the device's own here
  * (`providersWithSheet`); and what a sign-in at one company is made with (`provider`), which is
  * asked where such a sign-in is made and nowhere else. So what writes a page never holds a
- * client's secret or its signing key.
+ * client's secret or its signing key. One reader more names no company at all: where a sign-in
+ * that began inside the product's own app returns to (`appReturn`).
  */
 export class SignInMethods {
   /** The hosts that are this machine itself, as an address names them. */
   private static readonly LOOPBACK_HOSTS = ['localhost', '127.0.0.1', '[::1]'];
+  /** A scheme's own shape (RFC 3986, section 3.1): a letter, then letters, digits, `+`, `-` and `.`. */
+  private static readonly SCHEME_SHAPE = /^[A-Za-z][A-Za-z0-9+.-]*$/;
   private static readonly LOGGER = new Logger({ name: 'signInMethods' });
   /** The companies said to be off for the kind of client handed, so that each is said once while it stays so. */
   private static readonly SAID_OFF = new Set<SignInProviderKey>();
@@ -228,6 +255,27 @@ export class SignInMethods {
   }
 
   /**
+   * Where a sign-in that began inside the product's own app returns to, or undefined where none
+   * returns to an app: where the product did not say that its pages also run inside an app of its
+   * own (`EnabledSignInProviders.appReturn`), and where this site's own address is not taken. It
+   * answers this site's origin and, where the product handed one in a scheme's own shape, the
+   * app's scheme. It names no company and holds nothing of a client.
+   */
+  async appReturn(): Promise<SignInAppReturn | undefined> {
+    const { answered, siteOrigin } = await SignInMethods.answered();
+    const handed: unknown = answered?.appReturn;
+    if (siteOrigin === undefined || typeof handed !== 'object' || handed === null) {
+      return undefined;
+    }
+
+    const { scheme } = handed as { scheme?: unknown };
+    return {
+      siteOrigin,
+      ...(typeof scheme === 'string' && SignInMethods.SCHEME_SHAPE.test(scheme) ? { scheme } : {}),
+    };
+  }
+
+  /**
    * The companies that are on, as the library takes the product's answer, in ONE place:
    * - only a company the library knows, in the library's order;
    * - no company where this site's own address is not taken (`siteOrigin`);
@@ -242,9 +290,7 @@ export class SignInMethods {
    *   texts (`sheetOf`).
    */
   private async providersOn(): Promise<SignInProviderHere[]> {
-    const registered = SignInMethods.registered();
-    const answered = registered?.providers ? await registered.providers() : undefined;
-    const siteOrigin = answered ? SignInMethods.siteOrigin(answered.siteAddress) : undefined;
+    const { answered, siteOrigin } = await SignInMethods.answered();
     if (!answered || siteOrigin === undefined) {
       return [];
     }
@@ -277,6 +323,17 @@ export class SignInMethods {
   /** The product's registration, or undefined when it made none. */
   private static registered(): EnabledSignInMethods | undefined {
     return SourceRepository.get().object<EnabledSignInMethods>('@proteinjs/user-server/EnabledSignInMethods');
+  }
+
+  /**
+   * The product's answer of which companies are on, where it gave one, and this site's own origin,
+   * where the address that answer declares is taken (`siteOrigin`): asked in ONE place by every
+   * reader of the answer.
+   */
+  private static async answered(): Promise<{ answered?: EnabledSignInProviders; siteOrigin?: string }> {
+    const registered = SignInMethods.registered();
+    const answered = registered?.providers ? await registered.providers() : undefined;
+    return answered ? { answered, siteOrigin: SignInMethods.siteOrigin(answered.siteAddress) } : {};
   }
 
   /**

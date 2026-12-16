@@ -6,6 +6,7 @@ import { SourceRepository } from '@proteinjs/reflection';
 import { Route, Session } from '@proteinjs/server-api';
 import {
   KEPT_FOR_LOG_IN_SHOWN_HEADER,
+  PROVIDER_APP_RETURN_MEMBER,
   PROVIDER_RETURN_MARK,
   User,
   UserAuth,
@@ -17,7 +18,7 @@ import {
 } from '@proteinjs/user';
 import { login } from '../src/routes/login';
 import { passkeyLogin } from '../src/routes/passkeyLogin';
-import { providerCallback, providerCallbackByQuery } from '../src/routes/providerCallback';
+import { providerAppReturn, providerCallback, providerCallbackByQuery } from '../src/routes/providerCallback';
 import { providerSignIn } from '../src/routes/providerSignIn';
 import { SignInCompletion } from '../src/authentication/SignInCompletion';
 import { BlankCredentials } from '../src/authentication/BlankCredentials';
@@ -131,6 +132,15 @@ const testEnv = new UserServerTestEnvironment();
  * signs the person in or makes an account as every sign-in with a company does; and each answer
  * that is refused, the roads a product did not hand, and that such a try and one that goes to the
  * company's page are never finished in each other's way.
+ *
+ * And, at the same routes and at the door's one more address, a sign-in that returns to the
+ * product's own app (the last five cases of that describe), where a product says its pages also
+ * run inside an app of its own: what its start writes, where the callback sends the window the
+ * app opened and with what, what the door's own address answers a browser that loads it, that the
+ * try is finished only by the page that holds its cookie together with the value the window was
+ * handed, that the two roads are never finished in each other's way, which address the product's
+ * own answer gives, what a product that hands no such return answers, and a try that is to
+ * confirm an act on the same road.
  */
 
 const WRONG = 'User name or password incorrect';
@@ -5669,6 +5679,452 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
           expect(await sheetsAsTheyStand()).toEqual(sheets);
         } finally {
           apple.sheet = undefined;
+        }
+      });
+    });
+
+    /** The one address a try returns to the product's own app by, at this site's declared origin, before its one member. */
+    const APP_RETURN = `${PlayedSignInCompany.SITE}${routes.providerAppReturn.path}`;
+    /**
+     * Run with the product saying that its pages also run inside an app of its own. `said` is what
+     * it says of that app: its scheme, where it hands one. What it said is taken back after.
+     */
+    const whereTheAppIsHanded = async (said: { scheme?: unknown }, run: () => Promise<void>) => {
+      PlayedSignInCompany.appReturn = said;
+      try {
+        await run();
+      } finally {
+        PlayedSignInCompany.appReturn = undefined;
+      }
+    };
+    /**
+     * The start of a try that returns to the app: the tap of a company's button on a page that runs
+     * inside the product's own app. `says` is what the body says beside its three members.
+     */
+    const beginInTheApp = async (
+      ip: string,
+      company: PlayedSignInCompany,
+      landing: unknown = LOG_IN,
+      says: Record<string, unknown> = {}
+    ) => {
+      const jar: CookieJar = {};
+      const body = { provider: company.provider, landing, app: true, ...says };
+      const begun = await post(ip, body, jar, {}, providerSignIn);
+      return { jar, begun, address: begun.sent?.address as string };
+    };
+    /**
+     * The company's answer for `claims` carried back by the window the app opened, which holds no
+     * cookie of the page's: what the callback answered, the window's cookies after it, the address
+     * the window was sent to, and the value of that address's one member, if it carries one.
+     */
+    const backInTheWindow = async (
+      ip: string,
+      company: PlayedSignInCompany,
+      address: string,
+      claims: Record<string, unknown>,
+      beside: Record<string, unknown> = {}
+    ) => {
+      const windowsJar: CookieJar = {};
+      const answer = { ...(await company.sendsBack(address, claims)), ...beside };
+      const back = await carryBack(ip, company, answer, windowsJar);
+      const sentTo = back.headers.location;
+      const value = new URL(sentTo, PlayedSignInCompany.SITE).searchParams.get(PROVIDER_APP_RETURN_MEMBER);
+      return { back, windowsJar, sentTo, value: value as string };
+    };
+    /**
+     * The finish of a try that returns to the app: what the page posts once the app has handed it
+     * the value from the window's own result. `beside` is what the body says beside that value.
+     */
+    const finishInTheApp = async (ip: string, jar: CookieJar, handed: unknown, beside: Record<string, unknown> = {}) =>
+      await post(ip, { handed, ...beside }, jar, {}, providerSignIn);
+    /** The rows of tries whose row says that the try returns to an app, among the ones `known` does not name. */
+    const newTries = async (known: string[]) => (await tryRows()).filter((made) => !known.includes(made.id));
+
+    it('a person who taps a company’s button on a page that runs inside the product’s own app, which opens the company’s address in a window of the device’s own, comes back signed in: the start is told by one member read as a plain yes, and its row holds that the try returns to an app; the callback sets no cookie in the window and sends it to one address, this site’s declared origin with the door’s own path and the try’s second value as its one member, and nothing else; a browser that loads that address is answered one fixed thing, whatever it carries and whatever is on, with nothing read, written or counted; the try is finished only by the page that holds the try’s own cookie together with the value the window was handed, once; and a person with no account is asked first there as on any page, with what is kept set by that finish', async () => {
+      await whereTheAppIsHanded({}, async () => {
+        const nora = await account('door-app-nora@field.example');
+        const claims = (sub: string) => google.person(sub, { email: nora.email, proven: true });
+        const known = (await tryRows()).map((row) => row.id);
+
+        // THE START answers the company's address, as every start does, and sets the try's one
+        // cookie. Its row holds that the try returns to an app.
+        const { jar, begun, address } = await beginInTheApp('198.20.70.1', google);
+        expect(Object.keys(begun.sent)).toEqual(['address']);
+        const asked = new URL(address);
+        expect(`${asked.origin}${asked.pathname}`).toBe(google.addresses.authorization);
+        expect(asked.searchParams.get('redirect_uri')).toBe(
+          `${PlayedSignInCompany.SITE}${routes.providerCallback.path}`
+        );
+        expect(begun.cookies.map((cookie) => cookie.act)).toEqual(['set']);
+        const [row, ...others] = await newTries(known);
+        expect(others).toEqual([]);
+        expect(row.kind).toBe('provider_sign_in');
+        expect(row.payload).toMatchObject({ provider: 'google', landing: LOG_IN, returnsToApp: true });
+        // Anything but a plain yes asks for no return to an app: the row says nothing of one.
+        for (const said of ['true', 1, { yes: true }, undefined]) {
+          const before = (await tryRows()).map((made) => made.id);
+          await beginInTheApp('198.20.70.2', google, LOG_IN, { app: said });
+          const [made] = await newTries(before);
+          expect([said, 'returnsToApp' in (made.payload as object)]).toEqual([said, false]);
+        }
+
+        // THE CALLBACK, in the window: no cookie is set there, and the window is sent to the one
+        // address, which carries the try's second value as its one member and nothing else.
+        const { back, windowsJar, sentTo, value } = await backInTheWindow(
+          '198.20.70.1',
+          google,
+          address,
+          claims('door-app-person-1')
+        );
+        expect(value).toMatch(/^[0-9a-f]{64}$/);
+        sentOn(back, `${APP_RETURN}?${PROVIDER_APP_RETURN_MEMBER}=${value}`);
+        expect(back.cookies).toEqual([]);
+        expect(windowsJar).toEqual({});
+        const answered = await getDbAsSystem().get(tables.AuthChallenge, { id: row.id });
+        expect(answered.kind).toBe('provider_sign_in_answered');
+        expect(answered.tokenHash).toBe(digestOf(value));
+        expect(answered.payload).toMatchObject({ landing: LOG_IN, returnsToApp: true });
+
+        // THE DOOR'S OWN ADDRESS, loaded as a page by a browser: one fixed answer, whatever the
+        // address and the browser carry, and whatever is on. No row is touched, no cookie is set
+        // or cleared, and nothing is counted: sixty loads leave the client its tries.
+        const fixed = { 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', location: LOG_IN };
+        const rowsThen = await triesAsTheyStand();
+        const loaded = async (query: Record<string, unknown>, cookies: CookieJar = {}) => {
+          const answer = await post('198.20.70.3', undefined, cookies, {}, providerAppReturn, query);
+          expect([answer.status, answer.sent, answer.headers]).toEqual([303, undefined, fixed]);
+          expect(answer.cookies).toEqual([]);
+          noSession(answer);
+        };
+        await loaded({ [PROVIDER_APP_RETURN_MEMBER]: value });
+        await loaded({});
+        await loaded(
+          { [PROVIDER_APP_RETURN_MEMBER]: 'not-a-value', landing: '/elsewhere', provider: 'google' },
+          { ...jar }
+        );
+        PlayedSignInCompany.appReturn = undefined;
+        await loaded({ [PROVIDER_APP_RETURN_MEMBER]: value });
+        turnCompaniesOff();
+        try {
+          await loaded({ [PROVIDER_APP_RETURN_MEMBER]: value });
+        } finally {
+          turnCompaniesOn();
+          PlayedSignInCompany.appReturn = {};
+        }
+        for (let load = 0; load < 60; load++) {
+          await loaded({ [PROVIDER_APP_RETURN_MEMBER]: value });
+        }
+        expect(await triesAsTheyStand()).toEqual(rowsThen);
+        expect(Object.keys((await begin('198.20.70.3', google)).begun.sent)).toEqual(['address']);
+
+        // THE FINISH, by the page that holds the try's cookie, with the value the window was handed
+        // in its body: the person is signed in, and both of a try's cookies go with the finish.
+        const held = { ...jar };
+        const finished = await finishInTheApp('198.20.70.1', jar, value);
+        expect(finished.sent).toEqual({});
+        expect(finished.signedInAs).toBe(nora.email);
+        expect(finished.saved).toHaveLength(1);
+        expect(finished.cookies.map((cookie) => cookie.act)).toEqual(['clear', 'clear']);
+        expect(jar).toEqual({});
+        // Once: the same cookie and the same value again open nothing.
+        const again = await finishInTheApp('198.20.70.1', held, value);
+        expect(again.sent).toEqual({ ending: 'did-not-finish' });
+        noSession(again);
+
+        // The value alone, from a browser that holds no cookie of the try, opens nothing, and the
+        // try is spent: the page that began it then finishes nothing with the same value.
+        const alone = await beginInTheApp('198.20.70.4', google);
+        const itsWindow = await backInTheWindow('198.20.70.4', google, alone.address, claims('door-app-person-2'));
+        const byTheValueAlone = await finishInTheApp('198.20.70.5', {}, itsWindow.value);
+        expect(byTheValueAlone.sent).toEqual({ ending: 'did-not-finish' });
+        noSession(byTheValueAlone);
+        const afterIt = await finishInTheApp('198.20.70.4', alone.jar, itsWindow.value);
+        expect(afterIt.sent).toEqual({ ending: 'did-not-finish' });
+        noSession(afterIt);
+
+        // A PERSON WITH NO ACCOUNT, on a try begun on the log-in page: the finish inside the app is
+        // told that an account may be made, as a finish on that page is, and what is kept for it is
+        // set by that finish's own answer, in the page's own browser. The third body then makes it.
+        const email = 'door-app-new@field.example';
+        const fresh = await beginInTheApp('198.20.70.6', google);
+        const freshWindow = await backInTheWindow(
+          '198.20.70.6',
+          google,
+          fresh.address,
+          google.person('door-app-person-3', { email, proven: true })
+        );
+        expect(freshWindow.back.cookies).toEqual([]);
+        const askedFirst = await finishInTheApp('198.20.70.6', fresh.jar, freshWindow.value);
+        expect(askedFirst.sent).toEqual({ ending: 'can-create-account', provider: 'google', sharedEmail: email });
+        noSession(askedFirst);
+        expect(
+          setBy(askedFirst)
+            .map((cookie) => cookie.options.path)
+            .sort()
+        ).toEqual([routes.login.path, routes.passkeyLogin.path, routes.providerSignIn.path].sort());
+        await mailsDuring(async () => {
+          const created = await makeAccount('198.20.70.6', fresh.jar);
+          expect(created.sent).toEqual({});
+          expect(created.signedInAs).toBe(email);
+        });
+      });
+    });
+
+    it('a try that returns to the product’s own app and a try that returns to its page are told apart by the row alone, and neither is finished in the other’s way: the value the window was handed opens nothing with another try’s cookie or past the try’s ten minutes, and such a finish has spent the try; a row that returns to its page is never finished by a value in the body, nor a row that returns to an app by its value in a cookie, and each such finish has spent the try; and a finish that carries a value in its body presents that value alone, whatever cookie rides beside it', async () => {
+      await whereTheAppIsHanded({}, async () => {
+        const nora = await account('door-app-roads@field.example');
+        const claims = (sub: string) => google.person(sub, { email: nora.email, proven: true });
+        const didNotFinish = (answered: Attempt) => {
+          expect(answered.sent).toEqual({ ending: 'did-not-finish' });
+          noSession(answered);
+        };
+        /** A try that returns to the app, as far as the window's return: the page's cookies, and the value the window was handed. */
+        const returnedToTheApp = async (ip: string, sub: string) => {
+          const { jar, begun, address } = await beginInTheApp(ip, google);
+          const { value } = await backInTheWindow(ip, google, address, claims(sub));
+          return { jar, begun, value };
+        };
+
+        // WITH ANOTHER TRY'S COOKIE: nothing opens, and the try the value named is spent. The try
+        // whose cookie was presented is left as it was, and is finished by its own value.
+        const first = await returnedToTheApp('198.20.71.1', 'door-app-roads-1');
+        const second = await beginInTheApp('198.20.71.2', google);
+        didNotFinish(await finishInTheApp('198.20.71.2', { ...second.jar }, first.value));
+        didNotFinish(await finishInTheApp('198.20.71.1', first.jar, first.value));
+        const secondsWindow = await backInTheWindow('198.20.71.2', google, second.address, claims('door-app-roads-2'));
+        expect((await finishInTheApp('198.20.71.2', second.jar, secondsWindow.value)).signedInAs).toBe(nora.email);
+
+        // PAST THE TRY'S TEN MINUTES, read at their edge with only the clock held still: a second
+        // before them the value still finishes its try, and a second past them it opens nothing.
+        const start = Date.now();
+        jest.useFakeTimers({ now: start, doNotFake: TIMERS_LEFT_RUNNING });
+        try {
+          const early = await returnedToTheApp('198.20.71.3', 'door-app-roads-3');
+          const late = await returnedToTheApp('198.20.71.4', 'door-app-roads-4');
+          jest.setSystemTime(start + 599_000);
+          expect((await finishInTheApp('198.20.71.3', early.jar, early.value)).signedInAs).toBe(nora.email);
+          jest.setSystemTime(start + 601_000);
+          didNotFinish(await finishInTheApp('198.20.71.4', late.jar, late.value));
+        } finally {
+          jest.useRealTimers();
+        }
+
+        // A ROW THAT RETURNS TO ITS PAGE IS NEVER FINISHED BY A VALUE IN THE BODY: its own browser,
+        // which holds both of its cookies, posts its second value in the body. Nothing opens, and
+        // the try is spent: its two cookies then finish nothing.
+        const paged = await returned('198.20.71.5', google, claims('door-app-roads-5'));
+        const [tryCookie, answerCookie] = [setBy(paged.begun)[0].name, setBy(paged.back)[0].name];
+        const pagedCookies = { ...paged.jar };
+        didNotFinish(await finishInTheApp('198.20.71.5', paged.jar, pagedCookies[answerCookie]));
+        didNotFinish(await finish('198.20.71.5', pagedCookies));
+
+        // A ROW THAT RETURNS TO AN APP IS NEVER FINISHED BY ITS VALUE IN A COOKIE: a browser that
+        // holds the try's cookie sets the value beside it as the cookie a page's try comes back
+        // with, and posts the empty body. Nothing opens, and the try is spent.
+        const inTheApp = await returnedToTheApp('198.20.71.6', 'door-app-roads-6');
+        const asCookies = { ...inTheApp.jar, [answerCookie]: inTheApp.value };
+        expect(Object.keys(asCookies).sort()).toEqual([tryCookie, answerCookie].sort());
+        didNotFinish(await finish('198.20.71.6', asCookies));
+        didNotFinish(await finishInTheApp('198.20.71.6', inTheApp.jar, inTheApp.value));
+
+        // ONE VALUE IS PRESENTED: a finish whose body carries a value presents that value alone.
+        // With a value that names no try in its body, the two cookies of a page's try that ride
+        // beside it claim nothing, and that try is left for its own browser to finish.
+        const left = await returned('198.20.71.7', google, claims('door-app-roads-7'));
+        const asItStood = await triesAsTheyStand();
+        for (const inTheBody of ['e'.repeat(64), 'not-a-value', '', null, 7, [left.jar[answerCookie]]]) {
+          didNotFinish(await finishInTheApp('198.20.71.7', { ...left.jar }, inTheBody));
+        }
+        expect(await triesAsTheyStand()).toEqual(asItStood);
+        expect((await finish('198.20.71.7', left.jar)).signedInAs).toBe(nora.email);
+      });
+    });
+
+    it('which address a try returns to the product’s own app by is the product’s own answer, and never anything of a request: where the product hands no scheme the window is sent to this site’s declared origin, whatever the start’s body and the answer’s address say; where it hands its app’s scheme the window is sent under that scheme, with the door’s own path and the one member after it, to the letter; and a scheme in any other shape is not taken', async () => {
+      const nora = await account('door-app-address@field.example');
+      const claims = (sub: string) => google.person(sub, { email: nora.email, proven: true });
+      /** What a request says of a return, under every name one might be read by: none of it is. */
+      const ofARequest = {
+        scheme: 'elsewhere.example',
+        appReturn: { scheme: 'elsewhere.example' },
+        returnScheme: 'elsewhere.example',
+        form: 'scheme',
+        returnTo: 'elsewhere.example://user/provider-app-return',
+        address: 'https://elsewhere.example/user/provider-app-return',
+        siteAddress: 'https://elsewhere.example',
+      };
+
+      // NO SCHEME HANDED: this site's declared origin, whatever a request says.
+      await whereTheAppIsHanded({}, async () => {
+        const { jar, address } = await beginInTheApp('198.20.72.1', google, LOG_IN, ofARequest);
+        const { back, value } = await backInTheWindow(
+          '198.20.72.1',
+          google,
+          address,
+          claims('door-app-address-1'),
+          ofARequest
+        );
+        sentOn(back, `${APP_RETURN}?${PROVIDER_APP_RETURN_MEMBER}=${value}`);
+        expect((await finishInTheApp('198.20.72.1', jar, value, ofARequest)).signedInAs).toBe(nora.email);
+      });
+
+      // ITS APP'S SCHEME HANDED: that scheme, the door's path without its first slash, and the member.
+      await whereTheAppIsHanded({ scheme: 'app.example' }, async () => {
+        const { jar, address } = await beginInTheApp('198.20.72.2', google);
+        const { back, value } = await backInTheWindow('198.20.72.2', google, address, claims('door-app-address-2'));
+        expect(value).toMatch(/^[0-9a-f]{64}$/);
+        sentOn(back, `app.example://user/provider-app-return?return_token=${value}`);
+        expect(back.cookies).toEqual([]);
+        expect((await finishInTheApp('198.20.72.2', jar, value)).signedInAs).toBe(nora.email);
+      });
+
+      // A SCHEME IN ANY OTHER SHAPE IS NOT TAKEN: the window is sent to this site's declared origin.
+      const notASchemesShape = ['', 'not a scheme', '1app', 'app://', 'app:', 'app/..', 7, ['app.example'], null];
+      for (const scheme of notASchemesShape) {
+        await whereTheAppIsHanded({ scheme }, async () => {
+          const { address } = await beginInTheApp('198.20.72.3', google);
+          const { back, value } = await backInTheWindow('198.20.72.3', google, address, claims('door-app-address-3'));
+          expect([scheme, back.headers.location]).toEqual([
+            scheme,
+            `${APP_RETURN}?${PROVIDER_APP_RETURN_MEMBER}=${value}`,
+          ]);
+        });
+      }
+    });
+
+    it('where the product hands no return to an app, a start that asks for one and a finish that carries a value in its body are each answered as a path that does not exist, behind the door’s own questions, with one line and nothing begun or claimed, whatever the body says of a return; and a try that was begun before the product stopped handing one sends its window to the log-in page with no mark and no cookie', async () => {
+      const nora = await account('door-app-not-handed@field.example');
+      const claims = (sub: string) => google.person(sub, { email: nora.email, proven: true });
+      const notThere = (answered: Attempt) => {
+        expect(answered.status).toBe(404);
+        expect(answered.sent).toBeUndefined();
+        noSession(answered);
+      };
+
+      // THE START: nothing is begun, whatever the body names. One line.
+      const tries = await triesAsTheyStand();
+      const notBegun = await linesDuring(
+        async () => await beginInTheApp('198.20.73.1', google, LOG_IN, { scheme: 'app.example', appReturn: {} })
+      );
+      notThere(notBegun.answered.begun);
+      expect(notBegun.answered.begun.cookies).toEqual([]);
+      expect(notBegun.others.filter((line) => line.includes('Sign-in refused'))).toHaveLength(1);
+      expect(await triesAsTheyStand()).toEqual(tries);
+      // The start's own questions are asked first: a browser that is already signed in is answered
+      // the door's own empty answer, and a company that is not on its own refusal.
+      testEnv.actAs(nora);
+      try {
+        expect((await beginInTheApp('198.20.73.2', google)).begun.sent).toEqual({});
+      } finally {
+        nobodySignedIn();
+      }
+      const notOn = (await beginInTheApp('198.20.73.2', apple)).begun;
+      expect([notOn.status, notOn.sent]).toEqual([200, { error: expect.any(String) }]);
+
+      // THE FINISH: a value in the body is a road that does not exist. Nothing is claimed, so a
+      // page's try whose two cookies rode that request is still its own browser's to finish.
+      const paged = await returned('198.20.73.3', google, claims('door-app-not-handed-1'));
+      const answerCookie = setBy(paged.back)[0].name;
+      const asReturned = await triesAsTheyStand();
+      const notFinished = await linesDuring(
+        async () => await finishInTheApp('198.20.73.3', { ...paged.jar }, paged.jar[answerCookie])
+      );
+      notThere(notFinished.answered);
+      expect(notFinished.others.filter((line) => line.includes('Sign-in refused'))).toHaveLength(1);
+      expect(await triesAsTheyStand()).toEqual(asReturned);
+      expect((await finish('198.20.73.3', paged.jar)).signedInAs).toBe(nora.email);
+
+      // A TRY BEGUN WHILE A RETURN WAS HANDED, whose answer arrives once it no longer is: the
+      // window is sent to the log-in page with no mark, no cookie is set, and no value leaves.
+      let begunBefore!: Awaited<ReturnType<typeof beginInTheApp>>;
+      await whereTheAppIsHanded({}, async () => {
+        begunBefore = await beginInTheApp('198.20.73.4', google);
+      });
+      const late = await backInTheWindow('198.20.73.4', google, begunBefore.address, claims('door-app-not-handed-2'));
+      sentOn(late.back, LOG_IN);
+      expect(late.back.cookies).toEqual([]);
+      expect(late.windowsJar).toEqual({});
+    });
+
+    it('a try that is to confirm an act returns to the product’s own app by the same road: begun by the signed-in person with the same one member, its row holds the act, the session and that it returns to an app; the window is sent to the app’s one address with no cookie; and the finish, with the value in its body, hands the confirmation only to the account that began the try, signed in, and never by the value in a cookie', async () => {
+      await whereAppleConfirmsADeletion(async () => {
+        PlayedSignInCompany.appReturn = {};
+        try {
+          const nora = await createAccount('door-app-confirm-nora@field.example');
+          const omar = await account('door-app-confirm-omar@field.example');
+          const sub = 'door-app-confirm-person-1';
+          await tieTo(nora, apple, sub);
+          /** The name of the cookie a try that returns to its page comes back with. */
+          const answerCookie = setBy(
+            (await returned('198.20.74.5', google, google.person('door-app-confirm-2'))).back
+          )[0].name;
+          /**
+           * A try that is to confirm the deletion of nora's account, begun inside the app, as far
+           * as the window's return: begun by nora, signed in, and Apple's answer carried back by
+           * the window, which sends no session and holds no cookie. Nora is signed in again after.
+           */
+          const returnedInTheApp = async (ip: string) => {
+            const known = (await tryRows()).map((made) => made.id);
+            testEnv.actAs(nora);
+            const { jar, begun, address } = await beginToConfirm(ip, apple, { app: true });
+            const [row] = await newTries(known);
+            nobodySignedIn();
+            const windowsJar: CookieJar = {};
+            const back = await byForm(ip, await apple.sendsBack(address, apple.person(sub)), windowsJar);
+            testEnv.actAs(nora);
+            const sentTo = new URL(back.headers.location, PlayedSignInCompany.SITE);
+            const value = sentTo.searchParams.get(PROVIDER_APP_RETURN_MEMBER) as string;
+            return { jar, begun, row, back, windowsJar, value };
+          };
+
+          // The start and the callback: the row holds the act, the session and that it returns to
+          // an app, and the window is sent to the app's one address with no cookie.
+          const first = await returnedInTheApp('198.20.74.1');
+          expect(Object.keys(first.begun.sent)).toEqual(['address']);
+          expect(first.row.userId).toBe(nora.id);
+          expect(first.row.payload).toMatchObject({
+            provider: 'apple',
+            landing: ACT_PAGE,
+            act: 'delete',
+            session: digestOf('test-session'),
+            returnsToApp: true,
+          });
+          sentOn(first.back, `${APP_RETURN}?${PROVIDER_APP_RETURN_MEMBER}=${first.value}`);
+          expect(first.back.cookies).toEqual([]);
+          expect(first.windowsJar).toEqual({});
+
+          // The finish hands the confirmation to the account that began the try, signed in: one
+          // value with the company's key, no session opened and no cookie set.
+          const finished = await finishInTheApp('198.20.74.1', first.jar, first.value);
+          confirmationOf(finished);
+          noSession(finished);
+          expect(setBy(finished)).toEqual([]);
+
+          // With nobody signed in, and as another account: nothing is handed, and the try is spent.
+          const byNobody = await returnedInTheApp('198.20.74.2');
+          nobodySignedIn();
+          expect((await finishInTheApp('198.20.74.2', byNobody.jar, byNobody.value)).sent).toEqual({
+            ending: 'did-not-finish',
+            provider: 'apple',
+          });
+          const byAnother = await returnedInTheApp('198.20.74.3');
+          testEnv.actAs(omar);
+          expect((await finishInTheApp('198.20.74.3', byAnother.jar, byAnother.value)).sent).toEqual({
+            ending: 'did-not-finish',
+            provider: 'apple',
+          });
+
+          // By the value in a cookie, as a try that returns to its page is finished: nothing.
+          const byCookies = await returnedInTheApp('198.20.74.4');
+          const asCookies = { ...byCookies.jar, [answerCookie]: byCookies.value };
+          expect((await finish('198.20.74.4', asCookies)).sent).toEqual({ ending: 'did-not-finish' });
+
+          // Where the product hands no return to an app, such a start begins nothing.
+          PlayedSignInCompany.appReturn = undefined;
+          const notHanded = (await beginToConfirm('198.20.74.6', apple, { app: true })).begun;
+          expect([notHanded.status, notHanded.sent, notHanded.cookies]).toEqual([404, undefined, []]);
+        } finally {
+          PlayedSignInCompany.appReturn = undefined;
         }
       });
     });

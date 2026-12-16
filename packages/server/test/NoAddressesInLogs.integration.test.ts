@@ -27,7 +27,7 @@ import { executePasswordReset } from '../src/routes/executePasswordReset';
 import { initiatePasswordReset } from '../src/routes/initiatePasswordReset';
 import { login } from '../src/routes/login';
 import { passkeyLogin } from '../src/routes/passkeyLogin';
-import { providerCallback, providerCallbackByQuery } from '../src/routes/providerCallback';
+import { providerAppReturn, providerCallback, providerCallbackByQuery } from '../src/routes/providerCallback';
 import { providerSignIn } from '../src/routes/providerSignIn';
 import { validateResetPasswordToken } from '../src/routes/validateResetPasswordToken';
 import { signup } from '../src/routes/signup';
@@ -70,6 +70,11 @@ const testEnv = new UserServerTestEnvironment();
  * - a sign-in through a sheet of the device's own: an account made, one asked first, a start where
  *   no sheet is handed, and each answer that is refused; the capture holds nothing of a signed
  *   answer that was handed on, of the nonce, of the try's cookie or of the name handed beside it;
+ * - a sign-in that returns to the product's own app: a try that is asked first, a finish by the
+ *   value alone and one by the other road than its try returns by, a start and a finish where no
+ *   return is handed, a try whose return is no longer handed when its answer arrives, and a load of
+ *   the address such a try returns to, which writes no line; the capture holds nothing of the value
+ *   that address carries;
  * - a sign-in at a company that is to confirm an act of a signed-in person: a start that is not
  *   begun, a finish that hands nothing, a company that did not take its tokens back, and a
  *   confirmation that is not taken; the same capture holds nothing of the confirmation, of a token
@@ -1084,6 +1089,162 @@ describe('no e-mail address reaches the server log', () => {
         log.expectFreeOf(value);
       }
     } finally {
+      PlayedSignInCompany.stop();
+      // The keys this case's company was played with are let go, for the case that plays the company next.
+      (IdTokenVerifier as unknown as { KEY_SETS: Map<string, unknown> }).KEY_SETS.clear();
+      objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [];
+    }
+  });
+
+  it(`a sign-in that returns to the product's own app: each try that opened no session, each start and each finish that asks for a return the product does not hand, and each try whose return is no longer handed when its answer arrives is one "Sign-in refused" line with a reason of the route's own; a load of the address such a try returns to writes no line at all; and no line carries the value that address carries, or any other value of a try`, async () => {
+    // This case plays the company with a key of its own: the keys kept from an earlier case are let go.
+    (IdTokenVerifier as unknown as { KEY_SETS: Map<string, unknown> }).KEY_SETS.clear();
+    const google = new PlayedSignInCompany('google');
+    await PlayedSignInCompany.play(google);
+    PlayedSignInCompany.appReturn = {};
+    objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [PlayedSignInCompany.on(google)];
+    testEnv.actAs(guestUser as never);
+    const plain = (text: string) => text.replace(new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g'), '');
+    /** Every value of a try that a browser, a window, a company or a row holds: none of them may reach a line. */
+    const values: string[] = [];
+    /**
+     * One request of a browser that holds `jar`: its cookies ride the request and follow what the
+     * response sets and clears. Resolves to what the route sent, and to where it sent the browser on.
+     */
+    const ask = async (
+      route: { onRequest: (request: never, response: never) => Promise<void> },
+      jar: Record<string, string>,
+      body: unknown,
+      query: Record<string, unknown> = {}
+    ): Promise<{ sent: any; sentTo?: string }> => {
+      const answered: { sent: any; sentTo?: string } = { sent: undefined };
+      const response: any = {
+        status: () => response,
+        set: (header: string, value: string) => {
+          if (header.toLowerCase() === 'location') {
+            answered.sentTo = value;
+          }
+          return response;
+        },
+        end: () => undefined,
+        send: (answer: unknown) => {
+          answered.sent = answer;
+        },
+        cookie: (cookie: string, value: string) => {
+          jar[cookie] = value;
+          values.push(value);
+        },
+        clearCookie: (cookie: string) => {
+          delete jar[cookie];
+        },
+      };
+      const { request } = await createPassportRequest({
+        body,
+        query,
+        headers: {},
+        cookies: { ...jar },
+        socket: { remoteAddress: '198.18.20.25' },
+        app: { get: () => false },
+      });
+      await route.onRequest(request as never, response as never);
+      return answered;
+    };
+    /**
+     * One try as far as its return: begun by the page that holds `jar`, for the app's road unless
+     * `forThePage`, and the company's answer carried back by a browser that holds `carriedBy`.
+     * Resolves to where that browser was sent on, and to the value that address carries, if any.
+     */
+    const returned = async (
+      person: string,
+      jar: Record<string, string>,
+      carriedBy: Record<string, string>,
+      forThePage = false
+    ) => {
+      const start = { provider: 'google', landing: '/login', ...(forThePage ? {} : { app: true }) };
+      const begun = (await ask(providerSignIn, jar, start)).sent;
+      const email = `${person}@field.example`;
+      const answer = await google.sendsBack(begun.address, google.person(person, { email, proven: true }));
+      values.push(answer.state, answer.code, String(new URL(begun.address).searchParams.get('nonce')));
+      const { sentTo } = await ask(providerCallbackByQuery, carriedBy, undefined, answer);
+      const value = new URL(sentTo ?? '/', PlayedSignInCompany.SITE).searchParams.get('return_token');
+      if (value) {
+        values.push(value);
+      }
+      return { sentTo, value };
+    };
+
+    try {
+      let aValue = '';
+      const log = await LogCapture.during(async () => {
+        // Finished by the page that holds the try's cookie, with the value in its body: asked first.
+        const page: Record<string, string> = {};
+        const first = await returned('logs-app-person-1', page, {});
+        expect(first.sentTo).toContain('/user/provider-app-return?return_token=');
+        expect((await ask(providerSignIn, page, { handed: first.value })).sent).toMatchObject({
+          ending: 'can-create-account',
+        });
+        // The value alone, from a browser that holds no cookie of the try.
+        const second = await returned('logs-app-person-2', {}, {});
+        expect((await ask(providerSignIn, {}, { handed: second.value })).sent).toEqual({ ending: 'did-not-finish' });
+        // A try that returns to its page, finished by its second value in the body: the value of
+        // the second of its browser's two cookies.
+        const paged: Record<string, string> = {};
+        await returned('logs-app-person-3', paged, paged, true);
+        expect(Object.keys(paged)).toHaveLength(2);
+        expect((await ask(providerSignIn, paged, { handed: Object.values(paged)[1] })).sent).toEqual({
+          ending: 'did-not-finish',
+        });
+
+        // Where the product hands no return to an app: a start that asks for one, a finish that
+        // carries a value, and a try begun before, whose answer arrives now.
+        const third = await returned('logs-app-person-4', {}, {});
+        aValue = third.value as string;
+        const before: Record<string, string> = {};
+        const begunBefore = (await ask(providerSignIn, before, { provider: 'google', landing: '/login', app: true }))
+          .sent;
+        PlayedSignInCompany.appReturn = undefined;
+        expect(
+          (await ask(providerSignIn, {}, { provider: 'google', landing: '/login', app: true })).sent
+        ).toBeUndefined();
+        expect((await ask(providerSignIn, {}, { handed: third.value })).sent).toBeUndefined();
+        const late = await google.sendsBack(
+          begunBefore.address,
+          google.person('logs-app-person-5', { email: 'logs-app-person-5@field.example', proven: true })
+        );
+        values.push(late.state, late.code);
+        expect((await ask(providerCallbackByQuery, {}, undefined, late)).sentTo).toBe('/login');
+      });
+
+      // A load of the address a try returns to, with a try's value in it, writes no line at all.
+      const loaded = await LogCapture.during(async () => {
+        expect((await ask(providerAppReturn, {}, undefined, { return_token: aValue })).sentTo).toBe('/login');
+      });
+      expect(aValue).toMatch(/^[0-9a-f]{64}$/);
+      expect(loaded.lines).toEqual([]);
+      // The try that was asked first, the value alone, the other road, the start and the finish
+      // where no return is handed, and the try whose return was no longer handed: one line each,
+      // with a reason, and the company's key wherever a row or the product's answer named it.
+      const refusals = log.linesContaining('Sign-in refused').lines.map(plain);
+      expect(refusals).toHaveLength(6);
+      expect(refusals.every((line) => /reason: '[^']+'/.test(line))).toBe(true);
+      expect(refusals.map((line) => line.includes("provider: 'google'"))).toEqual([
+        true,
+        false,
+        true,
+        true,
+        false,
+        true,
+      ]);
+      expect(log.linesContaining('Sign-in failed').lines).toEqual([]);
+
+      expect(log.addresses).toEqual([]);
+      expect(log.text).not.toContain('logs-app-person');
+      expect(values.length).toBeGreaterThan(20);
+      for (const value of values) {
+        log.expectFreeOf(value);
+      }
+    } finally {
+      PlayedSignInCompany.appReturn = undefined;
       PlayedSignInCompany.stop();
       // The keys this case's company was played with are let go, for the case that plays the company next.
       (IdTokenVerifier as unknown as { KEY_SETS: Map<string, unknown> }).KEY_SETS.clear();

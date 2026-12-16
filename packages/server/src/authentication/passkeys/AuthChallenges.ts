@@ -83,6 +83,11 @@ type ProviderTryPayload = {
    */
   act?: string;
   session?: string;
+  /**
+   * Present, and true, only for a try that returns to the product's own app once the company has
+   * answered. It stands in the row from its start to its end.
+   */
+  returnsToApp?: true;
 };
 
 /** Who begins a try that is to confirm an act: the account, the session it is begun in, and the act. */
@@ -117,18 +122,22 @@ export type AnsweredProviderTry = {
   expiresAt: Moment;
   /** Present only for a try that is to confirm an act: what its row says of who began it. */
   confirming?: ConfirmingTryRow;
+  /** Present, and true, only for a try whose row says it returns to the product's own app. */
+  returnsToApp?: true;
 };
 
 /**
  * A try a claim took: spent by the claim, whatever happens next. `kept` is absent where nothing
  * was kept of an answer. `confirming` is present only for a try that is to confirm an act, and
- * for every such try: what its row says of who began it.
+ * for every such try: what its row says of who began it. `returnsToApp` is present, and true,
+ * only for a try whose row says it returns to the product's own app.
  */
 export type ClaimedProviderTry = {
   provider: SignInProviderKey;
   landing: string;
   kept?: object;
   confirming?: ConfirmingTryRow;
+  returnsToApp?: true;
 };
 
 /**
@@ -253,6 +262,11 @@ export type ClaimedSessionChallenge = SessionChallengeMemo & { challenge: string
  * lives five minutes from its start, and nothing later moves that time. It is told from a try
  * that logs a person in by its row alone: every answer of these methods for such a row says who
  * began it (`confirming`), and for any other row says nothing of it.
+ *
+ * A TRY THAT RETURNS TO THE PRODUCT'S OWN APP is such a try too, of either sort, begun with that
+ * said (`mintProviderTry`): its row holds that it returns to an app, from its start to its end,
+ * and nothing else of the row differs. Every answer of these methods for such a row says so
+ * (`returnsToApp`), and for any other row says nothing of it.
  *
  * WHAT A COMPANY'S ANSWER PROVED OF A PERSON, KEPT FOR ONE LOG-IN (`mintKeptForLogIn`), is a row
  * that names no account, in a kind of its own. It holds the company, the company's id for the
@@ -440,11 +454,15 @@ export class AuthChallenges {
    * With `confirming`, the try is to confirm an act of a signed-in person: its row names that
    * account in its own account column and remembers the act and the digest of the session's id,
    * and it lives five minutes from here.
+   *
+   * With `returnsToApp`, the try returns to the product's own app once the company has answered,
+   * and its row holds that it does.
    */
   async mintProviderTry(
     provider: SignInProviderKey,
     landing: string,
-    confirming?: ConfirmingTry
+    confirming?: ConfirmingTry,
+    returnsToApp = false
   ): Promise<MintedProviderTry> {
     const token = MailedTokenValue.mint();
     const carried = MailedTokenValue.mint();
@@ -457,6 +475,7 @@ export class AuthChallenges {
       landing,
       token: MailedTokenValue.digest(token),
       ...(confirming ? { act: confirming.act, session: this.sessionDigest(confirming.sessionId) } : {}),
+      ...(returnsToApp ? { returnsToApp: true } : {}),
     };
     const life = confirming ? AuthChallenges.CONFIRMING_TRY_LIFE_MINUTES : AuthChallenges.PROVIDER_TRY_LIFE_MINUTES;
     const expiresAt = moment().add(life, 'minutes');
@@ -507,6 +526,7 @@ export class AuthChallenges {
       landing: payload.landing,
       expiresAt: row.expiresAt,
       ...(confirming ? { confirming } : {}),
+      ...(payload.returnsToApp === true ? { returnsToApp: true } : {}),
     };
   }
 
@@ -514,7 +534,8 @@ export class AuthChallenges {
    * Keep in an answered try's row what the company's answer came to: a write that finds the row by
    * the second value's digest, in the answered kind and unclaimed, and that takes the code verifier
    * and the nonce out of the row as it writes `kept`. What the row says of a try that is to
-   * confirm an act stays in it. Resolves to whether a row was written.
+   * confirm an act, and that a try returns to the product's own app, stay in it. Resolves to
+   * whether a row was written.
    */
   async keepProviderAnswer(second: unknown, kept: object): Promise<boolean> {
     const presented = MailedTokenValue.parse(second);
@@ -528,13 +549,14 @@ export class AuthChallenges {
       return false;
     }
 
-    const { provider, landing, token, act, session } = row.payload as ProviderTryPayload;
+    const { provider, landing, token, act, session, returnsToApp } = row.payload as ProviderTryPayload;
     const payload: ProviderTryPayload = {
       provider,
       landing,
       token,
       ...(act !== undefined ? { act } : {}),
       ...(session !== undefined ? { session } : {}),
+      ...(returnsToApp === true ? { returnsToApp: true } : {}),
       kept,
     };
     return (await db.update(tables.AuthChallenge, { payload }, this.answeredTry(presented))) === 1;
@@ -546,7 +568,8 @@ export class AuthChallenges {
    * company, the landing and what was kept of the answer, or undefined when there is nothing to
    * claim: everything `take` refuses, and a try whose token is missing or is another try's, which
    * the claim has then spent. A claim that carries no second value reaches no row. For a try that
-   * is to confirm an act, and for no other, it also resolves to what the row says of who began it.
+   * is to confirm an act, and for no other, it also resolves to what the row says of who began it;
+   * and for a try that returns to the product's own app, and for no other, to that.
    */
   async claimProviderTry(second: unknown, token: unknown): Promise<ClaimedProviderTry | undefined> {
     const row = await this.take(second, AuthChallenges.PROVIDER_TRY_ANSWERED);
@@ -562,6 +585,7 @@ export class AuthChallenges {
       landing: payload.landing,
       kept: payload.kept,
       ...(confirming ? { confirming } : {}),
+      ...(payload.returnsToApp === true ? { returnsToApp: true } : {}),
     };
   }
 
