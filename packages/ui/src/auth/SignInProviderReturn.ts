@@ -9,16 +9,29 @@ import type { ConfirmEmailLocationState } from '../pages/ConfirmEmail';
 import type { LoginLocationState } from '../pages/Login';
 
 /**
+ * What a page that hosts the return hands the rows under its form, for a sign-in that is finished
+ * on the page it began on, where the product's own app ran it and the browser never left
+ * (`SignInProviderRow`): which page it is, as a finish takes it, and the one place that follows
+ * what a sign-in came to.
+ */
+export interface InPlaceHost {
+  page: SignInPage;
+  follow: (came: ProviderSignInReturn) => void;
+}
+
+/**
  * What stands in the form's place on a page that hosts the return from a company:
  * - `form`: nothing does: the page's own form stands, with every row;
  * - `title`: the page's own layout with its title and nothing under it;
  * - `question`: the question of whether an account is made (`CreateAccountQuestion`), with its one
  *   line and its two acts.
+ * And, whatever stands there, what the page hands the rows under its form (`inPlace`).
  */
-export type ProviderReturnPlace =
+export type ProviderReturnPlace = { inPlace: InPlaceHost } & (
   | { shows: 'form' }
   | { shows: 'title' }
-  | { shows: 'question'; question: CreateAccountAsked };
+  | { shows: 'question'; question: CreateAccountAsked }
+);
 
 /**
  * THE RETURN FROM A COMPANY, as a page that hosts it holds it: a sign-in with a company comes back
@@ -45,6 +58,11 @@ export type ProviderReturnPlace =
  * - anything else brings the page's form back with every row, and what the sign-in ended on is
  *   written into the page's tries: its one sentence, the line of what it kept for one log-in, or
  *   nothing.
+ *
+ * A SIGN-IN THAT IS FINISHED ON THE PAGE IT BEGAN ON, where the product's own app ran it and the
+ * browser never left, is followed in the same one place: the page hands it to the rows under its
+ * form (`inPlace`), with which page it is, and a row hands back what its sign-in came to. Such a
+ * sign-in left its row at work, so wherever the page's form stands again, every row is free again.
  *
  * THE QUESTION'S TWO ACTS are this hook's. Create account makes the account
  * (`ProviderSignInAttempt.create`): the question says while the making is out, so its button waits
@@ -118,6 +136,9 @@ export function useProviderReturn(host: {
     }
 
     if (came.status === 'kept') {
+      // Every row is free again: a sign-in that was finished on this page left its row at work. The
+      // line of what was kept then stands above the fields.
+      host.tries.rowEnds();
       host.tries.keptForLogIn(came.line);
     } else {
       // A confirmation is for the page of the act it confirms: a page a person logs in or signs up on
@@ -139,15 +160,17 @@ export function useProviderReturn(host: {
     };
   }, []);
 
+  const inPlace: InPlaceHost = { page: host.page, follow };
   if (finishing) {
-    return { shows: 'title' };
+    return { shows: 'title', inPlace };
   }
   if (!asking) {
-    return { shows: 'form' };
+    return { shows: 'form', inPlace };
   }
 
   return {
     shows: 'question',
+    inPlace,
     question: {
       line: asking.line,
       creating: asking.creating,

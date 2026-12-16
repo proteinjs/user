@@ -1,7 +1,7 @@
 import { PROVIDER_RETURN_MARK } from '@proteinjs/user';
-import type { ProviderConfirmedAct, ProviderSignInEnding, SignInProviderKey } from '@proteinjs/user';
+import type { ProviderConfirmedAct, ProviderSheetAsk, ProviderSignInEnding, SignInProviderKey } from '@proteinjs/user';
 import { AuthApi, ProviderSignInFinish } from './AuthApi';
-import type { SignInPage } from './AuthPageProduct';
+import type { AuthPageProduct, SignInPage, SignInProviderSheet, SignInProviderWindow } from './AuthPageProduct';
 import { SignInEndings } from './SignInEndings';
 
 /**
@@ -30,9 +30,11 @@ export type ProviderSignInStart =
  *   prove, and a mail went to that address: the page shows the email confirmation's screen, which
  *   names `sentTo`, the address as the door answered it;
  * - `ended`: no session and no confirmation: `sentence` is the one sentence for the page's message
- *   place, and there is none where the person declined on the company's own page, and none where
- *   the browser did not come back from a company at all. `asksToLogIn` says that the sentence asks
- *   the person to log in the way they usually do: it is for a page a person can log in on.
+ *   place, and there is none where the person declined on the company's own page, none where the
+ *   browser did not come back from a company at all, and none where the person closed the window
+ *   or the sheet the product's own app ran the sign-in through. `asksToLogIn` says that the
+ *   sentence asks the person to log in the way they usually do: it is for a page a person can log
+ *   in on.
  */
 export type ProviderSignInReturn =
   | { status: 'open' }
@@ -41,6 +43,24 @@ export type ProviderSignInReturn =
   | { status: 'confirmed'; provider: SignInProviderKey; confirmation: string }
   | { status: 'confirmEmail'; sentTo: string }
   | { status: 'ended'; sentence?: string; asksToLogIn?: true };
+
+/**
+ * How the product's own app runs one sign-in in the browser's place, where the product's pages run
+ * inside that app (`AuthPageProduct`): it raises a sheet of the device's own for the company
+ * (`sheet`), or it opens the company's page in a window of the system's own (`window`).
+ */
+export type ProviderSignInRoad =
+  | { through: 'sheet'; raise: SignInProviderSheet }
+  | { through: 'window'; open: SignInProviderWindow };
+
+/**
+ * What a sign-in that ran on the page it began on came to (`inPlace`), by the half it ended at:
+ * - `start`: no sign-in went on from the start: what the start came to, as `begin` answers it;
+ * - `finish`: what the sign-in came to, as a finish answers it.
+ */
+export type ProviderSignInInPlace =
+  | { half: 'start'; came: Exclude<ProviderSignInStart, { status: 'go' }> }
+  | { half: 'finish'; came: ProviderSignInReturn };
 
 /**
  * ONE SIGN-IN WITH A COMPANY, AS A PAGE RUNS IT: two halves, with the company's own page between
@@ -94,6 +114,25 @@ export type ProviderSignInReturn =
  * browser back to that page. Its finish answers the confirmation the sign-in earned (`confirmed`),
  * which the page hands on with the act itself, or how it ended: a return as another account of the
  * company has a sentence of its own (`SignInEndings`).
+ *
+ * WHERE THE PRODUCT'S OWN APP RUNS THE SIGN-IN (`inPlace`). A page that runs inside an app of the
+ * product's own cannot take a person to a company's page. The app does what the browser would, by
+ * one of two roads the product hands (`roadOf`), and both halves then run on the page the tap was
+ * made on, which is never left:
+ * - A WINDOW OF THE SYSTEM'S OWN. The start carries one member more, which says that the sign-in
+ *   returns to the app. The address the door answers is handed to the window, and the company
+ *   sends that window back to the app, not the browser to the page. The finish hands the door the
+ *   one value the window's own result handed the app, as it is, and the door reads the rest from
+ *   the same cookie of its own. This half reads no mark and no address.
+ * - A SHEET OF THE DEVICE'S OWN, for a company the device has one for. The start carries one
+ *   member more, which asks for what the sheet is asked with in place of an address. The sheet is
+ *   raised with that, once the door has answered, and what the sheet answered is handed to the
+ *   door: its signed answer and, where the device gave them, the two parts of the person's name.
+ *   A sign-in that is to confirm an act never takes a sheet.
+ * What the door answers on either road is read as a finish's answer is, and comes to the same
+ * things on the page. A window or a sheet the person closed comes to nothing said. One that
+ * failed, or that came to nothing its product answers, comes to the sentence of a try that did not
+ * finish. Neither asks the door anything more.
  */
 export class ProviderSignInAttempt {
   /** The name of a sign-in the person declined on the company's own page, as the door spells it. */
@@ -112,18 +151,58 @@ export class ProviderSignInAttempt {
   }
 
   /**
+   * The road a sign-in with the company `provider` names takes where the product's own app runs
+   * it, as the product hands it; or none, where the browser itself goes to the company's page. It
+   * is the sheet of the device's own for that company where the product hands one, else the window
+   * the product's app opens where it hands that. A sign-in that is to confirm an act (`act`) never
+   * takes a sheet, and none is asked for. The product is asked here and nowhere else: a row asks
+   * once, while it first renders, so the road its try takes is the one it had at its first paint.
+   */
+  static roadOf(
+    product: AuthPageProduct | undefined,
+    provider: SignInProviderKey,
+    act?: ProviderConfirmedAct
+  ): ProviderSignInRoad | undefined {
+    const raise = act ? undefined : product?.signInProviderSheet?.(provider);
+    if (raise) {
+      return { through: 'sheet', raise };
+    }
+
+    const open = product?.signInProviderWindow?.();
+    return open ? { through: 'window', open } : undefined;
+  }
+
+  /**
    * Begin a sign-in with the company `provider` names, from the page the browser stands on, and
    * resolve to what the start came to. With `act`, the sign-in is to confirm that act of the
    * signed-in person; with none it is to log a person in.
    */
   async begin(provider: SignInProviderKey, act?: ProviderConfirmedAct): Promise<ProviderSignInStart> {
-    try {
-      const { pathname, search, hash } = window.location;
-      const begun = await this.api.beginProviderSignIn(provider, `${pathname}${search}${hash}`, act);
-      return begun.status === 'neither' ? this.endedOn(begun.line) : begun;
-    } catch (error: unknown) {
-      return this.endedOnAFailure(error);
+    return await this.start(provider, act, false);
+  }
+
+  /**
+   * Run a whole sign-in with the company `provider` names on the page the browser stands on, by
+   * the road the product's own app runs it (`road`, as `roadOf` answers it), and resolve to what
+   * it came to. `on.act` is the act the sign-in is to confirm, as `begin` takes it: it rides the
+   * window's road alone. `on.page` is the page, as `finish` takes it.
+   */
+  async inPlace(
+    provider: SignInProviderKey,
+    road: ProviderSignInRoad,
+    on: { act?: ProviderConfirmedAct; page?: SignInPage } = {}
+  ): Promise<ProviderSignInInPlace> {
+    if (road.through === 'sheet') {
+      const began = await this.sheetStart(provider);
+      return began.status === 'sheet'
+        ? { half: 'finish', came: await this.answeredBy(road.raise, began.ask, on.page) }
+        : { half: 'start', came: began };
     }
+
+    const began = await this.start(provider, on.act, true);
+    return began.status === 'go'
+      ? { half: 'finish', came: await this.handedBy(road.open, began.address, on.page) }
+      : { half: 'start', came: began };
   }
 
   /**
@@ -157,7 +236,95 @@ export class ProviderSignInAttempt {
     }
   }
 
-  /** What the door's answer to a finish, or to the making of an account, comes to on the page. */
+  /**
+   * The start: the door is asked for the company's own page, from the page the browser stands on.
+   * With `returnsToApp`, the address it answers is for a window the product's own app opens, and
+   * the door is told that the sign-in returns to that app.
+   */
+  private async start(
+    provider: SignInProviderKey,
+    act: ProviderConfirmedAct | undefined,
+    returnsToApp: boolean
+  ): Promise<ProviderSignInStart> {
+    try {
+      const begun = await this.api.beginProviderSignIn(provider, ProviderSignInAttempt.landing(), act, returnsToApp);
+      return begun.status === 'neither' ? this.endedOn(begun.line) : begun;
+    } catch (error: unknown) {
+      return this.endedOnAFailure(error);
+    }
+  }
+
+  /**
+   * The start of a sign-in through a sheet of the device's own: the door is asked for what the
+   * sheet is asked with, from the page the browser stands on. Where it answers that, the sheet can
+   * be raised; anything else is what a start comes to where it ends on the page.
+   */
+  private async sheetStart(
+    provider: SignInProviderKey
+  ): Promise<{ status: 'sheet'; ask: ProviderSheetAsk } | Exclude<ProviderSignInStart, { status: 'go' }>> {
+    try {
+      const begun = await this.api.beginProviderSheet(provider, ProviderSignInAttempt.landing());
+      return begun.status === 'neither' ? this.endedOn(begun.line) : begun;
+    } catch (error: unknown) {
+      return this.endedOnAFailure(error);
+    }
+  }
+
+  /**
+   * The finish of a sign-in that went to a window of the system's own: the window is opened at the
+   * address the door answered, and once it is gone the one value its own result handed is handed
+   * to the door, as it is. Nothing is read from an address. A window the person closed comes to
+   * nothing said; one that failed, in whatever way, comes to the sentence of a try that did not
+   * finish; and neither asks the door anything.
+   */
+  private async handedBy(
+    open: SignInProviderWindow,
+    address: string,
+    page?: SignInPage
+  ): Promise<ProviderSignInReturn> {
+    try {
+      const came = await open(address);
+      if (came?.status === 'closed') {
+        return { status: 'ended' };
+      }
+      if (came?.status !== 'handed' || !ProviderSignInAttempt.isText(came.value)) {
+        return this.endedOn(undefined);
+      }
+
+      return this.cameTo(await this.api.finishProviderSignIn(came.value), page);
+    } catch (error: unknown) {
+      return this.endedOnAFailure(error);
+    }
+  }
+
+  /**
+   * The finish of a sign-in through a sheet of the device's own: the sheet is raised with what the
+   * door answered it is asked with, and once it is gone its signed answer is handed to the door,
+   * with the two parts of the person's name where the device gave them. A sheet the person closed
+   * comes to nothing said; one that failed, in whatever way, comes to the sentence of a try that
+   * did not finish; and neither asks the door anything.
+   */
+  private async answeredBy(
+    raise: SignInProviderSheet,
+    ask: ProviderSheetAsk,
+    page?: SignInPage
+  ): Promise<ProviderSignInReturn> {
+    try {
+      const came = await raise(ask);
+      if (came?.status === 'closed') {
+        return { status: 'ended' };
+      }
+      if (came?.status !== 'answered' || !ProviderSignInAttempt.isText(came.signedAnswer)) {
+        return this.endedOn(undefined);
+      }
+
+      return this.cameTo(await this.api.answerProviderSheet(came.signedAnswer, came.name), page);
+    } catch (error: unknown) {
+      return this.endedOnAFailure(error);
+    }
+  }
+
+  /** What the door's answer to a finish, to the making of an account or to what a sheet answered comes to on the page. */
   private cameTo(answered: ProviderSignInFinish, page?: SignInPage): ProviderSignInReturn {
     if (answered.status === 'open' || answered.status === 'confirmed') {
       return answered;
@@ -218,6 +385,20 @@ export class ProviderSignInAttempt {
   ): boolean {
     const kept = !!ended.sharedEmail || ended.ending === SignInEndings.EMAIL_NOT_PROVEN;
     return page === 'sign-up' ? kept && ended.ending === ProviderSignInAttempt.NOT_JOINED : kept;
+  }
+
+  /**
+   * The landing a start hands the door: the address of the page the browser stands on, as the
+   * browser holds it, with its path, its query and its fragment.
+   */
+  private static landing(): string {
+    const { pathname, search, hash } = window.location;
+    return `${pathname}${search}${hash}`;
+  }
+
+  /** Whether `value` is text that is not blank. */
+  private static isText(value: unknown): value is string {
+    return typeof value === 'string' && value.trim().length > 0;
   }
 
   /**

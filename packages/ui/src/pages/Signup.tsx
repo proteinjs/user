@@ -16,6 +16,7 @@ import { AuthFormFields } from '../auth/AuthFormFields';
 import { SignInPageFacts } from '../auth/SignInPageFacts';
 import { SignInProviderButtons, SignInTries, useSignInTries } from '../auth/SignInProviderButtons';
 import { useProviderReturn } from '../auth/SignInProviderReturn';
+import type { InPlaceHost } from '../auth/SignInProviderReturn';
 import { AuthPageProducts } from '../auth/AuthPageProduct';
 import { AuthQuietLink } from '../auth/AuthQuietLink';
 
@@ -83,7 +84,7 @@ const OpenSignup: React.FC = () => {
     );
   }
 
-  return <SignupForm token='' inviteEmail='' tries={tries} />;
+  return <SignupForm token='' inviteEmail='' tries={tries} inPlace={returning.inPlace} />;
 };
 
 /** An invite link: the invite is checked on load (four gray bars while it is), then the form with its address fixed. */
@@ -138,7 +139,7 @@ const InvitedSignup: React.FC<{ token: string }> = ({ token }) => {
     return <SignupClosedPanel body={initializationError} />;
   }
 
-  return <SignupForm token={token} inviteEmail={inviteEmail} tries={null} />;
+  return <SignupForm token={token} inviteEmail={inviteEmail} tries={null} inPlace={null} />;
 };
 
 /** The panel for a sign-up that cannot go on: a sentence and the way back to Log in. */
@@ -160,12 +161,16 @@ const SignupClosedPanel: React.FC<{ body: string }> = ({ body }) => (
  * the place above its fields from them and the rows under its button, tells the page when its own submit
  * begins, so that whatever the page was saying goes, and takes no submit while a row's try is out. The invite
  * form hosts no row and says so with `null`: it is its fields and its one button, as before.
+ *
+ * `inPlace` is what that page hands the rows for a try that is finished on the page itself, where the
+ * product's own app ran it (`useProviderReturn`): the form hands it on as it is. The invite form says `null`.
  */
-const SignupForm: React.FC<{ token: string; inviteEmail: string; tries: SignInTries | null }> = ({
-  token,
-  inviteEmail,
-  tries,
-}) => {
+const SignupForm: React.FC<{
+  token: string;
+  inviteEmail: string;
+  tries: SignInTries | null;
+  inPlace: InPlaceHost | null;
+}> = ({ token, inviteEmail, tries, inPlace }) => {
   const [fieldErrors, setFieldErrors] = useState<AuthFieldErrors<SignupField>>({});
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
@@ -315,7 +320,7 @@ const SignupForm: React.FC<{ token: string; inviteEmail: string; tries: SignInTr
           <AuthButton busy={busy} disabled={!!tries?.out}>
             Sign up
           </AuthButton>
-          {tries && (
+          {tries && inPlace && (
             // The companies' rows alone: a company's sign-in makes the account, and lands where the
             // form's own sign-up lands. No line of what was kept for one log-in is said on this page.
             <SignInProviderButtons
@@ -323,6 +328,7 @@ const SignupForm: React.FC<{ token: string; inviteEmail: string; tries: SignInTr
               destination='/'
               formOut={busy}
               keptForLogInShown={false}
+              inPlace={inPlace}
               companiesAlone
               onTry={() => {
                 // A row's try takes away the form's own line and the lines under its fields.

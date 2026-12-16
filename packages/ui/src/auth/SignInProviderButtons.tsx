@@ -4,9 +4,12 @@ import { DEVICE_UNLOCK_WORDS, PasskeyCeremonies, SIGN_IN_PROVIDER_KEYS, SignInPr
 import type { ProviderConfirmedAct } from '@proteinjs/user';
 import { AuthButton, AuthButtonColors } from './AuthButton';
 import { AuthPageProducts } from './AuthPageProduct';
+import type { SignInPage } from './AuthPageProduct';
 import { PasskeyLoginAttempt } from './PasskeyLoginAttempt';
-import { ProviderSignInAttempt, ProviderSignInStart } from './ProviderSignInAttempt';
+import { ProviderSignInAttempt } from './ProviderSignInAttempt';
+import type { ProviderSignInReturn, ProviderSignInRoad, ProviderSignInStart } from './ProviderSignInAttempt';
 import { SignInPageFacts } from './SignInPageFacts';
+import type { InPlaceHost } from './SignInProviderReturn';
 
 /**
  * The slot's own words: the divider's; each company's own words for its button, by the company's
@@ -153,6 +156,16 @@ export function useSignInTries(page: {
  * is left. A try that ended on the page instead is handed to `onCame`, with what its start came to,
  * and the row is free again.
  *
+ * WHERE THE PRODUCT'S OWN APP RUNS THE TRY, the browser goes nowhere. The row reads the road once,
+ * while it first renders, beside the mark (`ProviderSignInAttempt.roadOf`): the sheet of the
+ * device's own that the product hands for the company, else the window its app opens, else none,
+ * and with none the browser goes to the company's page as above. A row with an `act` never takes
+ * a sheet. On such a road the whole try runs on the page the tap was made on
+ * (`ProviderSignInAttempt.inPlace`), as the page that drew the row says it is (`page`), and the row
+ * waits until it is over. What it came to is handed to the page that drew the row: `onCame` where
+ * it ended at its start, as on every road, and `onFinished` where it was finished. The row is
+ * then free again.
+ *
  * ITS BUSY MARK is the row's own to hold, from the tap on. A page that holds one try for many rows
  * says it instead (`busy`), and says while the row takes no tap (`disabled`). A page the browser
  * brings back from its history as it stood has the row free again.
@@ -164,6 +177,14 @@ export const SignInProviderRow: React.FC<{
   act?: ProviderConfirmedAct;
   /** The row's try ended on the page it began on: what its start came to. */
   onCame: (came: Exclude<ProviderSignInStart, { status: 'go' }>) => void;
+  /**
+   * The row's try was finished on the page it began on, where the product's own app ran it: what it
+   * came to, as a return's finish comes to it. A page whose rows the product's app runs says what it
+   * does with one; where none is said, what such a try came to goes nowhere.
+   */
+  onFinished?: (came: ProviderSignInReturn) => void;
+  /** The page the row stands on, where it is one a person can log in or sign up on: a try that is finished on it is finished as that page's. */
+  page?: SignInPage;
   /** The tap: the row's try begins. */
   onTry?: () => void;
   /** Whether the row's try is out, where its page holds that. With none said, the row holds it. */
@@ -176,14 +197,14 @@ export const SignInProviderRow: React.FC<{
   wordsRoom?: string[];
   /** The size of the largest mark of the row's column (`AuthButton`). */
   marksRoom?: number;
-}> = ({ provider, act, onCame, onTry, busy, disabled, mark, wordsRoom, marksRoom }) => {
-  const [own] = useState<{ mark?: ComponentType; size?: number }>(() => {
-    if (mark) {
-      return { mark };
-    }
-
+}> = ({ provider, act, onCame, onFinished, page, onTry, busy, disabled, mark, wordsRoom, marksRoom }) => {
+  const [own] = useState<{ mark?: ComponentType; size?: number; road?: ProviderSignInRoad }>(() => {
     const product = AuthPageProducts.registered();
-    return { mark: product?.signInProviderMark?.(provider), size: product?.signInProviderMarkSize?.(provider) };
+    const drawn = mark
+      ? { mark }
+      : { mark: product?.signInProviderMark?.(provider), size: product?.signInProviderMarkSize?.(provider) };
+    // A row that draws nothing takes no tap: no road is asked for it.
+    return drawn.mark ? { ...drawn, road: ProviderSignInAttempt.roadOf(product, provider, act) } : drawn;
   });
   const [out, setOut] = useState(false);
   useBroughtBack(() => setOut(false));
@@ -191,6 +212,18 @@ export const SignInProviderRow: React.FC<{
   const onTap = async () => {
     setOut(true);
     onTry?.();
+    if (own.road) {
+      // The product's own app runs this try, and the page is never left: both halves run here.
+      const ran = await new ProviderSignInAttempt().inPlace(provider, own.road, { act, page });
+      setOut(false);
+      if (ran.half === 'start') {
+        onCame(ran.came);
+      } else {
+        onFinished?.(ran.came);
+      }
+      return;
+    }
+
     const came = await new ProviderSignInAttempt().begin(provider, act);
     if (came.status === 'go') {
       // The company's own page, by the address the door answered. This page stays in history, and the
@@ -258,6 +291,9 @@ export const SignInProviderRow: React.FC<{
  * A COMPANY'S TRY (`ProviderSignInAttempt`) asks the door for the company's own page and the browser
  * goes there, to the address the door answered: the row keeps its busy mark until the page is left.
  * A browser that is already signed in is handed no page to go to, and `destination` is loaded anew.
+ * Where the product's own app runs the try, the browser goes nowhere and the try is finished on this
+ * page (`SignInProviderRow`): what it came to is the page's to follow, in the one place it follows
+ * a return (`inPlace`), and the keyboard's focus is owed to the row that was tapped.
  *
  * THE PASSKEY'S TRY (`PasskeyLoginAttempt`). A try that opens the session loads `destination` anew,
  * replacing this page, as the form's own log-in does, and the row keeps its busy mark until then. A
@@ -285,9 +321,15 @@ export const SignInProviderButtons: React.FC<{
   keptForLogInShown: boolean;
   /** A row's try begins: the form takes its own lines away, as the page takes away what it was saying. */
   onTry: () => void;
+  /**
+   * What the page that hosts the slot hands its rows for a try that is finished on the page, where
+   * the product's own app ran it: which page it is, and the one place that follows what the try
+   * came to (`useProviderReturn`).
+   */
+  inPlace: InPlaceHost;
   /** Whether the slot is the companies' rows alone, with no passkey row: a page that makes an account says so. */
   companiesAlone?: boolean;
-}> = ({ tries, destination, formOut, keptForLogInShown, onTry, companiesAlone }) => {
+}> = ({ tries, destination, formOut, keptForLogInShown, onTry, inPlace, companiesAlone }) => {
   const [companies] = useState<{ key: SignInProviderKey; mark: ComponentType; markSize?: number }[]>(() => {
     const product = AuthPageProducts.registered();
     const rows: { key: SignInProviderKey; mark: ComponentType; markSize?: number }[] = [];
@@ -328,6 +370,12 @@ export const SignInProviderButtons: React.FC<{
 
     focusOwed.current = company;
     tries.rowEnds(came.sentence);
+  };
+
+  /** A company's row's try was finished on this page, where the product's own app ran it: what it came to is the page's to follow. */
+  const onCompanyFinished = (company: SignInProviderKey, came: ProviderSignInReturn) => {
+    focusOwed.current = company;
+    inPlace.follow(came);
   };
 
   const onPasskey = async () => {
@@ -388,6 +436,8 @@ export const SignInProviderButtons: React.FC<{
               onTry();
             }}
             onCame={(came) => onCompanyCame(key, came)}
+            page={inPlace.page}
+            onFinished={(came) => onCompanyFinished(key, came)}
           />
         ))}
         {passkeyStands && (
