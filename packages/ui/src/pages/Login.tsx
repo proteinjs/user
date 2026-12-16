@@ -6,6 +6,7 @@ import { Helmet } from 'react-helmet';
 import { Navigate, useLocation } from 'react-router-dom';
 import { AuthLayout } from '../auth/AuthLayout';
 import { AuthMessageLine } from '../auth/AuthMessageLine';
+import { CreateAccountQuestion } from '../auth/CreateAccountQuestion';
 import { LoginForm } from '../auth/LoginForm';
 import { PasskeyPrompt } from '../auth/PasskeyPrompt';
 import { SignInPageFacts } from '../auth/SignInPageFacts';
@@ -22,14 +23,20 @@ import { ReturnTo } from '../auth/ReturnTo';
  * above the fields. The state key is this page's API; anything that is not a non-empty string is no
  * message.
  *
+ * It may carry instead the line of what a sign-in with a company kept for one log-in
+ * (`keptForLogIn`): the sign-in came back to a page a person cannot log in on, which sent them here.
+ * That line stands above the fields as it does where a sign-in came back to this page, and a log-in
+ * made at it says so to its door.
+ *
  * Where the sign-in should land travels separately, in the URL's fragment (`#returnTo=<path>`,
  * `ReturnTo`): state is lost on a reload of the page, the fragment is not.
  */
-export type LoginLocationState = { message?: string };
+export type LoginLocationState = { message?: string; keptForLogIn?: string };
 
-function arrivalMessage(state: unknown): string | undefined {
-  const message = (state as LoginLocationState | null | undefined)?.message;
-  return typeof message === 'string' && message.length > 0 ? message : undefined;
+/** One line the arrival carried, by its name in the state: anything that is not a non-empty string is none. */
+function arrivalLine(state: unknown, name: keyof LoginLocationState): string | undefined {
+  const line = (state as LoginLocationState | null | undefined)?.[name];
+  return typeof line === 'string' && line.length > 0 ? line : undefined;
 }
 
 /**
@@ -74,6 +81,11 @@ function newAccountLine(): { words: string; href: string } | undefined {
  * the password would have. Where the sign-in reached no account and a log-in can follow it, the
  * place above the fields names the company, and that line stays while the person logs in; the form
  * is told while it is what the place draws, so a log-in made at it says so to its door.
+ *
+ * Where the sign-in reached no account and one may be made here, the page asks first: the question
+ * takes the form's place under its own title (`CreateAccountQuestion`), and nothing is made before
+ * the person taps Create account. Log in another way brings the form back, with the line that names
+ * the company above its fields.
  */
 const LoginComponent: React.FC = () => {
   const passkey = usePasskeyStep();
@@ -84,7 +96,8 @@ const LoginComponent: React.FC = () => {
   // on, the sentence a row's try ended on and what a return from a company ended on are each written
   // into it, and a try's start empties its sentences.
   const tries = useSignInTries({
-    arrival: arrivalMessage(location.state),
+    arrival: arrivalLine(location.state, 'message'),
+    keptAtArrival: arrivalLine(location.state, 'keptForLogIn'),
     stepLine: passkey.returnedWith,
     emptyStepLine: passkey.leave,
   });
@@ -94,14 +107,14 @@ const LoginComponent: React.FC = () => {
   // purpose: each starts a flow of its own that does not end in a sign-in on this page.
   const landing = ReturnTo.landing(location.hash);
   // Back from a company's page: its sign-in is finished here, and lands where a log-in lands.
-  const returning = useProviderReturn({ tries, destination: landing });
+  const returning = useProviderReturn({ page: 'log-in', tries, destination: landing });
 
   // A signed-in person never sees this page: the landing replaces it before anything of the form renders.
   if (UserAuth.isLoggedIn()) {
     return <Navigate to={landing} replace />;
   }
 
-  if (returning) {
+  if (returning.shows === 'title') {
     // Until the door has answered: the page's own layout and title, and nothing under it.
     return (
       <>
@@ -109,6 +122,18 @@ const LoginComponent: React.FC = () => {
           <title>Log in</title>
         </Helmet>
         <AuthLayout title='Log in' />
+      </>
+    );
+  }
+
+  if (returning.shows === 'question') {
+    // No account uses the company's sign-in, and one may be made: the question, in the form's place.
+    return (
+      <>
+        <Helmet>
+          <title>Log in</title>
+        </Helmet>
+        <CreateAccountQuestion question={returning.question} />
       </>
     );
   }

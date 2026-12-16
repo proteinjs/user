@@ -4,8 +4,9 @@ import { Typography } from '@mui/material';
 /**
  * The one line above a log-in form's fields: a plain sentence for the person arriving (why they were
  * just signed out), the line a passkey step ended on, the sentence a try at logging in ended on, or
- * the line that names the company account a sign-in came with. With no sentence nothing is drawn,
- * and no room is kept for one.
+ * the line that names the company account a sign-in came with. Above a sign-up form's fields it is
+ * the sentence a sign-in with a company ended on. With no sentence nothing is drawn, and no room is
+ * kept for one.
  */
 export const AuthMessageLine: React.FC<{ message: string | undefined }> = ({ message }) =>
   message ? (

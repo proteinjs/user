@@ -39,7 +39,9 @@ export interface PasskeyStepBodyProps {
  * THE BODY OF A PASSKEY STEP, as a drawing that knows no words of its own: the message place, ONE
  * button whose content is its words with an optional mark before them, and one optional quiet line
  * under it. Its words, its mark and what its button and its line do are handed to it. It makes no
- * request and raises no sheet: whoever draws through it holds the step.
+ * request and raises no sheet: whoever draws through it holds the step. The question a page asks
+ * before an account is made stands in a form's place as a step does, and is drawn through it too
+ * (`CreateAccountQuestion`).
  *
  * The mark and the words stand together in the middle of the button, the mark 8px before the words,
  * each on the middle of the button's line.

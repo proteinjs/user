@@ -1,69 +1,146 @@
 import { useEffect, useRef, useState } from 'react';
-import { useLocation } from 'react-router-dom';
-import { UserAuth } from '@proteinjs/user';
-import { ProviderSignInAttempt } from './ProviderSignInAttempt';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { uiRoutes, UserAuth } from '@proteinjs/user';
+import type { SignInPage } from './AuthPageProduct';
+import type { CreateAccountAsked } from './CreateAccountQuestion';
+import { ProviderSignInAttempt, ProviderSignInReturn } from './ProviderSignInAttempt';
 import type { SignInTries } from './SignInProviderButtons';
+import type { LoginLocationState } from '../pages/Login';
+
+/**
+ * What stands in the form's place on a page that hosts the return from a company:
+ * - `form`: nothing does: the page's own form stands, with every row;
+ * - `title`: the page's own layout with its title and nothing under it;
+ * - `question`: the question of whether an account is made (`CreateAccountQuestion`), with its one
+ *   line and its two acts.
+ */
+export type ProviderReturnPlace =
+  | { shows: 'form' }
+  | { shows: 'title' }
+  | { shows: 'question'; question: CreateAccountAsked };
 
 /**
  * THE RETURN FROM A COMPANY, as a page that hosts it holds it: a sign-in with a company comes back
  * to the page it began on, and that page finishes it (`ProviderSignInAttempt.finish`). A page calls
- * this once, with its tries and the address its log-in lands on, and is answered whether a return
- * is being finished.
+ * this once, saying which page it is, with its tries and the address its sign-in lands on, and is
+ * answered what stands in its form's place (`ProviderReturnPlace`).
  *
- * WHILE IT IS (`true`), from the page's first render on: the page shows its own layout with its
- * title and nothing under it, so no form, no row and no word stands before the door has answered.
- * Whether the browser came back from a company is read once, while the page first renders, from the
- * address it was opened at. A signed-in person finishes nothing here: the page sends them on, as it
- * does on any day.
+ * WHILE THE DOOR IS ASKED (`title`), from the page's first render on: the page shows its own layout
+ * with its title and nothing under it, so no form, no row and no word stands before the door has
+ * answered. Whether the browser came back from a company is read once, while the page first
+ * renders, from the address it was opened at. A signed-in person finishes nothing here: the page
+ * sends them on, as it does on any day.
  *
- * WHEN THE DOOR HAS ANSWERED. A session that is open loads `destination` anew, replacing this page,
- * as the form's own log-in does; the page shows its title alone until then. Anything else brings the
- * page's form back with every row, and what the sign-in ended on is written into the page's tries:
- * its one sentence, the line of what it kept for one log-in, or nothing.
+ * THE ONE PLACE THAT FOLLOWS WHAT A HALF CAME TO (`follow`), for the finish and for the making of an
+ * account alike, so a page that finishes a sign-in follows it nowhere else:
+ * - a session that is open loads `destination` anew, replacing this page, as the form's own
+ *   sign-in does; the page stands as it stood until then;
+ * - where an account may be made, the page asks first (`question`): nothing is made, and nothing
+ *   is asked of the door, before the person taps;
+ * - anything else brings the page's form back with every row, and what the sign-in ended on is
+ *   written into the page's tries: its one sentence, the line of what it kept for one log-in, or
+ *   nothing.
+ *
+ * THE QUESTION'S TWO ACTS are this hook's. Create account makes the account
+ * (`ProviderSignInAttempt.create`): the question says while the making is out, so its button waits
+ * and no other act stands, and what the making came to is followed in the one place. Log in another
+ * way ends the question as a sign-in that kept something for one log-in ends: the form is back,
+ * with that line above its fields. The question lives in the page's memory alone, so a reload shows
+ * the plain page.
+ *
+ * A PAGE A PERSON CANNOT LOG IN ON (the sign-up page) says nothing that asks for a log-in. The line
+ * of what was kept for one log-in, and the sentence of an account that logs in the way it usually
+ * does, go to the log-in page with the person, replacing this page, in the state that page reads
+ * as it arrives (`LoginLocationState`). Every other ending of a try that began here is said here.
  *
  * The door is asked once for a return: once by a page, whatever the page renders afterwards, and
  * not again by a page that is mounted anew once the mark is off the address the browser holds.
  */
-export function useProviderReturn(page: {
+export function useProviderReturn(host: {
+  /** Which page hosts the return: the page the try began on. */
+  page: SignInPage;
   /** The page's tries (`useSignInTries`): what the return ended on is said through them. */
   tries: SignInTries;
-  /** The address loaded anew once the return has opened the session: the page's own landing. */
+  /** The address loaded anew once the session is open: the page's own landing. */
   destination: string;
-}): boolean {
+}): ProviderReturnPlace {
   const { search } = useLocation();
+  const navigate = useNavigate();
   const [finishing, setFinishing] = useState(() => !UserAuth.isLoggedIn() && ProviderSignInAttempt.cameBackTo(search));
+  /**
+   * The question the page asks, while it stands: its one line, the line of what was kept for one
+   * log-in, and whether the making of the account is out.
+   */
+  const [asking, setAsking] = useState<{ line: string; kept: string; creating: boolean } | undefined>();
   /** Whether the door was asked: once for a page, also where its effects run twice. */
   const asked = useRef(false);
   /** Whether the page still stands: what the door answers a page that was left changes nothing. */
   const stands = useRef(true);
+
+  const follow = (came: ProviderSignInReturn): void => {
+    if (!stands.current) {
+      return;
+    }
+    if (came.status === 'open') {
+      // REPLACE, as the form's own sign-in does: the landing is loaded anew under the session that
+      // was opened, and this page leaves history.
+      window.location.replace(host.destination);
+      return;
+    }
+    if (came.status === 'canCreate') {
+      setAsking({ line: came.question, kept: came.kept, creating: false });
+      setFinishing(false);
+      return;
+    }
+    if (host.page === 'sign-up' && (came.status === 'kept' || (came.status === 'ended' && came.asksToLogIn))) {
+      // To the log-in page with what asks for a log-in, replacing this page: a move inside the page,
+      // since no session changed. This page stands as it stood until the log-in page has taken its place.
+      const carried: LoginLocationState =
+        came.status === 'kept' ? { keptForLogIn: came.line } : { message: came.sentence };
+      navigate(`/${uiRoutes.auth.login}`, { replace: true, state: carried });
+      return;
+    }
+
+    if (came.status === 'kept') {
+      host.tries.keptForLogIn(came.line);
+    } else {
+      // A confirmation is for the page of the act it confirms: a page a person logs in or signs up on
+      // says nothing of one.
+      host.tries.rowEnds(came.status === 'ended' ? came.sentence : undefined);
+    }
+    setAsking(undefined);
+    setFinishing(false);
+  };
+
   useEffect(() => {
     stands.current = true;
     if (finishing && !asked.current) {
       asked.current = true;
-      void new ProviderSignInAttempt().finish().then((came) => {
-        if (!stands.current) {
-          return;
-        }
-        if (came.status === 'open') {
-          // REPLACE, as the form's own log-in does: the landing is loaded anew under the session the
-          // sign-in opened, and this page leaves history.
-          window.location.replace(page.destination);
-          return;
-        }
-
-        if (came.status === 'kept') {
-          page.tries.keptForLogIn(came.line);
-        } else {
-          // A confirmation is for the page of the act it confirms: a log-in page says nothing of one.
-          page.tries.rowEnds(came.status === 'ended' ? came.sentence : undefined);
-        }
-        setFinishing(false);
-      });
+      void new ProviderSignInAttempt().finish(host.page).then(follow);
     }
     return () => {
       stands.current = false;
     };
   }, []);
 
-  return finishing;
+  if (finishing) {
+    return { shows: 'title' };
+  }
+  if (!asking) {
+    return { shows: 'form' };
+  }
+
+  return {
+    shows: 'question',
+    question: {
+      line: asking.line,
+      creating: asking.creating,
+      create: () => {
+        setAsking({ ...asking, creating: true });
+        void new ProviderSignInAttempt().create(host.page).then(follow);
+      },
+      // The question ends as a sign-in that kept something for one log-in ends.
+      logInAnotherWay: () => follow({ status: 'kept', line: asking.kept }),
+    },
+  };
 }

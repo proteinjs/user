@@ -16,6 +16,7 @@
 import React from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
+import { MemoryRouter } from 'react-router-dom';
 import { SourceRepository } from '@proteinjs/reflection';
 import type { InitializeSignupResponse } from '@proteinjs/user';
 import { SIGN_IN_PAGE_FACTS_SCRIPT_KEY } from '@proteinjs/user';
@@ -63,8 +64,13 @@ afterEach(async () => {
 async function renderSignup(url: string) {
   window.history.replaceState({}, '', url);
   const Signup = signupPage.component;
+  // In a router, as a product mounts it: the page without an invite reads its own address there.
   await act(async () => {
-    root.render(<Signup urlParams={{}} />);
+    root.render(
+      <MemoryRouter initialEntries={[url]}>
+        <Signup urlParams={{}} />
+      </MemoryRouter>
+    );
   });
 }
 
