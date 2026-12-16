@@ -29,7 +29,8 @@ export interface AuthButtonProps {
    * A mark drawn before the words: 17px tall in the button's own ink, in a seat 24px wide with 10px
    * after it. The mark and the words stand together in the middle of the button. The seat is the
    * mark's center: a mark that draws at a size of its own stands whole and centered on it, also
-   * where it is larger than the seat.
+   * where it is larger than the seat. The outlined form draws a mark inside its stroke, so the
+   * stroke stays whole over one as tall as the button.
    */
   mark?: ComponentType;
   /**
@@ -85,6 +86,10 @@ const OUTLINED_STROKE_ON_A_LIGHT_PAGE = '#747775';
  * stand, also on a touch screen, where a tap's hover would otherwise stay. Where a pointer hovers,
  * the theme's hover wash lies over the paper.
  *
+ * What the pill holds is drawn inside its stroke, as its ripple is: a mark that stands the pill's
+ * whole height, with a ground of its own, leaves the stroke whole, and nothing of a mark shows
+ * outside the pill.
+ *
  * In colors of its own (`ownColors`) the pill reads nothing of the theme's palette: its ground, its
  * ink and the light page's stroke stand on every page, its hover wash is its own ink's, and while it
  * waits its words keep its own ink, fainter, where the theme's waiting ink could not be read on its
@@ -97,6 +102,7 @@ function outlinedFace(theme: Theme, own?: AuthButtonColors) {
       color: own.ink,
       backgroundColor: own.ground,
       borderColor: OUTLINED_STROKE_ON_A_LIGHT_PAGE,
+      overflow: 'hidden',
       '&:hover': { backgroundColor: own.ground, borderColor: OUTLINED_STROKE_ON_A_LIGHT_PAGE },
       '@media (hover: hover)': {
         '&:hover': { backgroundImage: `linear-gradient(${wash}, ${wash})` },
@@ -114,6 +120,7 @@ function outlinedFace(theme: Theme, own?: AuthButtonColors) {
     color: theme.palette.text.primary,
     backgroundColor: ground,
     borderColor: stroke,
+    overflow: 'hidden',
     '&:hover': { backgroundColor: ground, borderColor: stroke },
     '@media (hover: hover)': {
       '&:hover': {
