@@ -45,12 +45,13 @@ export const PROVIDER_SIGN_IN_ENDINGS = [
 export type ProviderSignInEnding = (typeof PROVIDER_SIGN_IN_ENDINGS)[number];
 
 /**
- * The act of a signed-in person that a sign-in with a company may confirm, by the name the act's
- * own confirmation knows it by (`PasskeyConfirmationPurpose`): `delete`, the deletion of the
- * person's own account. Which accounts may give which company for it is the server's alone to say
+ * An act of a signed-in person that a sign-in with a company may confirm, by the name the act's
+ * own confirmation knows it by (`PasskeyConfirmationPurpose`): `add`, the adding of a passkey;
+ * `remove`, the removal of one; and `delete`, the deletion of the person's own account. Which
+ * accounts may give which company for which of them is the server's alone to say
  * (`PasskeysService.list().proofs`).
  */
-export type ProviderConfirmedAct = 'delete';
+export type ProviderConfirmedAct = 'add' | 'remove' | 'delete';
 
 /**
  * What a sheet of the device's own is asked with, for a sign-in that began through one (a start

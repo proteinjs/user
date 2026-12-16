@@ -55,10 +55,15 @@ export type EnabledSignInProvider = {
    */
   addresses?: SignInProviderAddresses;
   /**
-   * Whether a sign-in with this company may confirm the deletion of an account that is joined to
-   * it. A product that does not answer has it off. It is taken as on only for a company whose own
-   * description names where it takes its tokens back, so that the company can be told the account
-   * is going.
+   * Whether a sign-in with this company may confirm an act of an account that is joined to it. A
+   * product that does not answer has it off, and the company then confirms nothing here. What it
+   * confirms where the product says yes follows the account, and is the confirmations' owner's to
+   * say (`PasskeyConfirmations.proofs`):
+   * - for an account that holds a password, the deletion of the account alone, and only where the
+   *   company's own description names where it takes its tokens back, so that the company can be
+   *   told the account is going;
+   * - for an account that holds no password, an add, a removal and the deletion of the account,
+   *   whatever addresses the company's description names.
    */
   confirmsDeletion?: boolean;
   /**
@@ -146,8 +151,15 @@ export type SignInProviderHere = {
   /** This site's own origin, from the address the product declared (scheme, host, port; no trailing slash). */
   siteOrigin: string;
   /**
+   * Present, and true, only where the product says a sign-in with this company may confirm an act
+   * of an account here: its answer for the company, taken only as the value true.
+   */
+  confirms?: true;
+  /**
    * Present, and true, only where a sign-in with this company may confirm the deletion of an
-   * account here, as the library takes the product's answer.
+   * account that holds a password here, as the library takes the product's answer: the product
+   * says the company confirms here, and the company's own description names where it takes its
+   * tokens back.
    */
   confirmsDeletion?: true;
   /** Present only where the product named, as a text, the page a sign-in that confirms an act returns to. */
@@ -194,8 +206,9 @@ export interface EnabledSignInMethods extends Loadable {
  *
  * Which companies are on is read through narrow readers over the one answer: the keys alone
  * (`providerKeys`), which is all a page is told; the keys of the companies whose sign-in may
- * confirm a deletion here (`providersConfirmingDeletion`), which is all the confirmations' owner
- * is told; the keys of the companies that have a sheet of the device's own here
+ * confirm an act here (`providersConfirming`), and of those that may confirm the deletion of an
+ * account that holds a password (`providersConfirmingDeletion`), which is all the confirmations'
+ * owner is told; the keys of the companies that have a sheet of the device's own here
  * (`providersWithSheet`); and what a sign-in at one company is made with (`provider`), which is
  * asked where such a sign-in is made and nowhere else. So what writes a page never holds a
  * client's secret or its signing key. One reader more names no company at all: where a sign-in
@@ -228,10 +241,20 @@ export class SignInMethods {
   }
 
   /**
-   * The keys of the companies whose sign-in may confirm the deletion of an account here, in the
-   * library's order: a company that is on, that the product says confirms a deletion here, and
-   * whose own description names where it takes its tokens back. None where the product does not
-   * answer for any.
+   * The keys of the companies whose sign-in may confirm an act of an account here, in the
+   * library's order: a company that is on, and that the product says confirms here. None where
+   * the product does not answer for any. Which acts, and of which accounts, is the confirmations'
+   * owner's to say.
+   */
+  async providersConfirming(): Promise<SignInProviderKey[]> {
+    return (await this.providersOn()).filter((provider) => provider.confirms).map((provider) => provider.key);
+  }
+
+  /**
+   * The keys of the companies whose sign-in may confirm the deletion of an account that holds a
+   * password here, in the library's order: a company that is on, that the product says confirms
+   * here, and whose own description names where it takes its tokens back. None where the product
+   * does not answer for any.
    */
   async providersConfirmingDeletion(): Promise<SignInProviderKey[]> {
     return (await this.providersOn()).filter((provider) => provider.confirmsDeletion).map((provider) => provider.key);
@@ -281,8 +304,9 @@ export class SignInMethods {
    * - no company where this site's own address is not taken (`siteOrigin`);
    * - not a company whose handed addresses are not all taken (`allOnLoopback`);
    * - not a company whose handed client is of a kind the company does not take (`ofAKindTaken`);
-   * - a company confirms a deletion only where the product says so with the value true, and its
-   *   own description names where it takes its tokens back (`confirmsDeletion`);
+   * - a company confirms an act only where the product says so with the value true (`confirms`),
+   *   and the deletion of an account that holds a password only where its own description also
+   *   names where it takes its tokens back (`confirmsDeletion`);
    * - the page a sign-in that confirms an act returns to, as the product named it, where it named
    *   one as a text;
    * - a company has a sheet of the device's own only where the product handed at least one id a
@@ -312,6 +336,7 @@ export class SignInMethods {
         client: handed.client,
         ...(handed.addresses ? { addresses: handed.addresses } : {}),
         siteOrigin,
+        ...(handed.confirmsDeletion === true ? { confirms: true } : {}),
         ...(SignInMethods.confirmsDeletion(key, handed) ? { confirmsDeletion: true } : {}),
         ...(actReturnPage ? { actReturnPage } : {}),
         ...(sheet ? { sheet } : {}),
@@ -372,9 +397,9 @@ export class SignInMethods {
   }
 
   /**
-   * Whether a sign-in with the company `key` may confirm the deletion of an account here: only
-   * where the product says so with the value true, and the company's own description names where
-   * it takes its tokens back.
+   * Whether a sign-in with the company `key` may confirm the deletion of an account that holds a
+   * password here: only where the product says the company confirms here, with the value true,
+   * and the company's own description names where it takes its tokens back.
    */
   private static confirmsDeletion(key: SignInProviderKey, handed: EnabledSignInProvider): boolean {
     return handed.confirmsDeletion === true && SignInProviderDescriptions.of(key).endpoints.revocation !== undefined;

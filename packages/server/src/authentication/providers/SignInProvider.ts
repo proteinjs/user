@@ -35,6 +35,12 @@ export type SignInTry = {
    * challenge of this verifier and never the verifier.
    */
   codeVerifier: string;
+  /**
+   * Present, and true, only for a try that is to confirm an act of a signed-in person: the
+   * company's address then carries what its description asks of such a try
+   * (`SignInProvider.confirmingAsk`), in the place of the ask for its account chooser.
+   */
+  confirmsAnAct?: true;
 };
 
 /** The claims of a company's signed answer, by the names the company gives them. */
@@ -78,8 +84,8 @@ export type NameBesideAnswer = {
  * no company's name:
  * - its key, its three addresses, the address where it takes its tokens back if it has one, and
  *   the form its answer to a try comes back in;
- * - what its address for a try asks: its scopes, whether it carries a code challenge, and the ask
- *   for its account chooser;
+ * - what its address for a try asks: its scopes, whether it carries a code challenge, the ask for
+ *   its account chooser, and what it asks in that ask's place of a try that is to confirm an act;
  * - whether this site's client may prove itself to it with a secret signed at each use, and for
  *   which audience;
  * - the issuer its signed answers name, and whether one of its keys may sign for that issuer;
@@ -134,6 +140,15 @@ export abstract class SignInProvider {
   abstract readonly answerForm: 'query' | 'form_post';
   /** The word the company's answer carries when the person declined on the company's own page. */
   abstract readonly cancelWord: string;
+  /**
+   * What the company's address carries for a try that is to confirm an act of a signed-in person,
+   * in the place of the ask for its account chooser: the ask for a fresh sign-in where the
+   * company's own page names one, and otherwise the ask that has the company show a page of its
+   * own, on which the person acts. None for a company whose page names neither: its address for
+   * such a try then carries no ask. Every description says which it is, from the company's own
+   * page.
+   */
+  abstract readonly confirmingAsk: string | undefined;
 
   protected constructor(readonly endpoints: SignInProviderEndpoints) {}
 
@@ -154,8 +169,10 @@ export abstract class SignInProvider {
    * The company's address for a try, whole: the code flow alone, this site's client, the one
    * return address, the scopes, the carried value, the nonce, the form the answer is to come back
    * in, and, each where the description has it, the S256 challenge of the try's code verifier and
-   * the ask for the company's account chooser. Each is a fixed part of the company's address: the
-   * description says what it carries, and no caller chooses any of it for one try.
+   * the ask for the company's account chooser; for a try that is to confirm an act, what the
+   * description asks of such a try stands in that ask's place (`confirmingAsk`). Each is a fixed
+   * part of the company's address: the description says what it carries for each of the two
+   * kinds of try, and no caller chooses any of it for one try.
    */
   authorizationAddress(attempt: SignInTry): string {
     const address = new URL(this.endpoints.authorization);
@@ -174,8 +191,9 @@ export abstract class SignInProvider {
       );
     }
     asked.push(['response_mode', this.answerForm]);
-    if (this.accountChooserAsk !== undefined) {
-      asked.push(['prompt', this.accountChooserAsk]);
+    const ask = attempt.confirmsAnAct === true ? this.confirmingAsk : this.accountChooserAsk;
+    if (ask !== undefined) {
+      asked.push(['prompt', ask]);
     }
     for (const [name, value] of asked) {
       address.searchParams.set(name, value);

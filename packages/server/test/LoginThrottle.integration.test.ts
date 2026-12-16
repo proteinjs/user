@@ -5186,6 +5186,116 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
       });
     });
 
+    it('an account that holds no password confirms an add, a removal and the deletion of the account by signing in again with a company it is tied to, where the product says that company confirms here: the one owner lists the company for each of the three acts and for no reset, a try begun for each comes back with a confirmation that the act takes once and that no other act takes, and each company is asked in its own way; where the product does not say so the owner lists no company; and an account that holds a password is listed a company for its deletion alone, as before', async () => {
+      await whereAppleConfirmsADeletion(async () => {
+        /** A person's account as a sign-up through a company leaves it: confirmed, with no password. */
+        const withNoPassword = async (email: string) =>
+          await getDbAsSystem().insert(tables.User, { name: 'Company Person', email, emailVerified: true, roles: [] });
+        /** The companies the one owner lists for each act of `user`'s account. */
+        const listed = async (user: User) => ({
+          add: (await owner.proofs(user, 'add')).providers,
+          remove: (await owner.proofs(user, 'remove')).providers,
+          reset: (await owner.proofs(user, 'reset')).providers,
+          delete: (await owner.proofs(user, 'delete')).providers,
+        });
+        /**
+         * A try that is to confirm `act`, begun by `user`, signed in; `company`'s answer for the
+         * person `sub` carried back by a browser that sends no session with it; and the finish,
+         * made by `user`: the address the start answered, and the confirmation the finish handed.
+         */
+        const confirmedWith = async (
+          ip: string,
+          user: User,
+          company: PlayedSignInCompany,
+          act: string,
+          sub: string
+        ) => {
+          testEnv.actAs(user);
+          const { jar, address } = await beginToConfirm(ip, company, { act });
+          nobodySignedIn();
+          await carryBack(ip, company, await company.sendsBack(address, company.person(sub)), jar);
+          testEnv.actAs(user);
+          const finished = await finish(ip, jar);
+          expect([act, Object.keys(finished.sent ?? {}).sort()]).toEqual([act, ['confirmation', 'provider']]);
+          expect(finished.sent.provider).toBe(company.provider);
+          noSession(finished);
+          return { asks: new URL(address).searchParams.get('prompt'), confirmation: finished.sent.confirmation };
+        };
+        // The product says each company confirms here, and passkeys are on for every account.
+        objectCache()[SIGN_IN_METHODS_KEY] = [
+          { ...PlayedSignInCompany.on(google, microsoft, apple), passkeysForEveryone: async () => true },
+        ];
+        google.confirmsDeletion = true;
+        microsoft.confirmsDeletion = true;
+        declareRelyingParty();
+        try {
+          const nora = await withNoPassword('door-one-proof-nora@field.example');
+          const sub = 'door-one-proof-person-1';
+          await tieTo(nora, google, sub);
+          const omar = await withNoPassword('door-one-proof-omar@field.example');
+          await tieTo(omar, microsoft, 'door-one-proof-person-2');
+          const pia = await createAccount('door-one-proof-pia@field.example');
+          await tieTo(pia, google, 'door-one-proof-person-3');
+          await tieTo(pia, apple, 'door-one-proof-person-3a');
+
+          // What the owner lists: each company an account with no password is tied to, for an add,
+          // a removal and the deletion; for an account that holds a password, a company for its
+          // deletion alone, and only one that is told the account is going.
+          expect(await listed(nora)).toEqual({ add: ['google'], remove: ['google'], reset: [], delete: ['google'] });
+          expect(await listed(omar)).toEqual({
+            add: ['microsoft'],
+            remove: ['microsoft'],
+            reset: [],
+            delete: ['microsoft'],
+          });
+          expect(await listed(pia)).toEqual({ add: [], remove: [], reset: [], delete: ['apple'] });
+
+          // An add: the confirmation begins it, once. One earned for an add deletes nothing.
+          const forAnAdd = await confirmedWith('198.20.16.1', nora, google, 'add', sub);
+          expect(forAnAdd.asks).toBe('select_account');
+          await expect(
+            new AccountDeletion().requestDeletion({ providerConfirmation: forAnAdd.confirmation })
+          ).rejects.toThrow();
+          expect((await accountRow(nora)).status).not.toBe('deactivated');
+          const toAdd = await confirmedWith('198.20.16.1', nora, google, 'add', sub);
+          const step = await new Passkeys().beginAdd({ providerConfirmation: toAdd.confirmation });
+          await new Passkeys().finishAdd(step.token, new SoftwareAuthenticator().register(step.options, ORIGIN));
+          const [passkey, ...others] = await passkeysOf(nora);
+          expect(others).toEqual([]);
+          await expect(new Passkeys().beginAdd({ providerConfirmation: toAdd.confirmation })).rejects.toThrow();
+
+          // A removal: the confirmation removes the passkey, and one presented again removes nothing.
+          const toRemove = await confirmedWith('198.20.16.2', nora, google, 'remove', sub);
+          await new Passkeys().remove(passkey.id, { providerConfirmation: toRemove.confirmation });
+          expect(await passkeysOf(nora)).toEqual([]);
+
+          // The deletion: the confirmation deletes the account. Google names no address where it
+          // takes its tokens back, and is asked at none.
+          const toDelete = await confirmedWith('198.20.16.3', nora, google, 'delete', sub);
+          await new AccountDeletion().requestDeletion({ providerConfirmation: toDelete.confirmation });
+          expect((await accountRow(nora)).status).toBe('deactivated');
+          expect(google.takeBacks).toEqual([]);
+
+          // Each company is asked in its own way: a try that is to confirm an act asks Microsoft
+          // for a fresh sign-in, and a try that logs a person in asks it as before.
+          expect((await confirmedWith('198.20.16.4', omar, microsoft, 'add', 'door-one-proof-person-2')).asks).toBe(
+            'login'
+          );
+          nobodySignedIn();
+          const toLogIn = await begin('198.20.16.5', microsoft);
+          expect(new URL(toLogIn.address).searchParams.get('prompt')).toBe('select_account');
+
+          // Where the product does not say that a company confirms here, the owner lists it for no act.
+          microsoft.confirmsDeletion = false;
+          expect(await listed(omar)).toEqual({ add: [], remove: [], reset: [], delete: [] });
+        } finally {
+          google.confirmsDeletion = false;
+          microsoft.confirmsDeletion = false;
+          declareNoRelyingParty();
+        }
+      });
+    });
+
     it('a person who taps a company’s button where the product’s own app raises a sheet of the device’s own is signed in by that sheet’s signed answer, and the browser goes to no page of the company: the start, told by one member read as a plain yes, writes one row of a kind of its own that names no account, holds the company, a nonce and the page, and lasts five minutes at most, sets the try’s one cookie and answers what the sheet is asked with, with this site’s client only where the sheet’s answer may be for it; the answer, handed on in the browser that began the try, is taken once, with nothing exchanged at the company, and signs the person in to the account its id reaches; and where it reaches none the person meets what every sign-in with a company meets: the joining rules, an account made at once on the sign-up page, and the question first on the log-in page', async () => {
       await whereSheetsAreHanded(
         [

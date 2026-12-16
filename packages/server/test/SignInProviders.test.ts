@@ -874,6 +874,49 @@ describe('signing in with a company: its description and the check of its signed
     );
   });
 
+  it("the address a description builds for a try that is to confirm an act asks each company in that company's own way, in the place of the ask for its account chooser, and changes nothing else of the address: Microsoft for a fresh sign-in, Google for its account chooser, and Apple for nothing", () => {
+    const attempt = {
+      clientId: CLIENT.clientId,
+      returnAddress: RETURNED.returnAddress,
+      carriedValue: 'the-value-the-company-carries-back',
+      nonce: RETURNED.nonce,
+      codeVerifier: RETURNED.codeVerifier,
+    };
+    /** What the address a description builds asks, by name, and what it asks in the chooser's place (`prompt`), apart. */
+    const asked = (provider: SignInProvider, toConfirmAnAct: boolean) => {
+      const address = new URL(
+        provider.authorizationAddress(toConfirmAnAct ? { ...attempt, confirmsAnAct: true } : attempt)
+      );
+      const everythingElse: Record<string, string> = {};
+      address.searchParams.forEach((value, name) => {
+        if (name !== 'prompt') {
+          everythingElse[name] = value;
+        }
+      });
+      return { prompt: address.searchParams.get('prompt') ?? undefined, everythingElse };
+    };
+    // Each row: a description, what its address asks of a try that logs a person in, and what it
+    // asks of a try that is to confirm an act. A description at addresses a product handed asks as
+    // the company's own does.
+    const rows: [SignInProvider, string | undefined, string | undefined][] = [
+      [new GoogleSignInProvider(), 'select_account', 'select_account'],
+      [atGoogle, 'select_account', 'select_account'],
+      [new MicrosoftSignInProvider(), 'select_account', 'login'],
+      [atMicrosoft, 'select_account', 'login'],
+      [new AppleSignInProvider(), undefined, undefined],
+      [atApple, undefined, undefined],
+    ];
+
+    for (const [provider, toLogIn, toConfirm] of rows) {
+      const where = `${provider.key} at ${provider.endpoints.authorization}`;
+      const logsIn = asked(provider, false);
+      const confirms = asked(provider, true);
+
+      expect([where, logsIn.prompt, confirms.prompt]).toEqual([where, toLogIn, toConfirm]);
+      expect([where, confirms.everythingElse]).toEqual([where, logsIn.everythingElse]);
+    }
+  });
+
   it("a client that holds a signing key posts a secret signed for that one exchange, which verifies under the public half of its key and names the key, the signer, the company's audience and the client; a client that holds the secret its company gave it posts that secret as it is, at every company; and a key that cannot be read, or a signing key at a company that takes no signed secret, is refused for one reason with nothing asked of the company", async () => {
     const AUDIENCE = 'https://appleid.apple.com';
     const signedAnswer = async () => await appleKey.sign(appleAnswer());

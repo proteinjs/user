@@ -13,6 +13,11 @@ import { SignedAnswerClaims, SignInProvider, SignInProviderEndpoints } from './S
  * - the word of a person who declined (https://developers.google.com/identity/protocols/oauth2/web-server);
  * - when Google stands behind an email
  *   (https://developers.google.com/identity/gsi/web/guides/verify-google-id-token).
+ *
+ * And, from its page as it stood on 2026-12-16:
+ * - that `prompt` takes the three values `none`, `consent` and `select_account`, and that
+ *   `select_account` has Google prompt the person to select an account
+ *   (https://developers.google.com/identity/openid-connect/openid-connect).
  */
 export class GoogleSignInProvider extends SignInProvider {
   private static readonly ENDPOINTS: SignInProviderEndpoints = {
@@ -30,6 +35,8 @@ export class GoogleSignInProvider extends SignInProvider {
   readonly key = 'google';
   readonly answerForm = 'query';
   readonly cancelWord = 'access_denied';
+  /** A try that is to confirm an act asks Google for its account chooser: the person picks their account on Google's own page. */
+  readonly confirmingAsk = 'select_account';
 
   constructor(endpoints: SignInProviderEndpoints = GoogleSignInProvider.ENDPOINTS) {
     super(endpoints);
