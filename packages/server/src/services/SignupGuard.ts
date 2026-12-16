@@ -1,9 +1,15 @@
 import { Loadable, SourceRepository } from '@proteinjs/reflection';
 
 /**
- * What the signup route hands the guard about a no-invite submission: request facts only the
- * route can read, reduced to what an abuse posture needs and never anything that identifies the
- * client on its own.
+ * How a sign-up arrived: typed into the sign-up form (`form`), or through a company the person signed
+ * in with (`provider`), which fills no form.
+ */
+export type SignupArrival = 'form' | 'provider';
+
+/**
+ * What the guard is handed about a no-invite submission, by the checks such a sign-up passes before
+ * an account is made (`SignupAdmission`): request facts only the route it arrived at can read,
+ * reduced to what an abuse posture needs and never anything that identifies the client on its own.
  */
 export type SignupGuardFacts = {
   /** The address the form carries, trimmed and lowercased — the account's address if the signup goes through. */
@@ -23,6 +29,14 @@ export type SignupGuardFacts = {
   clientDevice: string;
   /** Whether the request carried a User-Agent header at all. */
   hasUserAgent: boolean;
+  /**
+   * How the sign-up arrived. The route it arrived at says so in its own code where it asks the
+   * checks, and it is never read from the request. One that arrived through a provider filled no
+   * form, so it carries neither of the form's two fields. Every sign-up the library hands a guard
+   * carries it; it is optional here so that facts written out by hand, as a guard's own cases write
+   * them, still compile.
+   */
+  arrivedBy?: SignupArrival;
 };
 
 /**
