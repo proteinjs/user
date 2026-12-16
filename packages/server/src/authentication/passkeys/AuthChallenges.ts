@@ -16,9 +16,11 @@ export type SignInChallengePurpose = 'signin' | 'first';
  * - `confirm-add`, `confirm-remove`, `confirm-reset` — a signed-in person's fresh assertion before
  *   an act on passkeys: adding one, removing one (the challenge names which), resetting another
  *   person's (the challenge names whose);
+ * - `confirm-delete` — a signed-in person's fresh assertion before the deletion of their own
+ *   account;
  * - `add` — a signed-in person's registration of a passkey.
  */
-export type SessionChallengePurpose = 'confirm-add' | 'confirm-remove' | 'confirm-reset' | 'add';
+export type SessionChallengePurpose = 'confirm-add' | 'confirm-remove' | 'confirm-reset' | 'confirm-delete' | 'add';
 
 /** What a challenge was made for. A challenge made for one purpose is refused for any other. */
 export type AuthChallengePurpose = SignInChallengePurpose | SessionChallengePurpose;

@@ -34,9 +34,11 @@ import { EmailConfirmation } from './EmailConfirmation';
  * for every account (`SignInMethods`: its registered answer, asked here on the server), for any
  * person's account; a declared machine account never adds one. `list()` says which the caller is
  * (`mayAdd`) and which passkeys may be removed, from the rules applied here, so a page keeps no
- * copy of either; and whether a page may ask the caller to add one right after a log-in
+ * copy of either; whether a page may ask the caller to add one right after a log-in
  * (`promptAfterLogin`: the product's registered answer for that prompt, and the account as it
- * stands). The
+ * stands); and which proofs the caller may give for each act a confirmation is asked for
+ * (`proofs`: the answer of the confirmations' one owner, `PasskeyConfirmations.proofs`, which is
+ * what every act then takes). The
  * first passkey of an account that must use one, added inside a session, takes the first
  * enrollment's own transaction (it adds nothing if the account has gained one since the step
  * began). Every other add, and every removal, asks again first (`PasskeyConfirmations`): an
@@ -93,6 +95,7 @@ export class Passkeys implements PasskeysService {
       required: this.gate.mustUse(account),
       mayAdd,
       promptAfterLogin: await this.promptAfterLogin(account, mayAdd, passkeys.length),
+      proofs: await this.proofs(account, passkeys.length),
       passkeys: passkeys.map((passkey) => this.view(passkey, removable)),
     };
   }
@@ -276,6 +279,16 @@ export class Passkeys implements PasskeysService {
       !new EmailConfirmation().holdsBack(account) &&
       (await new SignInMethods().passkeyPromptAfterLogin())
     );
+  }
+
+  /**
+   * Which proofs the account may give for each act a confirmation is asked for: the answer of the
+   * confirmations' one owner (`PasskeyConfirmations.proofs`), act by act, for an account that has
+   * `held` passkeys. No rule of it is kept here.
+   */
+  private async proofs(account: User, held: number): Promise<PasskeyList['proofs']> {
+    const of = (act: PasskeyConfirmationPurpose['act']) => this.confirmations.proofs(account, act, held);
+    return { add: await of('add'), remove: await of('remove'), reset: await of('reset'), delete: await of('delete') };
   }
 
   /**

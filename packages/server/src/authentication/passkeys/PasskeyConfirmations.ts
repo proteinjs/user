@@ -1,6 +1,6 @@
 import { Logger } from '@proteinjs/logger';
 import { RequestDigests } from '@proteinjs/util-node';
-import { PasskeyConfirmationPurpose, PasskeyConfirmationStep, User } from '@proteinjs/user';
+import { AccountProofs, PasskeyConfirmationPurpose, PasskeyConfirmationStep, User } from '@proteinjs/user';
 import { SignInThrottle, signInThrottle } from '../../throttle/SignInThrottle';
 import { PasswordHasher } from '../PasswordHasher';
 import { SecondFactorGate } from '../SecondFactorGate';
@@ -12,12 +12,24 @@ import { WebAuthnVerifier } from './WebAuthnVerifier';
 type ConfirmingAccount = Pick<User, 'id' | 'email' | 'roles' | 'isLoadedFromSource' | 'password'>;
 
 /**
+ * What a check of an account's password came to: it is the account's (`right`), it is not
+ * (`wrong`), or the account is at the log-in's limit of tries and the password was not checked
+ * (`limit`).
+ */
+export type PasswordVerdict = 'right' | 'wrong' | 'limit';
+
+/**
  * The ONE owner of "the person at this session has just proven it is them, for this act" — the
- * confirmation every act on passkeys asks before it runs: adding one, removing one, an admin's
- * reset of another person's. The proof is one of the account's own passkeys or, for an account
- * that need not use a passkey, before it adds a passkey or removes one, the account's password.
- * Which of the two it was handed, and whether the account may give it, is said here and nowhere
- * else.
+ * confirmation an act on an account's own sign-in asks before it runs: adding a passkey, removing
+ * one, an admin's reset of another person's, and the deletion of the account. The proof is one of
+ * the account's own passkeys or, for an account that need not use a passkey, before it adds a
+ * passkey, removes one or deletes the account, the account's password. Which of the two it was
+ * handed, and whether the account may give it, is said here and nowhere else.
+ *
+ * WHICH PROOFS AN ACCOUNT MAY GIVE FOR AN ACT is one answer (`proofs`). A signed-in page is
+ * handed it for its own account (`PasskeysService.list`), and every refusal here asks it: a
+ * confirmation that is not begun (`begin`) and a password that is not read (`confirms`). So what
+ * a page offers and what is taken here cannot differ.
  *
  * A confirmation is two calls. `begin` mints a challenge bound to the account, the session and
  * the act (`AuthChallenges.mintInSession`; for a removal or a reset the challenge also names the
@@ -33,10 +45,10 @@ type ConfirmingAccount = Pick<User, 'id' | 'email' | 'roles' | 'isLoadedFromSour
  *
  * THE ACCOUNT'S PASSWORD is handed with the act itself, in place of a passkey's confirmation, and
  * confirms that one act: no step is begun for it and nothing of it is kept. In this order:
- * 1. An account that must use a passkey (`SecondFactorGate.mustUse`), an account that holds no
- *    password, and any act but an add or a removal are refused before the password is read: the
- *    answer is the one a missing confirmation gets, whatever was typed, the password's check is
- *    not asked and nothing is counted.
+ * 1. A password the account may not give for the act (`proofs`: an account that must use a
+ *    passkey, an account that holds no password, and any act but an add, a removal or a deletion)
+ *    is refused before it is read: the answer is the one a missing confirmation gets, whatever
+ *    was typed, the password's check is not asked and nothing is counted.
  * 2. The log-in's limit is asked for the account alone (`SignInThrottle.admitAccount`: no client
  *    is known here). At the limit the refusal is the limit's own sentence and the password is not
  *    checked.
@@ -45,14 +57,24 @@ type ConfirmingAccount = Pick<User, 'id' | 'email' | 'roles' | 'isLoadedFromSour
  *    the account's count.
  * Each refusal of a password is one line naming the account by digest, the act and a fixed
  * reason. No line carries the password or anything of it.
+ *
+ * THE PASSWORD A CHANGE OF THE PASSWORD REPLACES is checked here too (`replacedPassword`), by
+ * steps 2 and 3. It is the one act whose proof is the thing it replaces: it is asked of every
+ * account that holds a password, an account that must use a passkey among them, and no passkey
+ * confirms it.
  */
 export class PasskeyConfirmations {
   /**
    * What the caller is told when the password handed as a proof is not the account's: the words
-   * the library already answers a wrong password in where an account proves itself again
-   * (`AccountDeletion`), so a page tells it from the limit's sentence and from every other refusal.
+   * the library answers a wrong password in wherever an account proves itself again, so a page
+   * tells it from the limit's sentence and from every other refusal.
    */
   static readonly WRONG_PASSWORD = 'Password incorrect';
+
+  /** The acts the account's password is a proof of, for an account that may give it. */
+  private static readonly PASSWORD_ACTS: readonly string[] = ['add', 'remove', 'delete'];
+  /** What a refusal's line names a change of the password by. */
+  private static readonly PASSWORD_CHANGE = 'change-password';
 
   private readonly logger = new Logger({ name: 'PasskeyConfirmations' });
   private readonly challenges = new AuthChallenges();
@@ -61,18 +83,19 @@ export class PasskeyConfirmations {
 
   /**
    * Begin a confirmation of `purpose` by `account`, in the session `sessionId`: resolves to the
-   * step one of the account's passkeys answers, or to undefined when the account has no passkey to
-   * answer it with. A purpose that is not one of the three acts is refused in words.
+   * step one of the account's passkeys answers, or to undefined when the account may give no
+   * passkey for the act (`proofs`: it holds none). A purpose that is not one of the four acts is
+   * refused in words.
    */
   async begin(
-    account: Pick<User, 'id'>,
+    account: ConfirmingAccount,
     sessionId: string,
     purpose: PasskeyConfirmationPurpose
   ): Promise<PasskeyConfirmationStep | undefined> {
     const holder = this.holder(account, sessionId, purpose);
     const subject = this.subjectOf(purpose);
     const passkeys = await this.passkeys.forAccount(account.id);
-    if (passkeys.length === 0) {
+    if (!(await this.proofs(account, purpose.act, passkeys.length)).passkey) {
       return undefined;
     }
 
@@ -106,15 +129,52 @@ export class PasskeyConfirmations {
       this.holder(account, sessionId, purpose)
     );
     if (!claimed || claimed.subject !== this.subjectOf(purpose)) {
-      return this.refused(account, purpose, 'no open confirmation of this act in this session');
+      return this.refused(account, purpose.act, 'no open confirmation of this act in this session');
     }
 
     const asserted = await this.passkeys.asserted(account.id, assertion, claimed.challenge);
     if ('refused' in asserted) {
-      return this.refused(account, purpose, asserted.refused);
+      return this.refused(account, purpose.act, asserted.refused);
     }
 
     return true;
+  }
+
+  /**
+   * Which proofs `account` may give for `act`: THE ONE ANSWER. A signed-in page is handed it for
+   * its own account (`PasskeysService.list`), and every refusal here asks it.
+   * - A passkey, where the account holds one.
+   * - Its password, for an add, a removal and a deletion, where the account need not use a
+   *   passkey (`SecondFactorGate.mustUse`) and holds a password.
+   * `held` is how many passkeys the account has, where the caller has read them; they are counted
+   * here otherwise.
+   */
+  async proofs(
+    account: ConfirmingAccount,
+    act: PasskeyConfirmationPurpose['act'],
+    held?: number
+  ): Promise<AccountProofs> {
+    return {
+      passkey: (held ?? (await this.passkeys.count(account.id))) > 0,
+      password:
+        PasskeyConfirmations.PASSWORD_ACTS.includes(act) && !this.gate.mustUse(account) && this.holdsPassword(account),
+    };
+  }
+
+  /**
+   * What `password` comes to against the password `account` holds, asked where a change of the
+   * password replaces it: the log-in's limit for the account, then the password's own check, as
+   * for a password handed as a proof (steps 2 and 3 of the class comment). It is asked of every
+   * account that holds a password, an account that must use a passkey among them. An account
+   * that holds no password has none to replace: `wrong`, with nothing checked and nothing counted.
+   */
+  async replacedPassword(account: ConfirmingAccount, password: unknown): Promise<PasswordVerdict> {
+    if (!this.holdsPassword(account)) {
+      this.refused(account, PasskeyConfirmations.PASSWORD_CHANGE, 'the account holds no password');
+      return 'wrong';
+    }
+
+    return await this.checked(account, PasskeyConfirmations.PASSWORD_CHANGE, password);
   }
 
   /**
@@ -126,39 +186,62 @@ export class PasskeyConfirmations {
     purpose: PasskeyConfirmationPurpose,
     password: unknown
   ): Promise<boolean> {
-    const noProof = this.whyPasswordIsNoProof(account, purpose);
-    if (noProof) {
-      return this.refused(account, purpose, noProof);
+    const act = purpose?.act;
+    if (!(await this.proofs(account, act)).password) {
+      return this.refused(account, act, this.whyPasswordIsNoProof(account, act));
     }
 
-    const digest = new RequestDigests().account(account.email);
-    if (await signInThrottle.admitAccount(digest)) {
-      this.refused(account, purpose, 'the account is at the limit of password tries');
+    const verdict = await this.checked(account, act, password);
+    if (verdict === 'limit') {
       throw new Error(SignInThrottle.ANSWER);
     }
-
-    if (!(await new PasswordHasher().verify(account.password, password))) {
-      this.refused(account, purpose, 'the password is not the account’s');
+    if (verdict === 'wrong') {
       throw new Error(PasskeyConfirmations.WRONG_PASSWORD);
     }
 
-    await signInThrottle.recordSuccess(digest);
     return true;
   }
 
-  /** Why the account's password is no proof of `purpose`, whatever was typed; undefined when it is one to check. */
-  private whyPasswordIsNoProof(account: ConfirmingAccount, purpose: PasskeyConfirmationPurpose): string | undefined {
-    if (purpose?.act !== 'add' && purpose?.act !== 'remove') {
-      return 'a password confirms an add or a removal alone';
+  /**
+   * The check of the account's password, in its two steps: the log-in's limit, asked for the
+   * account alone, then the password's own check. A try is counted as it arrives, and a password
+   * that is the account's clears the account's count. `act` names what the password was handed
+   * for, in a refusal's line.
+   */
+  private async checked(account: ConfirmingAccount, act: string, password: unknown): Promise<PasswordVerdict> {
+    const digest = new RequestDigests().account(account.email);
+    if (await signInThrottle.admitAccount(digest)) {
+      this.refused(account, act, 'the account is at the limit of password tries');
+      return 'limit';
+    }
+
+    if (!(await new PasswordHasher().verify(account.password, password))) {
+      this.refused(account, act, 'the password is not the account’s');
+      return 'wrong';
+    }
+
+    await signInThrottle.recordSuccess(digest);
+    return 'right';
+  }
+
+  /**
+   * Why the account's password is no proof of `act`, in the fixed words a refusal's line says it
+   * in: the part of the rule it met (`proofs`). Asked only of a password that is no proof.
+   */
+  private whyPasswordIsNoProof(account: ConfirmingAccount, act: string): string {
+    if (!PasskeyConfirmations.PASSWORD_ACTS.includes(act)) {
+      return 'a password confirms an add, a removal or a deletion alone';
     }
     if (this.gate.mustUse(account)) {
       return 'the account confirms with a passkey alone';
     }
-    if (!account.password) {
-      return 'the account holds no password';
-    }
 
-    return undefined;
+    return 'the account holds no password';
+  }
+
+  /** Whether the account holds a password: the one place this class asks it. */
+  private holdsPassword(account: ConfirmingAccount): boolean {
+    return Boolean(account.password);
   }
 
   /** Whether what the client sent is the account's password, an object that carries one, and not a passkey's confirmation. */
@@ -166,11 +249,11 @@ export class PasskeyConfirmations {
     return typeof confirmation === 'object' && confirmation !== null && 'password' in confirmation;
   }
 
-  /** One line for a confirmation that confirmed nothing: the account by digest, the act, the reason. */
-  private refused(account: Pick<User, 'email'>, purpose: PasskeyConfirmationPurpose, reason: string): false {
+  /** One line for a proof that proved nothing: the account by digest, the act, the reason. */
+  private refused(account: Pick<User, 'email'>, act: string, reason: string): false {
     this.logger.info({
       message: 'Passkey confirmation refused',
-      obj: { account: new RequestDigests().account(account.email), act: purpose.act, reason },
+      obj: { account: new RequestDigests().account(account.email), act, reason },
     });
     return false;
   }
@@ -181,19 +264,29 @@ export class PasskeyConfirmations {
     sessionId: string,
     purpose: PasskeyConfirmationPurpose
   ): SessionChallengeHolder {
-    const purposes = { add: 'confirm-add', remove: 'confirm-remove', reset: 'confirm-reset' } as const;
+    const purposes = {
+      add: 'confirm-add',
+      remove: 'confirm-remove',
+      reset: 'confirm-reset',
+      delete: 'confirm-delete',
+    } as const;
     const act = purposes[purpose?.act];
     if (!act) {
-      throw new Error('A confirmation is for adding a passkey, removing one, or resetting a person’s.');
+      throw new Error(
+        'A confirmation is for adding a passkey, removing one, resetting a person’s, or deleting the account.'
+      );
     }
 
     return { userId: account.id, sessionId, purpose: act };
   }
 
-  /** What the act is on — the passkey a removal names, the person a reset names; an add names nothing. */
+  /**
+   * What the act is on — the passkey a removal names, the person a reset names; an add and the
+   * deletion of the account name nothing.
+   */
   private subjectOf(purpose: PasskeyConfirmationPurpose): string | undefined {
     const subject = purpose.act === 'remove' ? purpose.passkeyId : purpose.act === 'reset' ? purpose.userId : undefined;
-    if (purpose.act !== 'add' && (typeof subject !== 'string' || subject.length === 0)) {
+    if (purpose.act !== 'add' && purpose.act !== 'delete' && (typeof subject !== 'string' || subject.length === 0)) {
       throw new Error('A confirmation of a removal names the passkey, and one of a reset names the person.');
     }
 
