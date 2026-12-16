@@ -3,12 +3,13 @@ import moment from 'moment';
 import { getDbAsSystem } from '@proteinjs/db';
 import { EmailSender, MailSink } from '@proteinjs/email-server';
 import { SourceRepository } from '@proteinjs/reflection';
-import { tables } from '@proteinjs/user';
+import { guestUser, tables, User } from '@proteinjs/user';
 import { initiatePasswordReset } from '../src/routes/initiatePasswordReset';
 import { executePasswordReset } from '../src/routes/executePasswordReset';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { PasswordResetToken } from '../src/authentication/PasswordResetToken';
 import { login } from '../src/routes/login';
+import { Passkeys } from '../src/services/Passkeys';
 import { createPassportRequest } from './passportSessionHarness';
 import { UserServerTestEnvironment } from './UserServerTestEnvironment';
 import { LogCapture } from './LogCapture';
@@ -497,5 +498,104 @@ describe('initiatePasswordReset route', () => {
     const after = await signIn('a brand new password');
     expect(after.sent).toEqual({});
     expect(after.signedInAs).toBe('reset-while-shut@test.local');
+  });
+
+  it('a signed-in person whose account holds no password asks for the link from inside their session: it is mailed to the session’s own address, whatever the call is handed, and sets a password; a second ask inside five minutes mails nothing; an account that holds a password and an account that must use a passkey are mailed nothing; the asks of a session and the asks at the door for one address are one count; and every ask is answered the same, a failed send and a sender that cannot run among them', async () => {
+    const RELYING_PARTY_KEY = '@proteinjs/user-server/PasskeyRelyingParty';
+    const RESET_MAIL_KEY = '@proteinjs/email-server/DefaultPasswordResetEmailConfigFactory';
+    const objectCache = (SourceRepository.get() as unknown as SourceRepositoryInternals).objectCache;
+    /** A person's account that holds no password, as a sign-up through a company leaves one. */
+    const withNoPassword = async (email: string, roles: string[] = []) =>
+      await getDbAsSystem().insert(tables.User, { name: 'Reset User', email, emailVerified: true, roles });
+    /** The addresses the mails in the sink went to, oldest first. */
+    const mailedTo = () =>
+      MailSink.get()
+        .list()
+        .map((mail) => mail.to)
+        .reverse();
+    /**
+     * The ask, made in `user`'s session with whatever a caller hands it: what it came to, an answer
+     * or the words it threw.
+     */
+    const asks = async (user: User, ...handed: unknown[]): Promise<unknown> => {
+      testEnv.actAs(user);
+      const service = new Passkeys() as unknown as { mailPasswordLink: (...handed: unknown[]) => Promise<unknown> };
+      return await service.mailPasswordLink(...handed).then(
+        (answered) => ({ answered }),
+        (thrown: Error) => ({ threw: thrown.message })
+      );
+    };
+    const person = await withNoPassword('own-link@test.local');
+    const other = await testEnv.createUser({ name: 'Reset User', email: 'own-link-other@test.local' });
+    const admin = await withNoPassword('own-link-admin@test.local', ['admin']);
+    const unlucky = await withNoPassword('own-link-unlucky@test.local');
+    const answers: unknown[] = [];
+    try {
+      // The session's own address, whatever the call is handed: another account's address, as a
+      // text and as a member. The row holds the link's digest, and no other row gains one.
+      answers.push(await asks(person, other.email, { email: other.email, userId: other.id }));
+      expect(mailedTo()).toEqual([[person.email]]);
+      const token = mailedToken();
+      expect((await userRow(person.email)).passwordResetToken).toBe(sha256Hex(token));
+      expect((await userRow(other.email)).passwordResetToken ?? null).toBeNull();
+
+      // A second ask inside five minutes mails nothing.
+      answers.push(await asks(person));
+      expect(mailedTo()).toEqual([[person.email]]);
+
+      // An account that holds a password, and an account that must use a passkey, are mailed nothing.
+      answers.push(await asks(other));
+      objectCache[RELYING_PARTY_KEY] = [
+        { getRelyingParty: () => ({ id: 'example.test', origin: 'https://app.example.test', name: 'Example' }) },
+      ];
+      try {
+        answers.push(await asks(admin));
+      } finally {
+        objectCache[RELYING_PARTY_KEY] = [];
+      }
+      expect(mailedTo()).toEqual([[person.email]]);
+      expect((await userRow(other.email)).passwordResetToken ?? null).toBeNull();
+      expect((await userRow(admin.email)).passwordResetToken ?? null).toBeNull();
+
+      // One count for one address: the session's two asks and the door's one are the hour's three,
+      // so a fourth, past the five-minute gap, mails nothing.
+      await ageLastMint(person.email);
+      await invoke(initiatePasswordReset, { body: { email: person.email } });
+      expect(mailedTo()).toEqual([[person.email], [person.email]]);
+      await ageLastMint(person.email);
+      answers.push(await asks(person));
+      expect(mailedTo()).toEqual([[person.email], [person.email]]);
+
+      // A send that fails, and a sender that cannot run, are answered as every ask is.
+      const send = jest
+        .spyOn(EmailSender.prototype, 'sendEmail')
+        .mockRejectedValueOnce(new Error('Failed to send email'));
+      try {
+        answers.push(await asks(unlucky));
+      } finally {
+        send.mockRestore();
+      }
+      const resetMail = objectCache[RESET_MAIL_KEY];
+      objectCache[RESET_MAIL_KEY] = [];
+      try {
+        answers.push(await asks(unlucky));
+      } finally {
+        objectCache[RESET_MAIL_KEY] = resetMail;
+      }
+      expect((await userRow(unlucky.email)).passwordResetToken ?? null).toBeNull();
+
+      expect(answers).toEqual(Array(7).fill({ answered: undefined }));
+
+      // The link sets a password, where the account held none.
+      const reset = await invoke(executePasswordReset, {
+        body: { token: mailedToken(), newPassword: 'a new password' },
+      });
+      expect(reset.status).toBe(200);
+      await expect(new PasswordHasher().verify((await userRow(person.email)).password, 'a new password')).resolves.toBe(
+        true
+      );
+    } finally {
+      testEnv.actAs(guestUser as unknown as User);
+    }
   });
 });

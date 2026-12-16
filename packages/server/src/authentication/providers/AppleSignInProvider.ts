@@ -67,6 +67,8 @@ export class AppleSignInProvider extends SignInProvider {
   readonly carriesCodeChallenge = false;
   /** Apple's page names no ask for an account chooser, so its address carries none. */
   readonly accountChooserAsk = undefined;
+  /** Nor does Apple's page name anything to ask of a try that is to confirm an act, so its address for one carries none. */
+  readonly confirmingAsk = undefined;
   /**
    * Apple takes a secret this site's client signs, for this audience. A client that holds a fixed
    * secret sends it as it is, here as at every company: a development provider that answers in

@@ -10,11 +10,13 @@ import {
   PasskeyView,
   PasskeysService,
   PasswordConfirmation,
+  ProviderConfirmation,
   User,
   UserPasskey,
 } from '@proteinjs/user';
 import { SignInMethods } from '../authentication/EnabledSignInMethods';
 import { PasswordHasher } from '../authentication/PasswordHasher';
+import { PasswordResetLinks } from '../authentication/PasswordResetLinks';
 import { SecondFactorGate } from '../authentication/SecondFactorGate';
 import { SignedInAccount } from '../authentication/SignedInAccount';
 import { PasskeyResetGuard } from '../authorization/PasskeyResetGuard';
@@ -39,15 +41,17 @@ import { EmailConfirmation } from './EmailConfirmation';
  * copy of either; whether a page may ask the caller to add one right after a log-in
  * (`promptAfterLogin`: the product's registered answer for that prompt, and the account as it
  * stands); whether the account holds a password (`passwordSet`, `PasswordHasher.isSet`'s
- * answer); and which proofs the caller may give for each act a confirmation is asked for
- * (`proofs`: the answer of the confirmations' one owner, `PasskeyConfirmations.proofs`, which is
- * what every act then takes). The
+ * answer); whether the caller may ask for the mail that sets one (`maySetPassword`, the one rule
+ * `mailPasswordLink` then applies); and which proofs the caller may give for each act a
+ * confirmation is asked for (`proofs`: the answer of the confirmations' one owner,
+ * `PasskeyConfirmations.proofs`, which is what every act then takes). The
  * first passkey of an account that must use one, added inside a session, takes the first
  * enrollment's own transaction (it adds nothing if the account has gained one since the step
  * began). Every other add, and every removal, asks again first (`PasskeyConfirmations`): an
  * account that must use a passkey confirms with one it holds; an account that need not use one
- * confirms every add, its first too, and every removal, with a passkey it holds or with its
- * password, handed with the act itself. Removing ends the account's other
+ * confirms every add, its first too, and every removal, with a passkey it holds, with its
+ * password or, where it holds no password, with the confirmation a sign-in with a company it is
+ * tied to earned, each handed with the act itself. Removing ends the account's other
  * sessions and refuses the last passkey of an account that keeps one (`keepsLast`): an account
  * that must use a passkey, and one that holds no password and is tied to no company. Each act is
  * one transaction with its audit row (`UserPasskeys`).
@@ -60,6 +64,15 @@ import { EmailConfirmation } from './EmailConfirmation';
  * line when its step is begun and one when it ends: added, or refused for its step, for the
  * device's answer or for the credential. Its lines name the account by its digest, as every
  * passkey line does.
+ *
+ * THE MAIL THAT SETS A PASSWORD (`mailPasswordLink`) is for an account that holds none and need
+ * not use a passkey (`maySetPassword`, which the list says and the ask applies). The address is
+ * the session's own account row's, read here: the method takes nothing, and nothing a caller
+ * hands is read. The link is the reset's own, sent by the reset's one sender
+ * (`PasswordResetLinks.forOwnAccount`) under the reset's own limit and gap. The method answers
+ * nothing and throws nothing, whatever happened: an account that may not ask, a caller with no
+ * account row, a link held by the limit or the gap, and a sender that fails are each one line and
+ * the same answer as a link that was mailed.
  */
 export class Passkeys implements PasskeysService {
   /** Any signed-in account: every method acts on the caller's own passkeys alone. */
@@ -67,7 +80,10 @@ export class Passkeys implements PasskeysService {
     auth: {
       allUsers: true,
     },
-    /** Each may be handed the account's password as its confirmation: the service library keeps their arguments out of its log entries. */
+    /**
+     * Each may be handed the account's password, or the confirmation a sign-in with a company
+     * earned, as its confirmation: the service library keeps their arguments out of its log entries.
+     */
     secretArgsMethod: {
       beginAdd: true,
       remove: true,
@@ -101,9 +117,34 @@ export class Passkeys implements PasskeysService {
       mayAdd,
       promptAfterLogin: await this.promptAfterLogin(account, mayAdd, passkeys.length),
       passwordSet: this.hasher.isSet(account.password),
+      maySetPassword: this.maySetPassword(account),
       proofs: await this.proofs(account, passkeys.length),
       passkeys: passkeys.map((passkey) => this.view(passkey, removable)),
     };
+  }
+
+  async mailPasswordLink(): Promise<void> {
+    const account = await new SignedInAccount().account();
+    if (!account || !this.maySetPassword(account)) {
+      this.logger.info({
+        message: 'Password link not mailed',
+        obj: {
+          ...(account ? { account: this.digests.account(account.email) } : {}),
+          reason: account ? 'the account may not set a password by mail' : 'the caller has no account row',
+        },
+      });
+      return;
+    }
+
+    try {
+      await new PasswordResetLinks().forOwnAccount(account);
+    } catch (error: unknown) {
+      this.logger.error({
+        message: 'Password link not mailed',
+        obj: { account: this.digests.account(account.email), reason: 'the sender failed' },
+        error: this.digests.redactError(error) as Error,
+      });
+    }
   }
 
   async beginConfirmation(purpose: PasskeyConfirmationPurpose): Promise<PasskeyConfirmationStep> {
@@ -127,15 +168,16 @@ export class Passkeys implements PasskeysService {
   }
 
   async beginAdd(
-    confirmation?: PasskeyConfirmation | PasswordConfirmation,
+    confirmation?: PasskeyConfirmation | PasswordConfirmation | ProviderConfirmation,
     occasion?: PasskeyAddOccasion
   ): Promise<PasskeyAddStep> {
     const { account, sessionId } = await new SignedInAccount().read();
     await this.refuseUnlessMayAdd(account);
 
     // An add is confirmed before it begins: by a passkey the account holds or, for an account
-    // that need not use one, by its password. Only an account that must use a passkey and has
-    // none adds with no proof, as the first enrollment does. The step remembers which it was.
+    // that need not use one, by its password or by a sign-in with a company it may give. Only an
+    // account that must use a passkey and has none adds with no proof, as the first enrollment
+    // does. The step remembers which it was.
     const passkeys = await this.passkeys.forAccount(account.id);
     const confirmed = passkeys.length > 0 || !this.gate.mustUse(account);
     if (confirmed && !(await this.confirmations.confirms(account, sessionId, { act: 'add' }, confirmation))) {
@@ -225,7 +267,10 @@ export class Passkeys implements PasskeysService {
     }
   }
 
-  async remove(id: string, confirmation: PasskeyConfirmation | PasswordConfirmation): Promise<void> {
+  async remove(
+    id: string,
+    confirmation: PasskeyConfirmation | PasswordConfirmation | ProviderConfirmation
+  ): Promise<void> {
     const { account, sessionId } = await new SignedInAccount().read();
     if (!this.isId(id)) {
       throw new Error(Passkeys.NO_SUCH_PASSKEY);
@@ -270,6 +315,15 @@ export class Passkeys implements PasskeysService {
     }
 
     return account.isLoadedFromSource !== true && (await new SignInMethods().passkeysForEveryone());
+  }
+
+  /**
+   * Whether the account may ask for the mail that sets a password: THE ONE ANSWER, said by the
+   * list and applied by the ask. It holds no password (`PasswordHasher.isSet`) and need not use a
+   * passkey (`SecondFactorGate.mustUse`).
+   */
+  private maySetPassword(account: User): boolean {
+    return !this.hasher.isSet(account.password) && !this.gate.mustUse(account);
   }
 
   /**
