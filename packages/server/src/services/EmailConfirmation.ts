@@ -36,7 +36,8 @@ export interface DefaultEmailConfirmationConfigFactory extends Loadable {
  * never held back, whatever its `emailVerified` says, and its link and its mails are what they are
  * where no product asks. That is every account made before the product asked, and every account made
  * confirmed (an invite's, or one a company proves the address of). So a product that begins to ask
- * changes nothing for the accounts it has, and writes nothing on them.
+ * changes nothing for the accounts it has, and writes nothing on them. The mark is taken off by a
+ * write that takes an address's confirmation away (`unconfirmed`), and by nothing else.
  *
  * An account that is asked and whose address is not confirmed is held back: to the server its
  * session is nobody. That is applied in ONE place, the function that answers who a request is
@@ -99,6 +100,26 @@ export class EmailConfirmation {
       !DefaultAdminCredentials.is(account.email) &&
       !new SecondFactorGate().mustUse(account)
     );
+  }
+
+  /**
+   * WHAT A WRITE THAT TAKES AN ADDRESS'S CONFIRMATION AWAY WRITES on the account's row, said in this
+   * one place: the address is not confirmed, the mailed link's pair is cleared, and the account is no
+   * longer asked to confirm. So an account whose confirmation an admin's act takes away (a change of
+   * its address, its address marked as not confirmed: `UserAccountAdmin`) is not held back, and no
+   * sign-up starts it over. It answers as its account at an address that is not confirmed, as an
+   * account made before the product asked does, and it confirms again by the account page's re-send.
+   */
+  unconfirmed(): Pick<
+    User,
+    'emailVerified' | 'emailVerificationToken' | 'emailVerificationTokenExpiration' | 'emailConfirmationAsked'
+  > {
+    return {
+      emailVerified: false,
+      emailVerificationToken: null,
+      emailVerificationTokenExpiration: null,
+      emailConfirmationAsked: null,
+    };
   }
 
   /**
