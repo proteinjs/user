@@ -76,7 +76,24 @@ type ProviderTryPayload = {
   token: string;
   /** What the company's answer came to, once it has been dealt with. */
   kept?: object;
+  /**
+   * Only for a try that is to confirm an act of a signed-in person, whose account the row's own
+   * account column names: the act, and the SHA-256 of the id of the session the try was begun in,
+   * hex. Both stand in the row from its start to its end.
+   */
+  act?: string;
+  session?: string;
 };
+
+/** Who begins a try that is to confirm an act: the account, the session it is begun in, and the act. */
+export type ConfirmingTry = { userId: string; sessionId: string; act: string };
+
+/**
+ * What the row of a try that is to confirm an act says of who began it: the account, the act, the
+ * session by the name a row knows a session by (`madeInSession`), and the moment the try lapses.
+ * A part the row does not hold is an empty text, which is no account, no act and no session.
+ */
+export type ConfirmingTryRow = { userId: string; act: string; session: string; expiresAt: Moment };
 
 /** A try at signing in with a company, as it was begun: the values its start hands on, and when the try lapses. */
 export type MintedProviderTry = {
@@ -98,10 +115,32 @@ export type AnsweredProviderTry = {
   nonce: string;
   landing: string;
   expiresAt: Moment;
+  /** Present only for a try that is to confirm an act: what its row says of who began it. */
+  confirming?: ConfirmingTryRow;
 };
 
-/** A try a claim took: spent by the claim, whatever happens next. `kept` is absent where nothing was kept of an answer. */
-export type ClaimedProviderTry = { provider: SignInProviderKey; landing: string; kept?: object };
+/**
+ * A try a claim took: spent by the claim, whatever happens next. `kept` is absent where nothing
+ * was kept of an answer. `confirming` is present only for a try that is to confirm an act, and
+ * for every such try: what its row says of who began it.
+ */
+export type ClaimedProviderTry = {
+  provider: SignInProviderKey;
+  landing: string;
+  kept?: object;
+  confirming?: ConfirmingTryRow;
+};
+
+/**
+ * The row's `payload` for the confirmation that a sign-in with a company earned a signed-in
+ * person: the company, the act as a challenge's purpose, and the session, as a challenge made
+ * inside a session names it. Nothing of the company's answer.
+ */
+type ProviderConfirmationPayload = {
+  provider: SignInProviderKey;
+  purpose: SessionChallengePurpose;
+  session: string;
+};
 
 /**
  * The row's `payload` for what a company's answer proved of a person, kept for one log-in: what
@@ -159,8 +198,9 @@ export type ClaimedSessionChallenge = SessionChallengeMemo & { challenge: string
  * never answers a challenge made for an account, and `claim` and `claimInSession` never answer
  * one of these.
  *
- * A TRY AT SIGNING IN WITH A COMPANY (`mintProviderTry`) is a row that names no account, in two
- * kinds of its own. It lives ten minutes from its start, and nothing later moves that time. Three
+ * A TRY AT SIGNING IN WITH A COMPANY (`mintProviderTry`) is a row in two kinds of its own, which
+ * names no account where the try is to log a person in. It lives ten minutes from its start, and
+ * nothing later moves that time. Three
  * one-time values belong to it, each minted here and none of them kept: the row is written under
  * the digest of the value the company carries back, it remembers the digest of the try's token,
  * which stays in the browser that began the try, and a second value is minted when the answer is
@@ -173,6 +213,13 @@ export type ClaimedSessionChallenge = SessionChallengeMemo & { challenge: string
  * token, or with another try's, has spent the row and is answered nothing. None of the pairs above
  * answers a row of these two kinds, and these methods answer no row of theirs.
  *
+ * A TRY THAT IS TO CONFIRM AN ACT of a signed-in person is such a try, begun by that person
+ * (`mintProviderTry`, with who begins it): its row names the account in the row's own account
+ * column, and remembers the act and the SHA-256 of the id of the session it was begun in. It
+ * lives five minutes from its start, and nothing later moves that time. It is told from a try
+ * that logs a person in by its row alone: every answer of these methods for such a row says who
+ * began it (`confirming`), and for any other row says nothing of it.
+ *
  * WHAT A COMPANY'S ANSWER PROVED OF A PERSON, KEPT FOR ONE LOG-IN (`mintKeptForLogIn`), is a row
  * that names no account, in a kind of its own. It holds the company, the company's id for the
  * person and, only where the company proves it, the email address the company shared, as a label:
@@ -180,6 +227,14 @@ export type ClaimedSessionChallenge = SessionChallengeMemo & { challenge: string
  * value minted here, and it lives ten minutes from its minting; nothing later moves that time.
  * `claimKeptForLogIn` is THE claim, by that value, so what was kept is handed out once. None of the
  * methods above answers a row of this kind, and this pair answers no row of theirs.
+ *
+ * THE CONFIRMATION THAT A SIGN-IN WITH A COMPANY EARNED (`mintProviderConfirmation`) is a
+ * challenge made inside a session, in a kind of its own: bound to the account, the session and
+ * the act, as every challenge made inside a session is, and a session holds one of them for an
+ * act. Its row names the company and holds nothing of the company's answer. It lapses when the
+ * try that earned it would have, never later. `claimProviderConfirmation` is THE claim, by its
+ * value and as its holder. None of the methods above answers a row of this kind, and this pair
+ * answers no row of theirs.
  */
 export class AuthChallenges {
   /** The life of a challenge made inside a session, from its minting. */
@@ -188,6 +243,8 @@ export class AuthChallenges {
   private static readonly ANONYMOUS_LIFE_MINUTES = 5;
   /** The life of a try at signing in with a company, from its start. */
   private static readonly PROVIDER_TRY_LIFE_MINUTES = 10;
+  /** The life of a try that is to confirm an act of a signed-in person, from its start. */
+  private static readonly CONFIRMING_TRY_LIFE_MINUTES = 5;
   /** The life of what a company's answer proved, kept for one log-in, from its minting. */
   private static readonly KEPT_FOR_LOG_IN_LIFE_MINUTES = 10;
   /** The kind of a try at signing in with a company until its answer is taken, and the kind it is of after. */
@@ -195,6 +252,8 @@ export class AuthChallenges {
   private static readonly PROVIDER_TRY_ANSWERED: AuthChallengeKind = 'provider_sign_in_answered';
   /** The kind of what a company's answer proved, kept for one log-in. */
   private static readonly KEPT_FOR_LOG_IN: AuthChallengeKind = 'kept_for_log_in';
+  /** The kind of the confirmation that a sign-in with a company earned a signed-in person. */
+  private static readonly PROVIDER_CONFIRMATION: AuthChallengeKind = 'provider_confirmation';
 
   /** Mint a challenge; resolves to its token — the only time the token exists on the server. */
   async mint(challenge: AuthChallengeMint): Promise<string> {
@@ -327,8 +386,16 @@ export class AuthChallenges {
    * of the try's token. It lives ten minutes from here, and nothing later moves that time.
    * Resolves to the values the start hands on — each minted here, the only time it exists on the
    * server — and to the moment the try lapses.
+   *
+   * With `confirming`, the try is to confirm an act of a signed-in person: its row names that
+   * account in its own account column and remembers the act and the digest of the session's id,
+   * and it lives five minutes from here.
    */
-  async mintProviderTry(provider: SignInProviderKey, landing: string): Promise<MintedProviderTry> {
+  async mintProviderTry(
+    provider: SignInProviderKey,
+    landing: string,
+    confirming?: ConfirmingTry
+  ): Promise<MintedProviderTry> {
     const token = MailedTokenValue.mint();
     const carried = MailedTokenValue.mint();
     const codeVerifier = MailedTokenValue.mint();
@@ -339,11 +406,14 @@ export class AuthChallenges {
       nonce,
       landing,
       token: MailedTokenValue.digest(token),
+      ...(confirming ? { act: confirming.act, session: this.sessionDigest(confirming.sessionId) } : {}),
     };
-    const expiresAt = moment().add(AuthChallenges.PROVIDER_TRY_LIFE_MINUTES, 'minutes');
+    const life = confirming ? AuthChallenges.CONFIRMING_TRY_LIFE_MINUTES : AuthChallenges.PROVIDER_TRY_LIFE_MINUTES;
+    const expiresAt = moment().add(life, 'minutes');
     await getDbAsSystem().insert(tables.AuthChallenge, {
       kind: AuthChallenges.PROVIDER_TRY_BEGUN,
       tokenHash: MailedTokenValue.digest(carried),
+      ...(confirming ? { userId: AuthChallenges.accountNamed(confirming.userId) } : {}),
       payload,
       expiresAt,
     });
@@ -378,6 +448,7 @@ export class AuthChallenges {
 
     const row = await db.get(tables.AuthChallenge, { tokenHash: answered.tokenHash });
     const payload = row.payload as ProviderTryPayload & { codeVerifier: string; nonce: string };
+    const confirming = this.confirmingOf(row);
     return {
       second,
       provider: payload.provider,
@@ -385,13 +456,15 @@ export class AuthChallenges {
       nonce: payload.nonce,
       landing: payload.landing,
       expiresAt: row.expiresAt,
+      ...(confirming ? { confirming } : {}),
     };
   }
 
   /**
    * Keep in an answered try's row what the company's answer came to: a write that finds the row by
    * the second value's digest, in the answered kind and unclaimed, and that takes the code verifier
-   * and the nonce out of the row as it writes `kept`. Resolves to whether a row was written.
+   * and the nonce out of the row as it writes `kept`. What the row says of a try that is to
+   * confirm an act stays in it. Resolves to whether a row was written.
    */
   async keepProviderAnswer(second: unknown, kept: object): Promise<boolean> {
     const presented = MailedTokenValue.parse(second);
@@ -405,8 +478,15 @@ export class AuthChallenges {
       return false;
     }
 
-    const { provider, landing, token } = row.payload as ProviderTryPayload;
-    const payload: ProviderTryPayload = { provider, landing, token, kept };
+    const { provider, landing, token, act, session } = row.payload as ProviderTryPayload;
+    const payload: ProviderTryPayload = {
+      provider,
+      landing,
+      token,
+      ...(act !== undefined ? { act } : {}),
+      ...(session !== undefined ? { session } : {}),
+      kept,
+    };
     return (await db.update(tables.AuthChallenge, { payload }, this.answeredTry(presented))) === 1;
   }
 
@@ -415,17 +495,84 @@ export class AuthChallenges {
    * and then by the try's token, whose digest must be the one the row holds. Resolves to the
    * company, the landing and what was kept of the answer, or undefined when there is nothing to
    * claim: everything `take` refuses, and a try whose token is missing or is another try's, which
-   * the claim has then spent. A claim that carries no second value reaches no row.
+   * the claim has then spent. A claim that carries no second value reaches no row. For a try that
+   * is to confirm an act, and for no other, it also resolves to what the row says of who began it.
    */
   async claimProviderTry(second: unknown, token: unknown): Promise<ClaimedProviderTry | undefined> {
     const row = await this.take(second, AuthChallenges.PROVIDER_TRY_ANSWERED);
     const first = MailedTokenValue.parse(token);
     const payload = row?.payload as ProviderTryPayload | undefined;
-    if (!payload || first === undefined || payload.token !== MailedTokenValue.digest(first)) {
+    if (!row || !payload || first === undefined || payload.token !== MailedTokenValue.digest(first)) {
       return undefined;
     }
 
-    return { provider: payload.provider, landing: payload.landing, kept: payload.kept };
+    const confirming = this.confirmingOf(row);
+    return {
+      provider: payload.provider,
+      landing: payload.landing,
+      kept: payload.kept,
+      ...(confirming ? { confirming } : {}),
+    };
+  }
+
+  /**
+   * Whether `sessionId` is the session a row knows by `session` (what a row of a try that is to
+   * confirm an act says of the session it was begun in). An id that is no text, and a row that
+   * names no session, are no session.
+   */
+  madeInSession(sessionId: unknown, session: string): boolean {
+    return typeof sessionId === 'string' && sessionId.length > 0 && this.sessionDigest(sessionId) === session;
+  }
+
+  /**
+   * Mint the confirmation that a sign-in with the company `provider` earned, inside a session,
+   * for `holder` alone: one row in a kind of its own, which names the company and holds nothing
+   * of the company's answer. It REPLACES what the session held for the same act, in one
+   * transaction, as every challenge made inside a session does. It lapses at `expiresAt`, the
+   * moment the try that earned it would have lapsed. Resolves to its value: the only time the
+   * value exists on the server.
+   */
+  async mintProviderConfirmation(
+    holder: SessionChallengeHolder,
+    provider: SignInProviderKey,
+    expiresAt: Moment
+  ): Promise<string> {
+    const payload: ProviderConfirmationPayload = {
+      provider,
+      purpose: holder.purpose,
+      session: this.sessionDigest(holder.sessionId),
+    };
+    return await getDbAsSystem().runTransaction(async () => {
+      await this.withdraw(AuthChallenges.PROVIDER_CONFIRMATION, holder.userId, payload);
+      return await this.insert(AuthChallenges.PROVIDER_CONFIRMATION, holder.userId, payload, expiresAt);
+    });
+  }
+
+  /**
+   * Claim the confirmation that a sign-in with a company earned, as `holder`: by its value through
+   * THE claim (`take`), in its own kind. Resolves to the company the row names only when the row
+   * was minted for this account, in this session, for this act, and to undefined for everything
+   * `take` refuses, a second claim among them, and for another account's, another session's and
+   * another act's (each of which the claim has then spent).
+   */
+  async claimProviderConfirmation(
+    presented: unknown,
+    holder: SessionChallengeHolder
+  ): Promise<SignInProviderKey | undefined> {
+    const session = this.sessionDigest(holder.sessionId);
+    const row = await this.take(presented, AuthChallenges.PROVIDER_CONFIRMATION);
+    const payload = row?.payload as Partial<ProviderConfirmationPayload> | undefined;
+    if (
+      !row ||
+      !payload ||
+      row.userId !== holder.userId ||
+      payload.purpose !== holder.purpose ||
+      payload.session !== session
+    ) {
+      return undefined;
+    }
+
+    return payload.provider;
   }
 
   /**
@@ -494,7 +641,11 @@ export class AuthChallenges {
    * purpose live in the payload, so the account's rows of the kind are read (by their index) and
    * matched here.
    */
-  private async withdraw(kind: AuthChallengeKind, userId: string, made: SessionChallengePayload): Promise<void> {
+  private async withdraw(
+    kind: AuthChallengeKind,
+    userId: string,
+    made: Pick<SessionChallengePayload, 'session' | 'purpose'>
+  ): Promise<void> {
     const db = getDbAsSystem();
     const ofTheKind = new QueryBuilderFactory()
       .getQueryBuilder<AuthChallenge>(tables.AuthChallenge)
@@ -563,6 +714,34 @@ export class AuthChallenges {
     return this.open()
       .condition({ field: 'tokenHash', operator: '=', value: MailedTokenValue.digest(second) })
       .condition({ field: 'kind', operator: '=', value: AuthChallenges.PROVIDER_TRY_ANSWERED });
+  }
+
+  /**
+   * What the row of a try says of who began it, where the try is to confirm an act: a row that
+   * names an account, an act or a session is such a try, and a part it does not hold is an empty
+   * text. Undefined for a try that is to log a person in, whose row names none of the three.
+   */
+  private confirmingOf(row: AuthChallenge): ConfirmingTryRow | undefined {
+    const { act, session } = row.payload as Partial<ProviderTryPayload>;
+    if (!row.userId && act === undefined && session === undefined) {
+      return undefined;
+    }
+
+    return {
+      userId: row.userId ?? '',
+      act: typeof act === 'string' ? act : '',
+      session: typeof session === 'string' ? session : '',
+      expiresAt: row.expiresAt,
+    };
+  }
+
+  /** `userId` when it is an account's id, a text that is not empty: a row is never written for anything else. */
+  private static accountNamed(userId: string): string {
+    if (typeof userId !== 'string' || userId.length === 0) {
+      throw new Error('A try that is to confirm an act names the account it is for: no account id was given');
+    }
+
+    return userId;
   }
 
   /** The name a row knows its session by: the SHA-256 of the session's id (plain, not the keyed log digest). */

@@ -19,8 +19,17 @@ export type AccountDeletionEmailOptions = Parameters<EmailSender['sendEmail']>[0
 
 export interface AccountDeletionRequestedEmailConfig {
   options?: AccountDeletionEmailOptions;
-  /** @param purgeAfter when the grace window ends and the account is permanently erased */
-  getEmailContent: (purgeAfter: Moment) => {
+  /**
+   * @param purgeAfter when the grace window ends and the account is permanently erased
+   * @param companiesNotTold the companies the account signs in with that keep a record of this
+   *   site for a person and were not told that the account is going, each by its name as a
+   *   sentence says it (`SIGN_IN_PROVIDER_NAMES` of @proteinjs/user); none for most accounts. A
+   *   product's own content may say, for each, where the person can take this site off there.
+   */
+  getEmailContent: (
+    purgeAfter: Moment,
+    companiesNotTold: string[]
+  ) => {
     text: string;
     html?: string;
   };

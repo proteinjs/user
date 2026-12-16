@@ -440,6 +440,69 @@ describe('AuthApi — the passkey step of a sign-in', () => {
       ]);
     }
   });
+
+  it("a sign-in with a company that is to confirm an act begins with the act as a third member of its body; and its finish hands on a confirmation only from the door's own answer of one, on a 200: the value as text, the key of a company the library knows, and nothing beside the two; in any other shape there is none, a name of the door's own list beside them is that ending, and the door's own sentence beside them is that sentence", async () => {
+    const COMPANYS_PAGE = 'https://accounts.a-company.example/authorize?client_id=this-site&state=a-carried-value';
+    const LANDING = '/account?section=delete';
+    const VALUE = 'the-value-the-door-handed';
+
+    // The start: the company's key, the landing and the act.
+    const fetchMock = mockFetch({ body: { address: COMPANYS_PAGE } });
+    await expect(new AuthApi().beginProviderSignIn('apple', LANDING, 'delete')).resolves.toEqual({
+      status: 'go',
+      address: COMPANYS_PAGE,
+    });
+    expect(posted(fetchMock)).toEqual([
+      [routes.providerSignIn.path, { provider: 'apple', landing: LANDING, act: 'delete' }],
+    ]);
+
+    // The door's own answer of a confirmation, for each company the library knows.
+    for (const provider of SIGN_IN_PROVIDER_KEYS) {
+      doorAnswers({ confirmation: VALUE, provider });
+      await expect(new AuthApi().finishProviderSignIn()).resolves.toEqual({
+        status: 'confirmed',
+        provider,
+        confirmation: VALUE,
+      });
+    }
+
+    // In any other shape there is no confirmation: one of the two missing, the value as anything
+    // but text, a company the library does not know, anything beside the two, or another name for it.
+    const none: unknown[] = [
+      { confirmation: VALUE },
+      { provider: 'apple' },
+      { confirmation: VALUE, provider: 'a-company-the-library-does-not-know' },
+      { confirmation: VALUE, provider: ['apple'] },
+      { confirmation: 7, provider: 'apple' },
+      { confirmation: '   ', provider: 'apple' },
+      { confirmation: [VALUE], provider: 'apple' },
+      { confirmation: null, provider: 'apple' },
+      { confirmation: VALUE, provider: 'apple', also: true },
+      { confirmed: true, provider: 'apple' },
+    ];
+    for (const answered of none) {
+      doorAnswers(answered);
+      expect([answered, await new AuthApi().finishProviderSignIn()]).toEqual([
+        answered,
+        { status: 'neither', line: undefined },
+      ]);
+    }
+    mockFetch({ status: 500, statusText: 'Internal Server Error', body: { confirmation: VALUE, provider: 'apple' } });
+    await expect(new AuthApi().finishProviderSignIn()).resolves.toEqual({ status: 'neither', line: undefined });
+
+    // Beside a name of the door's own list it is that ending, and beside the door's own sentence, that sentence.
+    doorAnswers({ confirmation: VALUE, provider: 'apple', ending: 'other-account' });
+    await expect(new AuthApi().finishProviderSignIn()).resolves.toEqual({
+      status: 'ended',
+      ending: 'other-account',
+      provider: 'apple',
+    });
+    doorAnswers({ confirmation: VALUE, provider: 'apple', error: 'the door’s line, beside a value' });
+    await expect(new AuthApi().finishProviderSignIn()).resolves.toEqual({
+      status: 'neither',
+      line: 'the door’s line, beside a value',
+    });
+  });
 });
 
 describe("AuthApi — a refusal's own line is what the form is told", () => {

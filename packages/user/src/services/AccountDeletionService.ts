@@ -1,6 +1,6 @@
 import { Service, serviceFactory } from '@proteinjs/service';
 import { Moment } from 'moment';
-import type { PasskeyConfirmation, PasswordConfirmation } from './PasskeysService';
+import type { PasskeyConfirmation, PasswordConfirmation, ProviderConfirmation } from './PasskeysService';
 
 export const getAccountDeletionService = serviceFactory<AccountDeletionService>(
   '@proteinjs/user/AccountDeletionService'
@@ -25,12 +25,16 @@ export interface AccountDeletionService extends Service {
    * @param confirmation the proof that the person at the session is the account's own, for this
    *   act alone: a confirmation by one of the account's passkeys, begun with
    *   `PasskeysService.beginConfirmation({ act: 'delete' })` and answered by the device's sheet,
-   *   or, for an account that need not use a passkey, its password. Which of the two the account
-   *   may give is `PasskeysService.list().proofs.delete`. A password's tries are counted by the
-   *   log-in's limit for the account: one that is not the account's is refused in the words
-   *   `Password incorrect`, and at the limit the refusal is the limit's own sentence. Anything
-   *   else that confirms nothing is refused, with nothing written.
+   *   or, for an account that need not use a passkey, its password, or the confirmation that a
+   *   sign-in with a company the account is joined to earned for this act
+   *   (`ProviderConfirmation`). Which of them the account may give is
+   *   `PasskeysService.list().proofs.delete`. A password's tries are counted by the log-in's limit
+   *   for the account: one that is not the account's is refused in the words `Password incorrect`,
+   *   and at the limit the refusal is the limit's own sentence. Anything else that confirms
+   *   nothing is refused, with nothing written.
    * @returns the purge date, for the UI's confirmation copy
    */
-  requestDeletion(confirmation: PasskeyConfirmation | PasswordConfirmation): Promise<{ purgeAfter: Moment }>;
+  requestDeletion(
+    confirmation: PasskeyConfirmation | PasswordConfirmation | ProviderConfirmation
+  ): Promise<{ purgeAfter: Moment }>;
 }

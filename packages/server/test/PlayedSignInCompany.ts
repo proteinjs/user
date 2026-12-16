@@ -22,12 +22,20 @@ type IssuedCode = { signedAnswer: string; challenge: string | null; returnAddres
  * APPLE IS PLAYED AS APPLE STANDS: this site's client there holds a signing key and no fixed
  * secret, made in the suite's own run, and its token address takes a secret only where it is a
  * token signed with that key, for Apple's own audience, by this site's signer for this site's client.
+ * It alone has a fourth address, where it takes its tokens back: it takes one only from this
+ * site's client with such a secret, keeps what it was asked, and answers 200 with no body unless a
+ * case has it answer otherwise (`takesTokensBackAs`).
+ *
+ * Each exchange hands back, beside the signed answer, an access token and a refresh token of its
+ * own, so a case reads which token reached the company afterwards.
  */
 export class PlayedSignInCompany {
   /** This site's own address, as the product declares it. */
   static readonly SITE = 'https://site.test';
   /** A tenant of work accounts, for a company whose answers name one. */
   static readonly WORK_TENANT = 'aaaabbbb-0000-4ccc-8111-dddd2222eeee';
+  /** The page a sign-in that confirms an act returns to, as the product names it. */
+  static readonly ACT_PAGE = '/account';
   /** The audience a secret signed for Apple names. */
   private static readonly APPLE = 'https://appleid.apple.com';
 
@@ -36,10 +44,17 @@ export class PlayedSignInCompany {
 
   /** This site's client at the company, as a product hands it. */
   readonly client: SignInProviderClient;
-  /** The company's three addresses, on this machine. */
-  readonly addresses: { authorization: string; token: string; keys: string };
+  /** The company's three addresses, on this machine, and for Apple its fourth. */
+  readonly addresses: { authorization: string; token: string; keys: string; revocation?: string };
   /** What the company's token address was asked, in order: the form of each exchange. */
   readonly exchanges: Record<string, string>[] = [];
+  /** What each exchange that was taken handed back beside the signed answer, in order. */
+  readonly handedBack: { accessToken: string; refreshToken: string }[] = [];
+  /** What the address where the company takes its tokens back was asked, in order: the form of each call. */
+  readonly takeBacks: Record<string, string>[] = [];
+  /** Whether the product says a sign-in with this company may confirm the deletion of an account here: what `on` hands. */
+  confirmsDeletion = false;
+  private takesBack: () => Promise<Response> = PlayedSignInCompany.takenBack;
   private readonly issued = new Map<string, IssuedCode>();
   /** The public half of the key this site's client signs its secret with, for a company that takes a signed one. */
   private readonly secretsPublicHalf?: KeyObject;
@@ -68,6 +83,7 @@ export class PlayedSignInCompany {
       authorization: `http://127.0.0.1:1/${provider}/authorize`,
       token: `http://127.0.0.1:1/${provider}/token`,
       keys: `http://127.0.0.1:1/${provider}/keys`,
+      ...(provider === 'apple' ? { revocation: `http://127.0.0.1:1/${provider}/revoke` } : {}),
     };
   }
 
@@ -89,16 +105,36 @@ export class PlayedSignInCompany {
     PlayedSignInCompany.playing = [];
   }
 
-  /** A product's registered answer that has `companies` on, each with this site's client there and the played addresses. */
+  /**
+   * A product's registered answer that has `companies` on, each with this site's client there and
+   * the played addresses. It names the page a sign-in that confirms an act returns to, and says of
+   * each company, as it stands when the answer is asked, whether it confirms a deletion here.
+   */
   static on(...companies: PlayedSignInCompany[]) {
-    const providers: Partial<Record<SignInProviderKey, { client: object; addresses: object }>> = {};
-    for (const company of companies) {
-      providers[company.provider] = { client: company.client, addresses: company.addresses };
-    }
     return {
       passkeysForEveryone: async () => false,
-      providers: async () => ({ siteAddress: PlayedSignInCompany.SITE, providers }),
+      providers: async () => {
+        const providers: Partial<
+          Record<SignInProviderKey, { client: object; addresses: object; confirmsDeletion: boolean }>
+        > = {};
+        for (const company of companies) {
+          providers[company.provider] = {
+            client: company.client,
+            addresses: company.addresses,
+            confirmsDeletion: company.confirmsDeletion,
+          };
+        }
+        return { siteAddress: PlayedSignInCompany.SITE, providers, actReturnPage: PlayedSignInCompany.ACT_PAGE };
+      },
     };
+  }
+
+  /**
+   * How the address where the company takes its tokens back answers from now on; with nothing
+   * handed, as the company itself does: 200 with no body.
+   */
+  takesTokensBackAs(answers: () => Promise<Response> = PlayedSignInCompany.takenBack): void {
+    this.takesBack = answers;
   }
 
   /**
@@ -182,9 +218,29 @@ export class PlayedSignInCompany {
       throw new TypeError('fetch failed');
     }
 
-    return address === company.addresses.keys
-      ? new Response(JSON.stringify({ keys: [company.published] }), { status: 200 })
-      : await company.exchange(init);
+    if (address === company.addresses.keys) {
+      return new Response(JSON.stringify({ keys: [company.published] }), { status: 200 });
+    }
+
+    return address === company.addresses.revocation ? await company.takeBack(init) : await company.exchange(init);
+  }
+
+  /** What the company itself answers where it takes its tokens back: 200 with no body. */
+  private static async takenBack(): Promise<Response> {
+    return new Response(null, { status: 200 });
+  }
+
+  /**
+   * The address where the company takes its tokens back: it keeps what it was asked, and answers
+   * only this site's client with what that client proves itself with, as the token address does.
+   */
+  private async takeBack(init: RequestInit): Promise<Response> {
+    const form: Record<string, string> = {};
+    new URLSearchParams(typeof init.body === 'string' ? init.body : '').forEach((value, name) => (form[name] = value));
+    this.takeBacks.push(form);
+    return form.client_id === this.client.clientId && (await this.takesSecret(form.client_secret))
+      ? await this.takesBack()
+      : new Response(JSON.stringify({ error: 'invalid_client' }), { status: 400 });
   }
 
   /** The token address: a code is exchanged once, by this site's client, for the try it was issued to. */
@@ -208,9 +264,23 @@ export class PlayedSignInCompany {
       form.redirect_uri === issued.returnAddress &&
       // A try whose address carried no challenge is exchanged with no verifier, and with none only.
       (issued.challenge === null ? form.code_verifier === undefined : challenge === issued.challenge);
-    return taken
-      ? new Response(JSON.stringify({ id_token: issued.signedAnswer, access_token: 'never-read' }), { status: 200 })
-      : new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 });
+    if (!taken) {
+      return new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 });
+    }
+
+    const handed = {
+      accessToken: `an-access-token-${randomBytes(12).toString('hex')}`,
+      refreshToken: `a-refresh-token-${randomBytes(12).toString('hex')}`,
+    };
+    this.handedBack.push(handed);
+    return new Response(
+      JSON.stringify({
+        id_token: issued.signedAnswer,
+        access_token: handed.accessToken,
+        refresh_token: handed.refreshToken,
+      }),
+      { status: 200 }
+    );
   }
 
   /**

@@ -7,6 +7,7 @@ import {
   PasskeyLoginEnding,
   PasskeyRegistration,
   PasskeyRequestOptions,
+  ProviderConfirmedAct,
   ProviderSignInEnding,
   SIGN_IN_PROVIDER_KEYS,
   SignInProviderKey,
@@ -71,11 +72,14 @@ export type ProviderSignInBegin =
  * - `ended`: no session, and an ending by its name, from the door's own closed list; with the
  *   company's key where the answer names one the library knows, and with the email address the
  *   company shared where the answer carries one as text;
+ * - `confirmed`: the sign-in was to confirm an act of the signed-in person, and earned its
+ *   confirmation: the one value the page hands on with the act, and the company's key;
  * - `neither`: anything else, with the door's own sentence when the answer carries one.
  */
 export type ProviderSignInFinish =
   | { status: 'open' }
   | { status: 'ended'; ending: ProviderSignInEnding; provider?: SignInProviderKey; sharedEmail?: string }
+  | { status: 'confirmed'; provider: SignInProviderKey; confirmation: string }
   | { status: 'neither'; line?: string };
 
 /**
@@ -241,9 +245,17 @@ export class AuthApi {
    * text, as the door answered it; on the door's own empty answer, which a browser that is already
    * signed in gets, no sign-in began; and everything else is neither, with the door's own sentence
    * when it sent one.
+   *
+   * With `act`, the sign-in is to confirm that act of the signed-in person, and the body carries
+   * it as a third member. With none the body is the two members alone.
    */
-  async beginProviderSignIn(provider: SignInProviderKey, landing: string): Promise<ProviderSignInBegin> {
-    const answer = await this.doorSays(await this.post({ provider, landing }, { door: routes.providerSignIn }));
+  async beginProviderSignIn(
+    provider: SignInProviderKey,
+    landing: string,
+    act?: ProviderConfirmedAct
+  ): Promise<ProviderSignInBegin> {
+    const body = act ? { provider, landing, act } : { provider, landing };
+    const answer = await this.doorSays(await this.post(body, { door: routes.providerSignIn }));
     if (answer.says === 'open') {
       return { status: 'signedIn' };
     }
@@ -256,12 +268,16 @@ export class AuthApi {
    * Finish a sign-in with a company, once the company has sent the browser back to the page: an
    * empty object, sent as JSON to that sign-in's door, which reads what it needs from cookies of its
    * own. The session is open on the door's own empty answer and on nothing else; a name of the door's
-   * own closed list (`PROVIDER_SIGN_IN_ENDINGS`) is that ending; and everything else is neither, with
-   * the door's own sentence when it sent one.
+   * own closed list (`PROVIDER_SIGN_IN_ENDINGS`) is that ending; the door's own answer of a
+   * confirmation is that confirmation; and everything else is neither, with the door's own sentence
+   * when it sent one.
    *
    * An ending is handed on with the company's key only where the answer names a company the library
    * knows, and with the email address the company shared only where the answer carries one as text:
    * anything else under either name is nothing.
+   *
+   * A confirmation is read only from the door's own answer of one (`confirmationOf`): the value as
+   * text, the key of a company the library knows, and nothing beside the two.
    */
   async finishProviderSignIn(): Promise<ProviderSignInFinish> {
     const answer = await this.doorSays(await this.post({}, { door: routes.providerSignIn }));
@@ -272,7 +288,7 @@ export class AuthApi {
     const answered = answer.says === 'neither' ? answer.answered : undefined;
     const ending = this.endingOf(answered, PROVIDER_SIGN_IN_ENDINGS);
     if (!ending) {
-      return { status: 'neither', line: answer.line };
+      return this.confirmationOf(answered) ?? { status: 'neither', line: answer.line };
     }
 
     const provider = SIGN_IN_PROVIDER_KEYS.find((key) => key === answered?.provider);
@@ -465,6 +481,22 @@ export class AuthApi {
   ): Ending | undefined {
     const named = answered?.ending;
     return endings.find((ending) => ending === named);
+  }
+
+  /**
+   * The confirmation a finish's answer carries, where the answer is the door's own answer of one:
+   * exactly two members, the value as text that is not blank and the key of a company the library
+   * knows. An answer with either one missing, in another shape, or with anything beside the two,
+   * is no confirmation.
+   */
+  private confirmationOf(
+    answered: Record<string, unknown> | undefined
+  ): Extract<ProviderSignInFinish, { status: 'confirmed' }> | undefined {
+    const confirmation = this.textOf(answered?.confirmation);
+    const provider = SIGN_IN_PROVIDER_KEYS.find((key) => key === answered?.provider);
+    return answered && confirmation && provider && Object.keys(answered).length === 2
+      ? { status: 'confirmed', provider, confirmation }
+      : undefined;
   }
 
   /** The passkey step an answer of the door carries, when it carries one in the step's shape. */

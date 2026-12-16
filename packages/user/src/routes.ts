@@ -16,6 +16,10 @@ export const routes: { [name: string]: { path: string; method: 'get' | 'post' | 
    * sent the browser back, and answers `{}` once the session is open or `{ ending }` (a name from
    * a closed list, which the page puts into words). Either body may be answered `{ error }` (the
    * log-in's own sentence). It answers 404 where the product has turned no company on.
+   *
+   * A signed-in person's page may begin with a third member, `act`: the sign-in is then to confirm
+   * that act of the person (`ProviderConfirmedAct`) and logs nobody in. Its finish answers
+   * `{ confirmation, provider }`, a value the page hands on with the act itself, or `{ ending }`.
    */
   providerSignIn: { path: '/user/provider-sign-in', method: 'post' },
   /**

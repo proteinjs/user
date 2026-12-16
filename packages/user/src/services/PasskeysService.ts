@@ -6,6 +6,7 @@ import type {
   PasskeyRegistration,
   PasskeyRequestOptions,
 } from '../passkeys/PasskeyCeremonies';
+import type { SignInProviderKey } from '../providers/SignInProviders';
 
 export const getPasskeysService = serviceFactory<PasskeysService>('@proteinjs/user/PasskeysService');
 
@@ -26,9 +27,11 @@ export type PasskeyView = {
 
 /**
  * The proofs an account may give that the person at its session is its own, for one act: one of
- * the account's own passkeys (`passkey`), and its password (`password`).
+ * the account's own passkeys (`passkey`), its password (`password`), and a sign-in with a company
+ * the account is joined to (`providers`: the keys of the companies it may give, in the library's
+ * order, and none where it may give no company).
  */
-export type AccountProofs = { passkey: boolean; password: boolean };
+export type AccountProofs = { passkey: boolean; password: boolean; providers: SignInProviderKey[] };
 
 /**
  * The caller's passkeys, whether the caller's account must sign in with one (`required`), whether
@@ -78,6 +81,16 @@ export type PasskeyConfirmation = { token: string; assertion: PasskeyAssertion }
  * handed with the act itself and confirms that one act; the server keeps nothing of it.
  */
 export type PasswordConfirmation = { password: string };
+
+/**
+ * The confirmation a sign-in with a company earned, handed as the confirmation of the act it was
+ * begun for, in place of a passkey's: for an account that may give that company for the act
+ * (`AccountProofs.providers`). It is the value the finish of such a sign-in answered
+ * (`ProviderSignInFinished`). It is handed with the act itself and confirms that one act: once, in
+ * the session that began the sign-in, and only until that sign-in would have lapsed. A page holds
+ * it in memory from that answer to this call and keeps it nowhere.
+ */
+export type ProviderConfirmation = { providerConfirmation: string };
 
 /**
  * What begins an add, said by the page that begins it. `'promptAfterLogin'` is a page's prompt

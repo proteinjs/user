@@ -23,13 +23,20 @@ import { SignedAnswerClaims, SignInProvider, SignInProviderEndpoints, SignInTry 
  *   Apple verified the email, as the value true or as the text `true`
  *   (https://developer.apple.com/documentation/signinwithapplejs/authorizationi/id_token);
  * - that Apple verifies the address a person shares, the person's own and a relay address alike
- *   (https://developer.apple.com/documentation/signinwithapple/receiving-a-users-identity-token).
+ *   (https://developer.apple.com/documentation/signinwithapple/receiving-a-users-identity-token);
+ * - the address where it takes its tokens back, from its discovery document; that this address is
+ *   posted this site's client, its secret, the token and a hint of which kind of token it is, and
+ *   answers 200 with no body for a token it took back and for one that was no longer good
+ *   (https://developer.apple.com/documentation/signinwithapplerestapi/revoke-tokens); and that
+ *   what its token address answers holds an access token, which that address takes
+ *   (https://developer.apple.com/documentation/signinwithapplerestapi/tokenresponse).
  */
 export class AppleSignInProvider extends SignInProvider {
   private static readonly ENDPOINTS: SignInProviderEndpoints = {
     authorization: 'https://appleid.apple.com/auth/authorize',
     token: 'https://appleid.apple.com/auth/token',
     keys: 'https://appleid.apple.com/auth/keys',
+    revocation: 'https://appleid.apple.com/auth/revoke',
   };
   /** Apple's one issuer, which is also the audience a secret signed for Apple names. */
   private static readonly ISSUER = 'https://appleid.apple.com';

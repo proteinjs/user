@@ -25,6 +25,11 @@ export class SignInEndings {
   static readonly DID_NOT_FINISH: PasskeyLoginEnding = 'did-not-finish';
   /** The name of a sign-in with a company that reached an account which must use a passkey, as its door spells it. */
   static readonly PASSWORD_FIRST: ProviderSignInEnding = 'password-first';
+  /**
+   * The name of a sign-in that was to confirm an act of a signed-in person and came back as another
+   * account of the company than the one that person's account is joined to, as its door spells it.
+   */
+  static readonly OTHER_ACCOUNT: ProviderSignInEnding = 'other-account';
 
   /** The library's own sentences, by an ending's name. None of them names a product. */
   private static readonly OWN = new Map<string, OwnSentence>([
@@ -33,6 +38,7 @@ export class SignInEndings {
       SignInEndings.PASSWORD_FIRST,
       (company) => `This account can’t log in with ${company}. Log in below the way you usually do.`,
     ],
+    [SignInEndings.OTHER_ACCOUNT, (company) => `That’s not the ${company} account you use here. Try again.`],
   ]);
 
   constructor(private readonly product: AuthPageProduct | undefined = AuthPageProducts.registered()) {}

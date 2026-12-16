@@ -17,6 +17,9 @@ const SHARED_WITH_THE_PASSKEY_LOGIN = ['did-not-finish'] as const satisfies read
  * - `cancelled` — the person declined on the company's own page: a page says nothing for it;
  * - `password-first` — the account must use a passkey, and a sign-in with a company does not log
  *   it in: it logs in the way it always does;
+ * - `other-account` — a sign-in that was to confirm an act of a signed-in person came back as
+ *   another account of that company than the one the person's account is joined to: nothing is
+ *   confirmed, and nothing else follows from it;
  * - `did-not-finish` — the try is over with no sign-in and nothing more to say of it: it took too
  *   long, it was already used, or it could not be completed.
  */
@@ -27,19 +30,34 @@ export const PROVIDER_SIGN_IN_ENDINGS = [
   'not-joined',
   'cancelled',
   'password-first',
+  'other-account',
   ...SHARED_WITH_THE_PASSKEY_LOGIN,
 ] as const;
 export type ProviderSignInEnding = (typeof PROVIDER_SIGN_IN_ENDINGS)[number];
 
 /**
- * What the route answers a start: the company's address for the page to go to; `{}` for a browser
- * that is already signed in; or the log-in's own sentence (too many tries).
+ * The act of a signed-in person that a sign-in with a company may confirm, by the name the act's
+ * own confirmation knows it by (`PasskeyConfirmationPurpose`): `delete`, the deletion of the
+ * person's own account. Which accounts may give which company for it is the server's alone to say
+ * (`PasskeysService.list().proofs`).
  */
-export type ProviderSignInBegun = { address: string } | Record<string, never> | { error: string };
+export type ProviderConfirmedAct = 'delete';
 
 /**
- * What the route answers a finish: `{}` once a session stands; an ending by its name; or the
- * log-in's own sentence (too many tries; an account that is deactivated or being deleted).
+ * What the route answers a start: the company's address for the page to go to; `{}` for a browser
+ * that is already signed in and named no act; the ending `did-not-finish` for a start that was to
+ * confirm an act and is not begun; or the log-in's own sentence (too many tries).
+ */
+export type ProviderSignInBegun =
+  | { address: string }
+  | Record<string, never>
+  | { ending: ProviderSignInEnding }
+  | { error: string };
+
+/**
+ * What the route answers a finish: `{}` once a session stands; an ending by its name; a
+ * confirmation; or the log-in's own sentence (too many tries; an account that is deactivated or
+ * being deleted).
  *
  * An ending carries the company's key wherever the sign-in it ends was found: a finish that finds
  * no sign-in to end knows no company, and answers `did-not-finish` alone. It carries nothing of
@@ -48,8 +66,13 @@ export type ProviderSignInBegun = { address: string } | Record<string, never> | 
  * that address (`sharedEmail`, so named that it is not taken for the address a start answers), for
  * the page to name the company account the person came with. An address the company does not
  * prove is never carried.
+ *
+ * A CONFIRMATION is what a sign-in that was to confirm an act of a signed-in person earned, with
+ * the company's key: one value, for the page to hand on with the act itself
+ * (`ProviderConfirmation`). It is answered here, in the body of this answer, and nowhere else.
  */
 export type ProviderSignInFinished =
   | Record<string, never>
   | { ending: ProviderSignInEnding; provider?: string; sharedEmail?: string }
+  | { confirmation: string; provider: string }
   | { error: string };

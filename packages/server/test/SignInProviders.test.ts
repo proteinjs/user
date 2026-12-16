@@ -857,6 +857,60 @@ describe('signing in with a company: its description and the check of its signed
       expect([row, verdict, company.asked.length - asked]).toEqual([row, refusedFor(REFUSALS.secret), 0]);
     }
   });
+
+  it('a company is asked to take its tokens back only at the address its description names for that: a description that names none is asked nowhere, and so is the description of a company that names one, at addresses a product handed with no fourth among them; at addresses handed with a fourth, that fourth is asked once', async () => {
+    /**
+     * An exchange after which the company may be told, and then the telling: what the telling
+     * came to, and every address of the company that was asked but for its keys, in order.
+     */
+    const told = async (
+      company: PlayedCompany,
+      provider: SignInProvider,
+      signedAnswer: string,
+      client: SignInProviderClient = CLIENT
+    ) => {
+      const from = company.asked.length;
+      company.hands({
+        id_token: signedAnswer,
+        access_token: 'the-access-token-of-this-exchange',
+        refresh_token: 'a-refresh-token-of-this-exchange',
+      });
+      const importer = new IdTokenVerifier();
+      expect((await importer.exchange(provider, client, { ...RETURNED, mayTakeTokensBack: true })).verified).toBe(true);
+      const cameTo = await importer.takeTokensBack(provider, client);
+      const asked = company.asked.slice(from).filter((request) => request.address !== company.endpoints.keys);
+      return { cameTo, asked: asked.map((request) => request.address) };
+    };
+
+    // A description that names no such address: the exchange is all the company is asked.
+    const atACompanyThatNamesNone = await told(google, atGoogle, await googleKey.sign(googleAnswer()));
+    expect([atACompanyThatNamesNone.cameTo, atACompanyThatNamesNone.asked]).toEqual([
+      undefined,
+      [google.endpoints.token],
+    ]);
+
+    // The description of a company that names one, at three handed addresses: it names none there.
+    const atThreeHanded = await told(apple, atApple, await appleKey.sign(appleAnswer()), SIGNING_CLIENT);
+    expect([atThreeHanded.cameTo, atThreeHanded.asked]).toEqual([undefined, [apple.endpoints.token]]);
+
+    // At four handed addresses, the fourth is asked once, after the exchange.
+    const withAFourth = new PlayedCompany({
+      authorization: 'https://four.test/authorize',
+      token: 'https://four.test/token',
+      keys: 'https://four.test/keys',
+      revocation: 'https://four.test/revoke',
+    });
+    const itsKey = await withAFourth.publishes('four-1', 'RS256', { alg: 'RS256' });
+    const atFourHanded = await told(
+      withAFourth,
+      new AppleSignInProvider().at(withAFourth.endpoints),
+      await itsKey.sign(appleAnswer())
+    );
+    expect([atFourHanded.cameTo, atFourHanded.asked]).toEqual([
+      undefined,
+      [withAFourth.endpoints.token, withAFourth.endpoints.revocation],
+    ]);
+  });
 });
 
 /**

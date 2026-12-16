@@ -11,6 +11,12 @@ export type ReturnedTry = {
   nonce: string;
   /** The one return address, as the company's address for the try named it. */
   returnAddress: string;
+  /**
+   * Whether the company may be told, after this exchange, to take its tokens back
+   * (`takeTokensBack`). Only then is the access token of the exchange read, and it is held inside
+   * the instance that made the exchange and nowhere else.
+   */
+  mayTakeTokensBack?: boolean;
 };
 
 /** Why a company's answer was refused: one entry of the importer's own closed list. */
@@ -33,8 +39,9 @@ type RemoteKeys = ReturnType<TokenLibrary['createRemoteJWKSet']>;
  * this package is loaded by processes and suites that never sign in with a company, and none of
  * them should load it.
  *
- * WHAT THIS SITE'S CLIENT PROVES ITSELF WITH at the exchange is the product's to hand, whole, in
- * one of two kinds (`secretOf`). A client that holds the secret its company gave it sends that
+ * WHAT THIS SITE'S CLIENT PROVES ITSELF WITH at the exchange, and where a company is told to take
+ * its tokens back, is the product's to hand, whole, in one of two kinds (`secretOf`). A client
+ * that holds the secret its company gave it sends that
  * secret as it is, to every company. A client that holds a signing key has a secret minted here
  * for that ONE use, only for a company whose description names the audience of a signed secret.
  * A minted secret is a token signed with ES256 and nothing else: the key's id in its head, and in
@@ -59,7 +66,18 @@ type RemoteKeys = ReturnType<TokenLibrary['createRemoteJWKSet']>;
  * The exchange is one POST with a limit of ten seconds that follows no redirect. It hands the
  * company the try's code verifier only where the company's address for the try carried the
  * challenge of it. From what comes back only the signed answer is read: any other token there is
- * never held, written or used. Every address called is https, or stands on a loopback host.
+ * never held, written or used, with ONE exception. Every address called is https, or stands on a
+ * loopback host.
+ *
+ * THE ONE EXCEPTION: A COMPANY IS TOLD TO TAKE ITS TOKENS BACK (`takeTokensBack`). Only where the
+ * caller says so with the exchange (`ReturnedTry.mayTakeTokensBack`), and the answer verified, the
+ * access token of that same exchange is held inside this instance, which lives for the one request
+ * that made the exchange. It is posted once, with this site's client and what the client proves
+ * itself with, to the address where the company's description says it takes its tokens back: one
+ * POST of the exchange's own limit that follows no redirect, whose answer is read for its status
+ * alone. With that post, made or not, the instance holds the token no more. The token is never
+ * returned, written, logged, or put in a row or a cookie, and no refresh token is read. A company
+ * whose description names no such address is called at none.
  *
  * It raises one thing: a token library that cannot be loaded. That is a fault of the deployment
  * and not of an answer, so it is not answered as a refusal. Everything else is a verdict, and a
@@ -83,10 +101,15 @@ export class IdTokenVerifier {
     person: 'the answer names no person',
     keys: 'the keys of the company could not be read',
     unreadable: 'the answer could not be read',
+    noToken: 'the exchange handed back no token for the company to take back',
+    notTakenBack: 'the company did not take its tokens back',
+    takeBackUnreachable: 'the company could not be asked to take its tokens back',
   } as const;
 
-  /** The limit of the exchange, whole. */
+  /** The limit of the exchange, whole, and of the one POST that tells a company to take its tokens back. */
   private static readonly EXCHANGE_LIMIT_MS = 10_000;
+  /** The most characters an access token may have; a longer one is read as nothing. */
+  private static readonly ACCESS_TOKEN_MAX_LENGTH = 4_096;
   /** How far a clock may be off when an answer's time is read. */
   private static readonly CLOCK_TOLERANCE_SECONDS = 60;
   /** The one algorithm a secret is minted with. */
@@ -98,6 +121,12 @@ export class IdTokenVerifier {
   private static readonly KEY_SETS = new Map<string, RemoteKeys>();
 
   /**
+   * The access token of the exchange this instance made, held for `takeTokensBack` alone: the one
+   * exception of the class comment. It leaves this field for the one POST and for nothing else.
+   */
+  private heldForTakeBack?: string;
+
+  /**
    * Exchange the code a try came back with for the company's signed answer, and check the answer.
    * `provider` is the description of the company the try was begun with, and `client` this site's
    * client there, as the product handed it.
@@ -107,6 +136,7 @@ export class IdTokenVerifier {
     client: SignInProviderClient,
     returned: ReturnedTry
   ): Promise<SignedAnswerVerdict> {
+    this.heldForTakeBack = undefined;
     const tokenAddress = IdTokenVerifier.callable(provider.endpoints.token);
     const keysAddress = IdTokenVerifier.callable(provider.endpoints.keys);
     if (!tokenAddress || !keysAddress) {
@@ -123,7 +153,60 @@ export class IdTokenVerifier {
       return IdTokenVerifier.refused(exchanged.reason);
     }
 
-    return await this.check(provider, keysAddress, client.clientId, exchanged.signedAnswer, returned.nonce);
+    const verdict = await this.check(provider, keysAddress, client.clientId, exchanged.signedAnswer, returned.nonce);
+    if (verdict.verified) {
+      this.heldForTakeBack = exchanged.accessToken;
+    }
+    return verdict;
+  }
+
+  /**
+   * Tell the company to take back the tokens of the exchange this instance made: the one exception
+   * of the class comment. `provider` and `client` are the ones the exchange was made with. Where
+   * the description names an address at which the company takes its tokens back, that address is
+   * posted, once, the access token the exchange was handed, with the word that says it is one,
+   * this site's client and what the client proves itself with, made anew for this use.
+   *
+   * Resolves to nothing where the company answered 200, and where its description names no such
+   * address: nothing is posted then, and nothing is amiss. Otherwise it resolves to why the
+   * company was not told, an entry of the closed list. What the company answers is read for its
+   * status alone. Whatever comes of it, the instance holds the token no more.
+   */
+  async takeTokensBack(
+    provider: SignInProvider,
+    client: SignInProviderClient
+  ): Promise<SignedAnswerRefusal | undefined> {
+    const token = this.heldForTakeBack;
+    this.heldForTakeBack = undefined;
+    if (provider.endpoints.revocation === undefined) {
+      return undefined;
+    }
+
+    const address = IdTokenVerifier.callable(provider.endpoints.revocation);
+    if (!address) {
+      return IdTokenVerifier.REFUSALS.address;
+    }
+    if (token === undefined) {
+      return IdTokenVerifier.REFUSALS.noToken;
+    }
+
+    const secret = await this.secretOf(provider, client);
+    if (secret === undefined) {
+      return IdTokenVerifier.REFUSALS.secret;
+    }
+
+    const form = new URLSearchParams({
+      client_id: client.clientId,
+      client_secret: secret,
+      token,
+      token_type_hint: 'access_token',
+    });
+    const status = await this.posted(address, form, (response) => response.status);
+    if (status === undefined) {
+      return IdTokenVerifier.REFUSALS.takeBackUnreachable;
+    }
+
+    return status === 200 ? undefined : IdTokenVerifier.REFUSALS.notTakenBack;
   }
 
   /**
@@ -176,7 +259,9 @@ export class IdTokenVerifier {
 
   /**
    * The one POST of the exchange. The try's code verifier rides it only where the company's
-   * address for the try carried its challenge. Only the signed answer is read from what comes back.
+   * address for the try carried its challenge. Only the signed answer is read from what comes
+   * back, and beside it, only where the try says the company may be told to take its tokens back
+   * (`ReturnedTry.mayTakeTokensBack`), the access token: a text of at most its own length, or nothing.
    */
   private async signedAnswer(
     tokenAddress: URL,
@@ -184,33 +269,61 @@ export class IdTokenVerifier {
     clientId: string,
     secret: string,
     returned: ReturnedTry
-  ): Promise<{ signedAnswer: string } | { reason: SignedAnswerRefusal }> {
-    const posted = new URLSearchParams({ grant_type: 'authorization_code', code: returned.code });
+  ): Promise<{ signedAnswer: string; accessToken?: string } | { reason: SignedAnswerRefusal }> {
+    const form = new URLSearchParams({ grant_type: 'authorization_code', code: returned.code });
     if (provider.carriesCodeChallenge) {
-      posted.set('code_verifier', returned.codeVerifier);
+      form.set('code_verifier', returned.codeVerifier);
     }
-    posted.set('redirect_uri', returned.returnAddress);
-    posted.set('client_id', clientId);
-    posted.set('client_secret', secret);
+    form.set('redirect_uri', returned.returnAddress);
+    form.set('client_id', clientId);
+    form.set('client_secret', secret);
 
-    const limit = new AbortController();
-    const timer = setTimeout(() => limit.abort(), IdTokenVerifier.EXCHANGE_LIMIT_MS);
-    try {
-      const response = await fetch(tokenAddress.href, {
-        method: 'POST',
-        redirect: 'manual',
-        signal: limit.signal,
-        headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
-        body: posted.toString(),
-      });
+    const exchanged = await this.posted(tokenAddress, form, async (response) => {
       if (response.status !== 200) {
         return { reason: IdTokenVerifier.REFUSALS.exchange };
       }
 
-      const signedAnswer = ((await response.json()) as { id_token?: unknown } | null)?.id_token;
-      return typeof signedAnswer === 'string' ? { signedAnswer } : { reason: IdTokenVerifier.REFUSALS.noAnswer };
+      const answered = (await response.json()) as { id_token?: unknown; access_token?: unknown } | null;
+      const signedAnswer = answered?.id_token;
+      if (typeof signedAnswer !== 'string') {
+        return { reason: IdTokenVerifier.REFUSALS.noAnswer };
+      }
+
+      const accessToken = returned.mayTakeTokensBack === true ? answered?.access_token : undefined;
+      return typeof accessToken === 'string' &&
+        accessToken.length > 0 &&
+        accessToken.length <= IdTokenVerifier.ACCESS_TOKEN_MAX_LENGTH
+        ? { signedAnswer, accessToken }
+        : { signedAnswer };
+    });
+    return exchanged ?? { reason: IdTokenVerifier.REFUSALS.unreachable };
+  }
+
+  /**
+   * ONE POST of a form to an address of a company, for the exchange and for the one that tells a
+   * company to take its tokens back: with the limit of ten seconds, whole, and following no
+   * redirect. `read` reads what the company answered, inside the same limit. Resolves to what
+   * `read` made of the answer, or to undefined where no answer came inside the limit or it could
+   * not be read.
+   */
+  private async posted<Read>(
+    address: URL,
+    form: URLSearchParams,
+    read: (response: Response) => Read | Promise<Read>
+  ): Promise<Read | undefined> {
+    const limit = new AbortController();
+    const timer = setTimeout(() => limit.abort(), IdTokenVerifier.EXCHANGE_LIMIT_MS);
+    try {
+      const response = await fetch(address.href, {
+        method: 'POST',
+        redirect: 'manual',
+        signal: limit.signal,
+        headers: { accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
+        body: form.toString(),
+      });
+      return await read(response);
     } catch {
-      return { reason: IdTokenVerifier.REFUSALS.unreachable };
+      return undefined;
     } finally {
       clearTimeout(timer);
       limit.abort();

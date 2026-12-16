@@ -3,7 +3,7 @@ import moment from 'moment';
 import { Db, getDbAsSystem } from '@proteinjs/db';
 import { EmailSender, MailSink } from '@proteinjs/email-server';
 import { SourceRepository } from '@proteinjs/reflection';
-import { Route } from '@proteinjs/server-api';
+import { Route, Session } from '@proteinjs/server-api';
 import {
   KEPT_FOR_LOG_IN_SHOWN_HEADER,
   PROVIDER_RETURN_MARK,
@@ -25,6 +25,7 @@ import { DefaultAdminCredentials } from '../src/authentication/DefaultAdminCrede
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { PasswordSession } from '../src/authentication/PasswordSession';
 import { AuthChallenges } from '../src/authentication/passkeys/AuthChallenges';
+import { PasskeyConfirmations } from '../src/authentication/passkeys/PasskeyConfirmations';
 import { SignInSecondStep } from '../src/authentication/passkeys/SignInSecondStep';
 import { UserPasskeys } from '../src/authentication/passkeys/UserPasskeys';
 import { WebAuthnVerifier } from '../src/authentication/passkeys/WebAuthnVerifier';
@@ -99,6 +100,12 @@ const testEnv = new UserServerTestEnvironment();
  * real check of a signed answer run and no socket is opened. Read by what each request answers,
  * the cookies it sets and clears, the rows it writes, takes and claims, the ties as they stand,
  * and whether a session was bound.
+ *
+ * And, at the same routes, a sign-in that is to confirm an act of a signed-in person (the last
+ * six cases of that describe), where a product says a company confirms a deletion: who may begin
+ * one, what its row holds and how long it lasts, what its finish hands and to whom, that the
+ * deletion takes the confirmation once, what the company is asked to take back and when, and what
+ * the mail of a deletion is handed.
  */
 
 const WRONG = 'User name or password incorrect';
@@ -3497,6 +3504,518 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
       } finally {
         turnCompaniesOn();
       }
+    });
+
+    /** The page the product names for a try that is to confirm an act. */
+    const ACT_PAGE = PlayedSignInCompany.ACT_PAGE;
+    /** A product's own words for the mail of a deletion. */
+    const DELETION_MAIL_KEY = '@proteinjs/user-server/DefaultAccountDeletionRequestedEmailConfigFactory';
+    /** The confirmations' one owner: what it lists for an account is set beside what a start takes. */
+    const owner = new PasskeyConfirmations();
+    /** `user`'s account is tied to the id `sub` at `company`. */
+    const tieTo = async (user: User, company: PlayedSignInCompany, sub: string) => {
+      const identity = { provider: company.provider, subject: company.subjectOf(sub) };
+      expect(await new LinkedIdentities().tie(user.id, identity)).toBe(true);
+    };
+    /** The rows of the confirmations that sign-ins with a company earned, as the table holds them. */
+    const confirmationRows = async () =>
+      (await getDbAsSystem().query(tables.AuthChallenge, {})).filter((row) => row.kind === 'provider_confirmation');
+    /** What each mail of a deletion in the sink for `user` was handed, oldest first. */
+    const deletionMailsOf = (user: User) =>
+      MailSink.get()
+        .list()
+        .filter((mail) => mail.to.includes(user.email))
+        .map((mail) => mail.text)
+        .reverse();
+    /**
+     * Run with Apple on beside the two, said by the product to confirm a deletion here, and with
+     * the mail of a deletion sent to the process's sink, saying what it was handed.
+     */
+    const whereAppleConfirmsADeletion = async (run: () => Promise<void>) => {
+      objectCache()[SIGN_IN_METHODS_KEY] = [PlayedSignInCompany.on(google, microsoft, apple)];
+      apple.confirmsDeletion = true;
+      sendMailToTheSink();
+      objectCache()[DELETION_MAIL_KEY] = [
+        {
+          getConfig: () => ({
+            getEmailContent: (_purgeAfter: unknown, companies: string[]) => ({
+              text: `handed: ${JSON.stringify(companies)}`,
+            }),
+          }),
+        },
+      ];
+      try {
+        await run();
+      } finally {
+        nobodySignedIn();
+        apple.confirmsDeletion = false;
+        apple.takesTokensBackAs();
+        delete objectCache()[DELETION_MAIL_KEY];
+        restoreMail();
+        turnCompaniesOn();
+      }
+    };
+    /**
+     * The start of a try that is to confirm the deletion of the signed-in person's account, as
+     * that person's page posts it from the page the product names; `says` is what the body says
+     * in place of that, or beside it.
+     */
+    const beginToConfirm = async (ip: string, company: PlayedSignInCompany, says: Record<string, unknown> = {}) => {
+      const jar: CookieJar = {};
+      const body = { provider: company.provider, landing: ACT_PAGE, act: 'delete', ...says };
+      const begun = await post(ip, body, jar, {}, providerSignIn);
+      return { jar, begun, address: begun.sent?.address as string };
+    };
+    /**
+     * A try that is to confirm the deletion of `user`'s account, as far as its return: begun by
+     * `user`, signed in, and Apple's answer for `claims` carried back by a browser that sends no
+     * session with it, as a company's own post arrives. `user` is signed in again for what follows.
+     */
+    const returnedToConfirm = async (ip: string, user: User, claims: Record<string, unknown>) => {
+      testEnv.actAs(user);
+      const { jar, begun, address } = await beginToConfirm(ip, apple);
+      nobodySignedIn();
+      const back = await byForm(ip, await apple.sendsBack(address, claims), jar);
+      testEnv.actAs(user);
+      return { jar, begun, back };
+    };
+    /** What a finish that earned its confirmation answers: the value and the company's key, and nothing beside them. */
+    const confirmationOf = (finished: Attempt): string => {
+      expect(Object.keys(finished.sent ?? {}).sort()).toEqual(['confirmation', 'provider']);
+      expect(finished.sent.provider).toBe('apple');
+      return finished.sent.confirmation;
+    };
+
+    it('a signed-in person whose account is tied to Apple confirms the deletion of that account by signing in with Apple again: the start, begun for the session’s own account whatever the body names, writes one row that names the account, the act and the session and lasts five minutes at most; the callback, which carries no session, sends the browser back to the page the product names for it; the finish opens no session and answers one confirmation, kept as one row that names the company and nothing of its answer and lapses when the try would have; the deletion takes that confirmation once; and the mail of the deletion is handed no company’s name', async () => {
+      await whereAppleConfirmsADeletion(async () => {
+        const nora = await createAccount('door-confirm-nora@field.example');
+        const other = await account('door-confirm-other@field.example');
+        const sub = 'door-confirm-person-1';
+        await tieTo(nora, apple, sub);
+        const ties = await tiesAsTheyStand();
+        const keptBefore = (await keptRows()).length;
+        const knownConfirmations = (await confirmationRows()).map((row) => row.id);
+
+        // What the owner lists for this account's deletion is what the start then takes.
+        expect((await owner.proofs(nora, 'delete')).providers).toEqual(['apple']);
+
+        // A landing is kept only where it is the page the product names for such a try: the log-in
+        // page stands in for any other, as it does for every try.
+        testEnv.actAs(nora);
+        for (const elsewhere of ['/document?id=42', `${ACT_PAGE}/other`, `https://elsewhere.example${ACT_PAGE}`]) {
+          const before = (await tryRows()).map((made) => made.id);
+          await beginToConfirm('198.20.11.2', apple, { landing: elsewhere });
+          const [made] = (await tryRows()).filter((one) => !before.includes(one.id));
+          expect([elsewhere, (made.payload as Record<string, string>).landing]).toEqual([elsewhere, LOG_IN]);
+        }
+
+        // The start: for the session's own account, whatever the body names beside its three members.
+        const knownTries = (await tryRows()).map((row) => row.id);
+        const landing = `${ACT_PAGE}?section=delete#the-step`;
+        const { jar, begun, address } = await beginToConfirm('198.20.11.1', apple, {
+          landing,
+          userId: other.id,
+          account: other.email,
+        });
+        expect(Object.keys(begun.sent)).toEqual(['address']);
+        noSession(begun);
+        const [row, ...others] = (await tryRows()).filter((made) => !knownTries.includes(made.id));
+        expect(others).toEqual([]);
+        expect(row.userId).toBe(nora.id);
+        expect(row.payload).toMatchObject({
+          provider: 'apple',
+          landing,
+          act: 'delete',
+          session: digestOf('test-session'),
+        });
+        const life = row.expiresAt.diff(moment());
+        expect(life).toBeGreaterThan(240_000);
+        expect(life).toBeLessThanOrEqual(300_000);
+        expect(begun.cookies).toHaveLength(1);
+        expect(begun.cookies[0].options.maxAge).toBeLessThanOrEqual(300_000);
+
+        // The callback: Apple's own post arrives with no session. The browser is sent back to the
+        // page the try began on, with the mark added to its query and nothing else of it changed.
+        nobodySignedIn();
+        const back = await byForm('198.20.11.1', await apple.sendsBack(address, apple.person(sub)), jar);
+        sentOn(back, `${ACT_PAGE}?section=delete&${PROVIDER_RETURN_MARK}#the-step`);
+
+        // The finish: one confirmation, with the company's key. No session is opened, no tie is
+        // written, nothing is kept for a log-in and no cookie is set.
+        testEnv.actAs(nora);
+        const finished = await finish('198.20.11.1', jar);
+        const value = confirmationOf(finished);
+        noSession(finished);
+        expect(setBy(finished)).toEqual([]);
+        expect(await tiesAsTheyStand()).toEqual(ties);
+        expect((await keptRows()).length).toBe(keptBefore);
+        const [kept, ...more] = (await confirmationRows()).filter((made) => !knownConfirmations.includes(made.id));
+        expect(more).toEqual([]);
+        expect(kept.userId).toBe(nora.id);
+        expect(kept.tokenHash).toBe(digestOf(value));
+        expect(kept.payload).toStrictEqual({
+          provider: 'apple',
+          purpose: 'confirm-delete',
+          session: digestOf('test-session'),
+        });
+        expect(kept.expiresAt.valueOf()).toBe(row.expiresAt.valueOf());
+        // The value stands in the finish's answer and nowhere else a browser holds: no address, no cookie.
+        expect(JSON.stringify([begun.sent, back.headers, jar])).not.toContain(value);
+
+        // The deletion takes the confirmation, once. Its mail is handed no company's name: Apple
+        // was the confirmation, and was told.
+        MailSink.get().clear();
+        await new AccountDeletion().requestDeletion({ providerConfirmation: value });
+        expect((await getDbAsSystem().get(tables.User, { id: nora.id })).status).toBe('deactivated');
+        expect(deletionMailsOf(nora)).toEqual(['handed: []']);
+        await expect(new AccountDeletion().requestDeletion({ providerConfirmation: value })).rejects.toThrow();
+        expect(deletionMailsOf(nora)).toEqual(['handed: []']);
+      });
+    });
+
+    it('a return from Apple as another account than the one the person’s account is tied to is answered that ending by its own name, whatever email address that account shares: no confirmation is kept, nothing is deleted, no tie is written, nothing is kept for a log-in, and the session is the one it was', async () => {
+      await whereAppleConfirmsADeletion(async () => {
+        const nora = await createAccount('door-other-nora@field.example');
+        const omar = await account('door-other-omar@field.example');
+        await tieTo(nora, apple, 'door-other-person-nora');
+        await tieTo(omar, apple, 'door-other-person-omar');
+        const ties = await tiesAsTheyStand();
+        const keptBefore = (await keptRows()).length;
+        const confirmations = (await confirmationRows()).length;
+        const noraBefore = await getDbAsSystem().get(tables.User, { id: nora.id });
+
+        // An Apple account that is tied to nobody, and one that is tied to another account: each
+        // shares this account's own address, and Apple proves it.
+        const returns: [string, string][] = [
+          ['198.20.12.1', 'door-other-person-nobody'],
+          ['198.20.12.2', 'door-other-person-omar'],
+        ];
+        for (const [ip, sub] of returns) {
+          const { jar } = await returnedToConfirm(ip, nora, apple.person(sub, { email: nora.email, proven: true }));
+          const finished = await finish(ip, jar);
+          expect(finished.sent).toEqual({ ending: 'other-account', provider: 'apple' });
+          noSession(finished);
+          expect(setBy(finished)).toEqual([]);
+        }
+
+        expect((await confirmationRows()).length).toBe(confirmations);
+        expect(await tiesAsTheyStand()).toEqual(ties);
+        expect((await keptRows()).length).toBe(keptBefore);
+        expect((await getDbAsSystem().get(tables.User, { id: nora.id })).status).toBe(noraBefore.status);
+        expect(await getDbAsSystem().get(tables.AccountDeletion, { userId: nora.id })).toBeFalsy();
+      });
+    });
+
+    it('a try that is to confirm an act is finished only by the account that began it, signed in, in the session it was begun in, and inside its five minutes: a finish with nobody signed in, one as another account, one in another session, one that carries only the second of the try’s two cookies, one that comes after the try was finished, and one a second past the five minutes are each a try that did not finish, which hands no confirmation and leaves the try spent; a second before the five minutes the answer is still taken; a session holds one confirmation for an act, so the next one earned in it takes the first one’s place; and a try that logs a person in is finished as one, whatever the body of its finish names', async () => {
+      await whereAppleConfirmsADeletion(async () => {
+        const nora = await createAccount('door-bound-nora@field.example');
+        const omar = await account('door-bound-omar@field.example');
+        const sub = 'door-bound-person-1';
+        await tieTo(nora, apple, sub);
+        const confirmations = async () => (await confirmationRows()).length;
+        const before = await confirmations();
+        /**
+         * The finish of a returned try, made as `finishing` makes it, hands nothing: the try did
+         * not finish, no session is opened and no cookie is set. And the try is spent: its two
+         * cookies then claim nothing for the account that began it, in the session it began in.
+         */
+        const handsNothing = async (
+          ip: string,
+          jar: CookieJar,
+          finishing: (send: () => Promise<Attempt>) => Promise<Attempt>
+        ) => {
+          const cookies = { ...jar };
+          const finished = await finishing(() => finish(ip, jar));
+          expect(finished.sent).toEqual({ ending: 'did-not-finish', provider: 'apple' });
+          noSession(finished);
+          expect(setBy(finished)).toEqual([]);
+          testEnv.actAs(nora);
+          expect((await finish(ip, cookies)).sent).toEqual({ ending: 'did-not-finish' });
+        };
+        /** Run in another session than the one the suite rides, with whoever is signed in. */
+        const inAnotherSession = async <Answered>(run: () => Promise<Answered>): Promise<Answered> => {
+          const riding = Session.getData();
+          Session.setData({ ...riding, sessionId: 'another-session' });
+          try {
+            return await run();
+          } finally {
+            Session.setData({ ...Session.getData(), sessionId: riding.sessionId });
+          }
+        };
+
+        // Nobody is signed in when the finish comes; another account is; the same account is, in another session.
+        const signedOut = await returnedToConfirm('198.20.13.1', nora, apple.person(sub));
+        await handsNothing('198.20.13.1', signedOut.jar, async (send) => {
+          nobodySignedIn();
+          return await send();
+        });
+        const asAnother = await returnedToConfirm('198.20.13.2', nora, apple.person(sub));
+        await handsNothing('198.20.13.2', asAnother.jar, async (send) => {
+          testEnv.actAs(omar);
+          return await send();
+        });
+        const elsewhere = await returnedToConfirm('198.20.13.3', nora, apple.person(sub));
+        await handsNothing('198.20.13.3', elsewhere.jar, async (send) => await inAnotherSession(send));
+
+        // Only the second of the try's two cookies: nothing is claimed, and the try is spent.
+        const oneCookie = await returnedToConfirm('198.20.13.4', nora, apple.person(sub));
+        const both = { ...oneCookie.jar };
+        const second = setBy(oneCookie.back)[0].name;
+        const withOne = await finish('198.20.13.4', { [second]: both[second] });
+        expect(withOne.sent).toEqual({ ending: 'did-not-finish' });
+        noSession(withOne);
+        expect((await finish('198.20.13.4', both)).sent).toEqual({ ending: 'did-not-finish' });
+        expect(await confirmations()).toBe(before);
+
+        // After the try was finished: its cookies claim nothing more, and no second confirmation is kept.
+        const twice = await returnedToConfirm('198.20.13.5', nora, apple.person(sub));
+        const again = { ...twice.jar };
+        const first = confirmationOf(await finish('198.20.13.5', twice.jar));
+        expect((await finish('198.20.13.5', again)).sent).toEqual({ ending: 'did-not-finish' });
+        expect(await confirmations()).toBe(before + 1);
+
+        // A session holds one confirmation for an act: the next one a sign-in earns in it takes the
+        // first one's place, and the first then confirms nothing.
+        const next = await returnedToConfirm('198.20.13.8', nora, apple.person(sub));
+        confirmationOf(await finish('198.20.13.8', next.jar));
+        expect(await confirmations()).toBe(before + 1);
+        await expect(new AccountDeletion().requestDeletion({ providerConfirmation: first })).rejects.toThrow();
+        expect(await getDbAsSystem().get(tables.AccountDeletion, { userId: nora.id })).toBeFalsy();
+
+        // The five minutes, read at their edge with only the clock held still: a second before
+        // them the company's answer is still taken, and a second past them the finish hands nothing.
+        const start = Date.now();
+        jest.useFakeTimers({ now: start, doNotFake: TIMERS_LEFT_RUNNING });
+        try {
+          const known = (await tryRows()).map((row) => row.id);
+          testEnv.actAs(nora);
+          const late = await beginToConfirm('198.20.13.6', apple);
+          const [row] = (await tryRows()).filter((made) => !known.includes(made.id));
+          expect(row.expiresAt.valueOf()).toBe(start + 300_000);
+          jest.setSystemTime(start + 299_000);
+          nobodySignedIn();
+          const back = await byForm('198.20.13.6', await apple.sendsBack(late.address, apple.person(sub)), late.jar);
+          sentOn(back, `${ACT_PAGE}?${PROVIDER_RETURN_MARK}`);
+          expect(setBy(back)).toHaveLength(1);
+          expect((await getDbAsSystem().get(tables.AuthChallenge, { id: row.id })).expiresAt.valueOf()).toBe(
+            start + 300_000
+          );
+          jest.setSystemTime(start + 301_000);
+          testEnv.actAs(nora);
+          const pastThem = await finish('198.20.13.6', late.jar);
+          expect(pastThem.sent).toEqual({ ending: 'did-not-finish' });
+          noSession(pastThem);
+        } finally {
+          jest.useRealTimers();
+        }
+        expect(await confirmations()).toBe(before + 1);
+
+        // A try that logs a person in is told from one that confirms an act by its row alone: a
+        // finish whose body names an act opens the session of the account its answer reached.
+        nobodySignedIn();
+        const pia = await account('door-bound-pia@field.example');
+        const logIn = await returned(
+          '198.20.13.7',
+          google,
+          google.person('door-bound-person-2', { email: pia.email, proven: true })
+        );
+        const loggedIn = await finish('198.20.13.7', logIn.jar, { act: 'delete' });
+        expect(loggedIn.sent).toEqual({});
+        expect(loggedIn.signedInAs).toBe(pia.email);
+        expect(await confirmations()).toBe(before + 1);
+      });
+    });
+
+    it('a start that is to confirm an act is begun only where the one owner lists the company for that account and that act: with nobody signed in, for an account that is not tied to the company, for an act that is not a deletion, for a company whose description names no address where it takes its tokens back, for a company the product has not said confirms a deletion here, and for an account that must use a passkey, it is answered as a try that did not finish, writes no row and sets no cookie; what the owner lists is asked again at the finish and at the deletion, so a try begun and a confirmation handed while the company confirmed deletions here come to nothing once it does not; and a start that is begun is counted against its client as every start is', async () => {
+      await whereAppleConfirmsADeletion(async () => {
+        const tied = await createAccount('door-start-tied@field.example');
+        await tieTo(tied, apple, 'door-start-person-1');
+        await tieTo(tied, google, 'door-start-person-1g');
+        const untied = await createAccount('door-start-untied@field.example');
+        /**
+         * A start that is not begun: the owner lists no such company for that account and act, and
+         * the start is answered as a try that did not finish, with no cookie and no row.
+         */
+        const notBegun = async (user: User | undefined, company: PlayedSignInCompany, act: unknown = 'delete') => {
+          if (user) {
+            testEnv.actAs(user);
+            expect((await owner.proofs(user, act as string)).providers).not.toContain(company.provider);
+          } else {
+            nobodySignedIn();
+          }
+          const rows = await triesAsTheyStand();
+          const { begun } = await beginToConfirm('198.20.14.1', company, { act });
+          expect([act, begun.sent]).toEqual([act, { ending: 'did-not-finish' }]);
+          expect(begun.cookies).toEqual([]);
+          noSession(begun);
+          expect(await triesAsTheyStand()).toEqual(rows);
+        };
+
+        // For this account and this company a start is begun, once every part of the owner's rule holds.
+        expect((await owner.proofs(tied, 'delete')).providers).toEqual(['apple']);
+
+        await notBegun(undefined, apple);
+        await notBegun(untied, apple);
+        for (const act of ['add', 'remove', 'reset', 'Delete', '', 42, null, ['delete']]) {
+          await notBegun(tied, apple, act);
+        }
+        // The product says the company confirms a deletion here, and its description names no
+        // address where it takes its tokens back.
+        google.confirmsDeletion = true;
+        try {
+          await notBegun(tied, google);
+        } finally {
+          google.confirmsDeletion = false;
+        }
+        // The product has not said that the company confirms a deletion here.
+        apple.confirmsDeletion = false;
+        await notBegun(tied, apple);
+        apple.confirmsDeletion = true;
+        // The owner is asked again at each step. A try begun while the company confirmed deletions
+        // here hands nothing once it does not; and a confirmation handed while it did is not taken
+        // once it does not, and deletes nothing.
+        const begunWhileItDid = await returnedToConfirm('198.20.14.3', tied, apple.person('door-start-person-1'));
+        apple.confirmsDeletion = false;
+        expect((await finish('198.20.14.3', begunWhileItDid.jar)).sent).toEqual({
+          ending: 'did-not-finish',
+          provider: 'apple',
+        });
+        apple.confirmsDeletion = true;
+        const handedWhileItDid = await returnedToConfirm('198.20.14.3', tied, apple.person('door-start-person-1'));
+        const value = confirmationOf(await finish('198.20.14.3', handedWhileItDid.jar));
+        apple.confirmsDeletion = false;
+        await expect(new AccountDeletion().requestDeletion({ providerConfirmation: value })).rejects.toThrow();
+        expect(await getDbAsSystem().get(tables.AccountDeletion, { userId: tied.id })).toBeFalsy();
+        apple.confirmsDeletion = true;
+        // An account that must use a passkey.
+        declareRelyingParty();
+        try {
+          const admin = await createAccount('door-start-admin@field.example', ['admin']);
+          await tieTo(admin, apple, 'door-start-person-2');
+          await notBegun(admin, apple);
+        } finally {
+          declareNoRelyingParty();
+        }
+
+        // Counted: forty-nine tries that are not successes leave a client one, a start that is
+        // begun takes it, and the next try from that client is told to wait.
+        nobodySignedIn();
+        const client = () => '198.20.14.2';
+        expect(await errors(49, client, () => '', '')).toEqual(Array(49).fill(BLANK));
+        testEnv.actAs(tied);
+        expect(Object.keys((await beginToConfirm(client(), apple)).begun.sent)).toEqual(['address']);
+        nobodySignedIn();
+        expect(await errors(1, client, () => '', '')).toEqual([THROTTLED]);
+      });
+    });
+
+    it('where a try that confirms a deletion comes back as the account’s own tie, Apple is asked once to take back the access token of that exchange, by this site’s client with what it proves itself with there; it is asked nothing where the answer names another account, and nothing by a sign-in that logs a person in; and the browser is sent on and the confirmation handed without waiting for Apple and whatever Apple answers: while Apple has not answered, and where Apple refuses, which is one error line and changes nothing else', async () => {
+      await whereAppleConfirmsADeletion(async () => {
+        const nora = await createAccount('door-told-nora@field.example');
+        const sub = 'door-told-person-1';
+        await tieTo(nora, apple, sub);
+        const RETURNED_TO_THE_ACT = `${ACT_PAGE}?${PROVIDER_RETURN_MARK}`;
+        /** Waits, for two seconds at most, until Apple was asked `count` times in all: what is begun and not waited for has then arrived. */
+        const askedTimes = async (count: number) => {
+          for (let waited = 0; waited < 200 && apple.takeBacks.length < count; waited++) {
+            await new Promise((resolve) => setTimeout(resolve, 10));
+          }
+          return apple.takeBacks.length;
+        };
+        /** Time for a line that follows an answer of Apple's to be written. */
+        const aMoment = async () => await new Promise((resolve) => setTimeout(resolve, 100));
+
+        // The account's own tie: one call, with the access token that exchange was handed and
+        // nothing else it was handed, by this site's client. Apple takes it: no line says otherwise.
+        const asked = apple.takeBacks.length;
+        const told = await linesDuring(async () => {
+          const tried = await returnedToConfirm('198.20.15.1', nora, apple.person(sub));
+          expect(await askedTimes(asked + 1)).toBe(asked + 1);
+          await aMoment();
+          return tried;
+        });
+        sentOn(told.answered.back, RETURNED_TO_THE_ACT);
+        const handed = apple.handedBack[apple.handedBack.length - 1];
+        expect(Object.keys(apple.takeBacks[asked]).sort()).toEqual([
+          'client_id',
+          'client_secret',
+          'token',
+          'token_type_hint',
+        ]);
+        expect(apple.takeBacks[asked]).toMatchObject({
+          client_id: apple.client.clientId,
+          token: handed.accessToken,
+          token_type_hint: 'access_token',
+        });
+        expect(told.errors).toEqual([]);
+        confirmationOf(await finish('198.20.15.1', told.answered.jar));
+
+        // Another account's answer, and a sign-in that logs a person in: Apple is asked nothing.
+        const another = await returnedToConfirm('198.20.15.2', nora, apple.person('door-told-person-other'));
+        expect((await finish('198.20.15.2', another.jar)).sent).toEqual({
+          ending: 'other-account',
+          provider: 'apple',
+        });
+        nobodySignedIn();
+        const loggedIn = await signIn('198.20.15.3', apple, apple.person(sub));
+        expect(loggedIn.finished.signedInAs).toBe(nora.email);
+        await aMoment();
+        expect(apple.takeBacks.length).toBe(asked + 1);
+
+        // Apple has not answered: the browser is sent on all the same, and the confirmation is handed.
+        let appleAnswers: (answer: Response) => void = () => undefined;
+        apple.takesTokensBackAs(
+          () =>
+            new Promise<Response>((resolve) => {
+              appleAnswers = resolve;
+            })
+        );
+        try {
+          const stillWaiting = new Promise<'still waiting'>((resolve) =>
+            setTimeout(() => resolve('still waiting'), 2_000)
+          );
+          const waiting = await Promise.race([returnedToConfirm('198.20.15.4', nora, apple.person(sub)), stillWaiting]);
+          expect(waiting).not.toBe('still waiting');
+          if (waiting !== 'still waiting') {
+            sentOn(waiting.back, RETURNED_TO_THE_ACT);
+            expect(await askedTimes(asked + 2)).toBe(asked + 2);
+            testEnv.actAs(nora);
+            confirmationOf(await finish('198.20.15.4', waiting.jar));
+          }
+        } finally {
+          appleAnswers(new Response(null, { status: 200 }));
+        }
+
+        // Apple refuses: one error line, and nothing else changes.
+        apple.takesTokensBackAs(
+          async () => new Response(JSON.stringify({ error: 'invalid_request' }), { status: 400 })
+        );
+        const refused = await linesDuring(async () => {
+          const tried = await returnedToConfirm('198.20.15.5', nora, apple.person(sub));
+          expect(await askedTimes(asked + 3)).toBe(asked + 3);
+          await aMoment();
+          return tried;
+        });
+        sentOn(refused.answered.back, RETURNED_TO_THE_ACT);
+        expect(refused.errors.filter((line) => line.includes('Sign-in failed'))).toHaveLength(1);
+        expect(refused.errors).toHaveLength(1);
+        confirmationOf(await finish('198.20.15.5', refused.answered.jar));
+      });
+    });
+
+    it('the deletion of an account that is tied to Apple, confirmed by its password, hands its mail Apple’s name, and the name of no other company the account is tied to', async () => {
+      await whereAppleConfirmsADeletion(async () => {
+        const nora = await createAccount('door-mail-nora@field.example');
+        await tieTo(nora, apple, 'door-mail-person-1');
+        await tieTo(nora, google, 'door-mail-person-1g');
+        testEnv.actAs(nora);
+        MailSink.get().clear();
+
+        await new AccountDeletion().requestDeletion({ password: RIGHT_PASSWORD });
+
+        expect((await getDbAsSystem().get(tables.User, { id: nora.id })).status).toBe('deactivated');
+        expect(deletionMailsOf(nora)).toEqual(['handed: ["Apple"]']);
+      });
     });
   });
 });

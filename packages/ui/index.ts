@@ -21,3 +21,7 @@ export type { LoginLocationState } from './src/pages/Login';
 // Where a sign-in lands (`#returnTo=<same-origin path>` on the login URL) — the parameter's name
 // and the rule, exported so the page that sends a person to sign in names the parameter, never spells it.
 export * from './src/auth/ReturnTo';
+// A company's row and the sign-in its tap begins, exported so a product's own page for a signed-in
+// person draws the same row with an act to confirm, and reads what the browser came back with.
+export { SignInProviderRow } from './src/auth/SignInProviderButtons';
+export * from './src/auth/ProviderSignInAttempt';
