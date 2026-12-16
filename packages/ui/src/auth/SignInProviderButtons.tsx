@@ -77,6 +77,10 @@ export interface SignInTries {
  * stands. The page tells the form whether the line is what the place draws (`keptForLogInShown`),
  * and a log-in made while it is says so to its door.
  *
+ * A sign-in with a company that came back to a page a person cannot log in on is sent on to the
+ * log-in page with that line, and the arrival carries it (`keptAtArrival`): it stands there from
+ * the first paint, as if the sign-in had come back to that page.
+ *
  * The step's line is the built step's own (`usePasskeyStep`): the page hands it here with the way to
  * empty it, so a try's start empties it too. A page the browser brings back from its history as it
  * stood has every row free again.
@@ -84,6 +88,8 @@ export interface SignInTries {
 export function useSignInTries(page: {
   /** The sentence the arrival carried, when it carried one. */
   arrival: string | undefined;
+  /** The line of what a sign-in with a company kept for one log-in, when the arrival carried it. */
+  keptAtArrival?: string;
   /** The line a passkey step ended on (`usePasskeyStep().returnedWith`). */
   stepLine: string | undefined;
   /** Empties that line (`usePasskeyStep().leave`, with no line). */
@@ -94,7 +100,7 @@ export function useSignInTries(page: {
   /** The sentence the last row's try ended on. */
   const [ended, setEnded] = useState<string | undefined>();
   /** The line of what a sign-in with a company kept for one log-in. */
-  const [kept, setKept] = useState<string | undefined>();
+  const [kept, setKept] = useState<string | undefined>(page.keptAtArrival);
   const [out, setOut] = useState<string | undefined>();
   const [passkeyCannotRunHere, setPasskeyCannotRunHere] = useState(false);
   useBroughtBack(() => setOut(undefined));
@@ -264,6 +270,10 @@ export const SignInProviderRow: React.FC<{
  * where the device's unlock it read at the first render handed some (`DeviceUnlock.named`), and the
  * library's otherwise; where those words came with a mark of their own (`named.logInMark`), the row
  * draws that mark in place of the passkey mark.
+ *
+ * UNDER A SIGN-UP FORM'S BUTTON the slot is the companies' rows alone (`companiesAlone`): the
+ * passkey row logs in an account that exists, so it does not stand where an account is made, and
+ * nothing of it is read there.
  */
 export const SignInProviderButtons: React.FC<{
   tries: SignInTries;
@@ -275,7 +285,9 @@ export const SignInProviderButtons: React.FC<{
   keptForLogInShown: boolean;
   /** A row's try begins: the form takes its own lines away, as the page takes away what it was saying. */
   onTry: () => void;
-}> = ({ tries, destination, formOut, keptForLogInShown, onTry }) => {
+  /** Whether the slot is the companies' rows alone, with no passkey row: a page that makes an account says so. */
+  companiesAlone?: boolean;
+}> = ({ tries, destination, formOut, keptForLogInShown, onTry, companiesAlone }) => {
   const [companies] = useState<{ key: SignInProviderKey; mark: ComponentType; markSize?: number }[]>(() => {
     const product = AuthPageProducts.registered();
     const rows: { key: SignInProviderKey; mark: ComponentType; markSize?: number }[] = [];
@@ -288,7 +300,7 @@ export const SignInProviderButtons: React.FC<{
     return rows;
   });
   const [passkey] = useState<{ stands: boolean; mark?: ComponentType; words: string }>(() => {
-    if (!(SignInPageFacts.passkeysForEveryone() && new PasskeyCeremonies().canStartHere())) {
+    if (companiesAlone || !(SignInPageFacts.passkeysForEveryone() && new PasskeyCeremonies().canStartHere())) {
       return { stands: false, words: WORDS.passkey };
     }
     const product = AuthPageProducts.registered();

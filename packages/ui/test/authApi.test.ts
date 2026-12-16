@@ -503,6 +503,59 @@ describe('AuthApi — the passkey step of a sign-in', () => {
       line: 'the door’s line, beside a value',
     });
   });
+
+  it("the making of an account at the door of a sign-in with a company posts once to that door, as JSON with the same-origin cookies and no header beside: one member that says an account is to be made, and nothing else; the app opens on the door's own empty answer and on nothing else; a name of the door's own list is that ending, handed on as a finish hands one on; and the door's own sentence is handed on as it came", async () => {
+    // The one post, as the door reads it.
+    const fetchMock = mockFetch({ body: {} });
+    await expect(new AuthApi().createAccountByProviderSignIn()).resolves.toEqual({ status: 'open' });
+    expect(
+      fetchMock.mock.calls.map(([path, init]) => [
+        path,
+        init.method,
+        init.credentials,
+        init.headers,
+        JSON.parse(init.body),
+      ])
+    ).toEqual([
+      [
+        routes.providerSignIn.path,
+        routes.providerSignIn.method,
+        'same-origin',
+        { 'Content-Type': 'application/json' },
+        { create: true },
+      ],
+    ]);
+
+    // The app opens on the door's own empty answer and on nothing else: on no stranger, and on no
+    // answer that is not a 200, whatever its body.
+    for (const stranger of STRANGERS) {
+      doorAnswers(stranger);
+      expect([stranger, await new AuthApi().createAccountByProviderSignIn()]).toEqual([
+        stranger,
+        { status: 'neither', line: undefined },
+      ]);
+    }
+    mockFetch({ status: 502, statusText: 'Bad Gateway', body: {} });
+    await expect(new AuthApi().createAccountByProviderSignIn()).resolves.toEqual({
+      status: 'neither',
+      line: undefined,
+    });
+
+    // A name of the door's own list is that ending, with the company's key and the shared email address
+    // as a finish hands them on, and the door's own sentence is handed on as it came.
+    doorAnswers({ ending: 'not-joined', provider: 'google', sharedEmail: 'dana@a-company.example' });
+    await expect(new AuthApi().createAccountByProviderSignIn()).resolves.toEqual({
+      status: 'ended',
+      ending: 'not-joined',
+      provider: 'google',
+      sharedEmail: 'dana@a-company.example',
+    });
+    doorAnswers({ error: 'the door’s line for a sign-up it refuses' });
+    await expect(new AuthApi().createAccountByProviderSignIn()).resolves.toEqual({
+      status: 'neither',
+      line: 'the door’s line for a sign-up it refuses',
+    });
+  });
 });
 
 describe("AuthApi — a refusal's own line is what the form is told", () => {

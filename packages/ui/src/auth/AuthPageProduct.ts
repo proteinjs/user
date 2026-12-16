@@ -59,8 +59,14 @@ export interface AuthPageProduct extends Loadable {
    * Where the sign-in that ended was one with a company, `provider` is that company's key, for a
    * sentence that names the company; its name, as a sentence says it, is
    * `SIGN_IN_PROVIDER_NAMES[provider]` (@proteinjs/user).
+   *
+   * `page` is the page the try began on, where the page that asks says which it is (`SignInPage`):
+   * what a person can do next is not the same on the log-in page and on the sign-up page, so an
+   * ending's sentence may differ by it. One ending's sentence is not said above a page's fields: at
+   * the ending where no account uses a company's sign-in and one may be made, it is the one line
+   * under the title of the question the page asks first.
    */
-  endingSentence?: (ending: string, provider?: SignInProviderKey) => string | undefined;
+  endingSentence?: (ending: string, provider?: SignInProviderKey, page?: SignInPage) => string | undefined;
   /**
    * The product's mark for a company's button, by the company's key, or none. None means that the
    * product offers no button for that company here: a page draws a company's button only where the
@@ -83,6 +89,12 @@ export interface AuthPageProduct extends Loadable {
    */
   signInProviderMarkSize?: (provider: SignInProviderKey) => number | undefined;
 }
+
+/**
+ * A page a person can begin a sign-in with a company on, by its name: the log-in page, or the sign-up
+ * page. A company sends the browser back to the page the try began on, and that page finishes it.
+ */
+export type SignInPage = 'log-in' | 'sign-up';
 
 /**
  * How one device unlocks, in a product's own marks and words. It is a reading of what the browser says

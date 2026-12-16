@@ -17,7 +17,7 @@ import {
   SIGNUP_CLOSED_SENTENCE,
   uiRoutes,
 } from '@proteinjs/user';
-import type { SignInProviderKey } from '@proteinjs/user';
+import type { InitializeSignupResponse, SignInProviderKey } from '@proteinjs/user';
 import { AuthLayout } from '../src/auth/AuthLayout';
 import type { AuthPageProduct } from '../src/auth/AuthPageProduct';
 import { PasskeyPrompt } from '../src/auth/PasskeyPrompt';
@@ -26,6 +26,14 @@ import { loginPage } from '../src/pages/Login';
 import { forgotPasswordPage } from '../src/pages/ForgotPassword';
 import { passwordResetPage } from '../src/pages/PasswordReset';
 import { signupPage } from '../src/pages/Signup';
+
+/** The sign-up service's answer to an invite's check, as the sign-up page reaches it: set by the case that opens an invite's form. */
+const initializeSignup = jest.fn<Promise<InitializeSignupResponse>, [string | undefined]>();
+
+jest.mock('@proteinjs/user', () => ({
+  ...jest.requireActual('@proteinjs/user'),
+  getSignupService: () => ({ initializeSignup }),
+}));
 
 function render(node: React.ReactElement) {
   return renderToStaticMarkup(<MemoryRouter>{node}</MemoryRouter>);
@@ -562,6 +570,98 @@ describe('auth pages', () => {
     ]);
     for (const { way, words } of rows) {
       expect(words).toContain(SIGN_IN_PROVIDER_NAMES[way as SignInProviderKey]);
+    }
+  });
+
+  it("the sign-up page without an invite shows a row for a company at its first paint only where the page's fact names the company and the product handed its mark for it, under its own button in the library's order, and no row that logs a person in with a passkey stands with them; no row stands on the closed panel, and none on an invite's form", async () => {
+    window.history.replaceState({}, '', '/signup');
+    const Signup = signupPage.component;
+    /** What the server wrote into the page at load: whether sign-up is open, the companies a person can sign in with here, and that passkeys are on for every account. */
+    const pageSaysCompanies = (signupOpen: boolean, signInProviders: unknown) => {
+      (globalThis as any).proteinjs = {
+        [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: { signupOpen, signInProviders, passkeysForEveryone: true },
+      };
+    };
+    /** A product that hands a mark of the test's own making for each company named, and for no other. */
+    const productHandsMarksFor = (...companies: string[]): AuthPageProduct => ({
+      ...PRODUCT,
+      signInProviderMark: (company) =>
+        companies.includes(company) ? () => <svg data-company-mark={company} /> : undefined,
+    });
+    /** The rows as the page first paints them, by their names in the order they stand, and whether they stand under the form's own button. */
+    const slot = () => {
+      const html = render(<Signup urlParams={{}} />);
+      const rows: string[] = [];
+      const row = /data-signin-way="([^"]*)"/g;
+      for (let match = row.exec(html); match; match = row.exec(html)) {
+        rows.push(match[1]);
+      }
+      const button = html.indexOf('type="submit"');
+      return {
+        rows,
+        underTheButton: button > -1 && html.indexOf('data-signin-slot') > button,
+        // Enter in a field submits the form's own button, never a row.
+        submits: (html.match(/type="submit"/g) ?? []).length,
+      };
+    };
+
+    // The browser has passkeys and the page says they are on for every account: where a person logs in,
+    // the passkey's row would stand under the companies'.
+    const browser = globalThis as { PublicKeyCredential?: unknown };
+    const had = browser.PublicKeyCredential;
+    browser.PublicKeyCredential = function PublicKeyCredential() {};
+    try {
+      // Both named, in another order than the library's, and a mark handed for each: both rows, in the
+      // library's order, under the form's own button, and no passkey's row with them.
+      pageSaysCompanies(true, ['microsoft', 'google']);
+      registered = productHandsMarksFor('google', 'microsoft');
+      expect(slot()).toEqual({ rows: ['google', 'microsoft'], underTheButton: true, submits: 1 });
+
+      // The fact names one of the two; a mark was handed for one of the two; no mark was handed: that
+      // row alone, and with none nothing of the slot.
+      pageSaysCompanies(true, ['microsoft']);
+      expect(slot().rows).toEqual(['microsoft']);
+      pageSaysCompanies(true, ['google', 'microsoft']);
+      registered = productHandsMarksFor('google');
+      expect(slot().rows).toEqual(['google']);
+      registered = productHandsMarksFor();
+      expect(slot()).toEqual({ rows: [], underTheButton: false, submits: 1 });
+
+      // The closed panel: no row, and no form.
+      registered = productHandsMarksFor('google', 'microsoft');
+      pageSaysCompanies(false, ['google', 'microsoft']);
+      const closed = render(<Signup urlParams={{}} />);
+      expect([closed.includes('data-signin-way'), closed.includes('type="submit"')]).toEqual([false, false]);
+
+      // An invite's form, once its invite was checked: its fields and its one button, and no row.
+      pageSaysCompanies(true, ['google', 'microsoft']);
+      window.history.replaceState({}, '', '/signup?token=invite-token-1');
+      initializeSignup.mockResolvedValue({
+        isReady: true,
+        isInviteOnly: true,
+        invite: { email: 'ada@example.com' } as InitializeSignupResponse['invite'],
+      });
+      const container = document.createElement('div');
+      const root = createRoot(container);
+      (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+      try {
+        await act(async () => {
+          root.render(
+            <MemoryRouter>
+              <Signup urlParams={{}} />
+            </MemoryRouter>
+          );
+        });
+        expect(container.querySelector('button[type="submit"]')).not.toBeNull();
+        expect(container.querySelectorAll('[data-signin-way], [data-signin-slot]')).toHaveLength(0);
+      } finally {
+        await act(async () => root.unmount());
+        delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
+      }
+    } finally {
+      browser.PublicKeyCredential = had;
+      initializeSignup.mockReset();
+      window.history.replaceState({}, '', '/');
     }
   });
 });

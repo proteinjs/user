@@ -8,15 +8,21 @@ import { AuthLayout } from '../auth/AuthLayout';
 import { AuthTextField } from '../auth/AuthTextField';
 import { AuthButton } from '../auth/AuthButton';
 import { AuthFormError } from '../auth/AuthFormError';
+import { AuthMessageLine } from '../auth/AuthMessageLine';
 import { AuthMessagePanel } from '../auth/AuthMessagePanel';
 import { AuthFieldErrors, AuthValidation } from '../auth/AuthValidation';
 import { AuthApi } from '../auth/AuthApi';
 import { AuthFormFields } from '../auth/AuthFormFields';
 import { SignInPageFacts } from '../auth/SignInPageFacts';
+import { SignInProviderButtons, SignInTries, useSignInTries } from '../auth/SignInProviderButtons';
+import { useProviderReturn } from '../auth/SignInProviderReturn';
 import { AuthPageProducts } from '../auth/AuthPageProduct';
 import { AuthQuietLink } from '../auth/AuthQuietLink';
 
 type SignupField = 'name' | 'email' | 'password' | 'confirmPassword';
+
+/** The page's title, as its layout says it. */
+const TITLE = 'Create your account';
 
 function inviteTokenFromUrl(): string {
   if (typeof window === 'undefined') {
@@ -44,7 +50,40 @@ const SignupComponent: React.FC = () => {
   if (!SignInPageFacts.signupOpen()) {
     return <SignupClosedPanel body={AuthPageProducts.registered()?.signupClosedSentence ?? SIGNUP_CLOSED_SENTENCE} />;
   }
-  return <SignupForm token='' inviteEmail='' />;
+  return <OpenSignup />;
+};
+
+/**
+ * Sign up without an invite, where sign-up is open: the form, and with it what a sign-in with a
+ * company needs of the page. Under the form's button stands a row for each company a person can
+ * sign in with here (`SignInProviderButtons`, the companies' rows alone), and the place above the
+ * fields says one sentence, the last thing said on this page, which goes when the person begins
+ * another try (`useSignInTries`).
+ *
+ * A sign-in with a company comes back to this page, and the page finishes it (`useProviderReturn`):
+ * until its door has answered the page shows its title alone. A session that is open loads Home
+ * anew, replacing this page, as the form's own sign-up does. What asks for a log-in is said on the
+ * log-in page, where the hook sends the person; every other ending is said here, above the fields.
+ * The door makes the account of a try that began here without asking first, so no question stands
+ * on this page.
+ */
+const OpenSignup: React.FC = () => {
+  const tries = useSignInTries({ arrival: undefined, stepLine: undefined, emptyStepLine: () => undefined });
+  const returning = useProviderReturn({ page: 'sign-up', tries, destination: '/' });
+
+  if (returning.shows === 'title') {
+    // Until the door has answered: the page's own layout and title, and nothing under it.
+    return (
+      <>
+        <Helmet>
+          <title>Sign up</title>
+        </Helmet>
+        <AuthLayout title={TITLE} />
+      </>
+    );
+  }
+
+  return <SignupForm token='' inviteEmail='' tries={tries} />;
 };
 
 /** An invite link: the invite is checked on load (four gray bars while it is), then the form with its address fixed. */
@@ -84,7 +123,7 @@ const InvitedSignup: React.FC<{ token: string }> = ({ token }) => {
 
   if (initializing) {
     return (
-      <AuthLayout title='Create your account'>
+      <AuthLayout title={TITLE}>
         <Stack spacing={2.5}>
           <Skeleton variant='rounded' height={48} sx={{ borderRadius: '12px' }} />
           <Skeleton variant='rounded' height={48} sx={{ borderRadius: '12px' }} />
@@ -99,7 +138,7 @@ const InvitedSignup: React.FC<{ token: string }> = ({ token }) => {
     return <SignupClosedPanel body={initializationError} />;
   }
 
-  return <SignupForm token={token} inviteEmail={inviteEmail} />;
+  return <SignupForm token={token} inviteEmail={inviteEmail} tries={null} />;
 };
 
 /** The panel for a sign-up that cannot go on: a sentence and the way back to Log in. */
@@ -116,8 +155,17 @@ const SignupClosedPanel: React.FC<{ body: string }> = ({ body }) => (
  * The sign-up form. Without an invite (the sign-up plan's drawing F3): Email and Password, the product's sentence
  * above Sign up, and "Have an account? Log in" under it; the account is made with an empty name. With an invite's
  * token, as before: Name, the invite's address shown and fixed, Password and Confirm password.
+ *
+ * `tries` is what a page that hosts the companies' rows holds of its tries (`useSignInTries`): the form draws
+ * the place above its fields from them and the rows under its button, tells the page when its own submit
+ * begins, so that whatever the page was saying goes, and takes no submit while a row's try is out. The invite
+ * form hosts no row and says so with `null`: it is its fields and its one button, as before.
  */
-const SignupForm: React.FC<{ token: string; inviteEmail: string }> = ({ token, inviteEmail }) => {
+const SignupForm: React.FC<{ token: string; inviteEmail: string; tries: SignInTries | null }> = ({
+  token,
+  inviteEmail,
+  tries,
+}) => {
   const [fieldErrors, setFieldErrors] = useState<AuthFieldErrors<SignupField>>({});
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
@@ -133,6 +181,11 @@ const SignupForm: React.FC<{ token: string; inviteEmail: string }> = ({ token, i
 
   const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    // One page holds one try: while a company's row is at work the form takes no submit.
+    if (tries?.out) {
+      return;
+    }
+
     // Read from the form at submit: a password manager's suggested password (or any autofill)
     // may be in the DOM only. The invite path carries no email field and the form without an invite
     // no name or second password; a field the form does not carry reads ''.
@@ -152,6 +205,8 @@ const SignupForm: React.FC<{ token: string; inviteEmail: string }> = ({ token, i
     }
 
     setError(undefined);
+    // A try begins: every sentence the page was saying above the fields goes with the form's own line.
+    tries?.begin();
     setBusy(true);
     try {
       // invited users don't enter an email (the invite token carries it); the request also
@@ -186,7 +241,8 @@ const SignupForm: React.FC<{ token: string; inviteEmail: string }> = ({ token, i
       <Helmet>
         <title>Sign up</title>
       </Helmet>
-      <AuthLayout title='Create your account'>
+      <AuthLayout title={TITLE}>
+        {tries && <AuthMessageLine message={tries.said} />}
         <form onSubmit={onSubmit} noValidate>
           {token && (
             <AuthTextField
@@ -255,7 +311,26 @@ const SignupForm: React.FC<{ token: string; inviteEmail: string }> = ({ token, i
             </Box>
           )}
           <AuthFormError message={error} />
-          <AuthButton busy={busy}>Sign up</AuthButton>
+          {/* While a row's try is out the button takes no tap and shows no busy mark: the row shows it. */}
+          <AuthButton busy={busy} disabled={!!tries?.out}>
+            Sign up
+          </AuthButton>
+          {tries && (
+            // The companies' rows alone: a company's sign-in makes the account, and lands where the
+            // form's own sign-up lands. No line of what was kept for one log-in is said on this page.
+            <SignInProviderButtons
+              tries={tries}
+              destination='/'
+              formOut={busy}
+              keptForLogInShown={false}
+              companiesAlone
+              onTry={() => {
+                // A row's try takes away the form's own line and the lines under its fields.
+                setError(undefined);
+                setFieldErrors({});
+              }}
+            />
+          )}
         </form>
         {!token && (
           <Box sx={{ display: 'flex', justifyContent: 'center', mt: 3 }}>
