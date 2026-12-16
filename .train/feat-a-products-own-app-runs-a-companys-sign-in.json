@@ -1,0 +1,19 @@
+{
+  "branch": "feat/a-products-own-app-runs-a-companys-sign-in",
+  "packages": [
+    "ui"
+  ],
+  "suites": [
+    "packages/ui/test/authApi.test.ts",
+    "packages/ui/test/authFormsReadTheirFields.test.tsx",
+    "packages/ui/test/authPages.test.tsx",
+    "packages/ui/test/authRedirectReplacesTheAuthPage.test.tsx",
+    "packages/ui/test/forgotPasswordAnswer.test.tsx",
+    "packages/ui/test/loginHonoursReturnTo.test.tsx",
+    "packages/ui/test/loginMessageSeat.test.tsx",
+    "packages/ui/test/passwordResetAutofill.test.tsx",
+    "packages/ui/test/signupAutofill.test.tsx"
+  ],
+  "removes": [],
+  "notes": "A product's own app runs a sign-in with a company on the page it began on. It carries no section: a person meets nothing by this branch alone, because a company's button goes another way than the browser's only where a product hands its pages the window its own app opens or the sheet its own app raises, and no product does so yet. WHAT CHANGES IN user-ui, the page package alone (no file of a server and none of the common package is touched). AuthPageProduct gains two optional members, signInProviderWindow and signInProviderSheet, with four exported types (SignInProviderWindow, SignInProviderWindowCame, SignInProviderSheet, SignInProviderSheetCame); a product that hands neither is as it was. ProviderSignInAttempt gains inPlace and the static roadOf, with two exported types (ProviderSignInRoad, ProviderSignInInPlace); begin, finish and create answer as they did. SignInProviderRow gains two optional properties, onFinished and page; a page that draws it with neither is as it was, and a page whose buttons a product's app runs says with onFinished what it does with a sign-in that was finished on it. AuthApi's start takes one more optional argument and its finish one, and it gains beginProviderSheet and answerProviderSheet; the making of an account now reads its answer through one private method it shares with what a sheet answered. useProviderReturn also answers what a page hands the buttons under its form for a sign-in that is finished on the page, and the three pages that host it hand that on. The package's index exports SignInPageFacts, so a product can ask which companies a person can sign in with here. Nothing is removed, no dependency is added, and no sentence a person reads is added or changed: a window or a sheet the person closed says nothing, and one that failed says the sentence a sign-in that did not finish already says. Needs first: the common package and the server of feat/a-devices-own-sheet-signs-a-person-in and feat/a-sign-in-returns-to-the-products-own-app, which stand under it in join/sign-in-the-librarys-built-pages-1216 (5d8655ac): the type ProviderSheetAsk, the start's members sheet and app, the finish's member handed, and the body of what a sheet answered. Cases: three in authRedirectReplacesTheAuthPage, each red at the base's source and bitten. Suites: the nine the change reaches, measured from the tip it stands over. Held: nothing published."
+}
