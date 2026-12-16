@@ -738,10 +738,10 @@ export class ProviderSignIn {
    * company's id, and only then. An account the one end refuses is answered the same whichever
    * way the sign-in came to it: the log-in's own sentence, or an ending by its name.
    *
-   * A TIE THAT STOOD IS READ ONCE MORE once the session is saved. Where the company's id for the
-   * person no longer reaches that account (the account's ties were removed meanwhile, as a sign-up
-   * that starts a waiting account over removes them), the session this request just made is ended
-   * and the try is answered as one that did not finish.
+   * A TIE THAT STOOD, AND ONE A MAKING WROTE, IS READ ONCE MORE once the session is saved. Where
+   * the company's id for the person no longer reaches that account (the account's ties were removed
+   * meanwhile, as a sign-up that starts a waiting account over removes them), the session this
+   * request just made is ended and the try is answered as one that did not finish.
    */
   private async handed(
     account: User,
@@ -755,8 +755,8 @@ export class ProviderSignIn {
       if (by === 'email') {
         await this.tie(account, provider, proved.personKey);
       }
-      // A tie that stood is read once more, now that the session it reached the account by is saved.
-      if (by === 'tie' && (await this.ties.accountOf({ provider, subject: proved.personKey })) !== account.id) {
+      // A tie that stood, and one a making wrote, is read once more, now that the session is saved.
+      if (by !== 'email' && (await this.ties.accountOf({ provider, subject: proved.personKey })) !== account.id) {
         await this.endSessionJustMade();
         this.refused(ProviderSignIn.REFUSALS.tieGone, { provider, account });
         return { ending: 'did-not-finish', provider };

@@ -4021,7 +4021,7 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
       }
     });
 
-    it('a sign-in that reached its account by a tie that stood reads that tie once more after its session is saved: where the tie no longer reaches the account, the session just made is ended and the try is answered as one that did not finish', async () => {
+    it('a sign-in that reached its account by a tie that stood reads that tie once more after its session is saved: where the tie no longer reaches the account, the session just made is ended and the try is answered as one that did not finish; a sign-in that came to its account by a making reads the tie the making wrote in the same way', async () => {
       const nora = await account('door-tie-read-again@field.example');
       const identity = { provider: 'google', subject: 'door-tie-read-again-person-1' };
       const ties = new LinkedIdentities();
@@ -4048,6 +4048,29 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
       expect(finished.saved[0]?.passport).toEqual({ user: nora.email });
       expect(finished.sent).toEqual({ ending: 'did-not-finish', provider: 'google' });
       expect(finished.signedInAs).toBeUndefined();
+
+      // BY A MAKING: a try begun on the sign-up page makes the account with its tie, and that
+      // account's ties are removed while the one end of a sign-in opens the session.
+      const made = 'door-tie-read-again-made@field.example';
+      const openingTheMade = jest.spyOn(SignInCompletion.prototype, 'signIn').mockImplementationOnce(async function (
+        this: SignInCompletion,
+        ...args: unknown[]
+      ) {
+        const refusal = await signInAtTheOneEnd.apply(this, args);
+        await ties.removeAllOf(((await accountAt(made)) as User).id);
+        return refusal;
+      } as never);
+      await mailsDuring(async () => {
+        const byAMaking = await signIn(
+          '198.20.37.2',
+          google,
+          google.person('door-tie-read-again-person-2', { email: made, proven: true }),
+          SIGN_UP
+        ).finally(() => openingTheMade.mockRestore());
+        expect(byAMaking.finished.saved[0]?.passport).toEqual({ user: made });
+        expect(byAMaking.finished.sent).toEqual({ ending: 'did-not-finish', provider: 'google' });
+        expect(byAMaking.finished.signedInAs).toBeUndefined();
+      });
     });
 
     /** A field as Apple posts one beside its code: the name's two parts, with an address of the field's own beside them. */
