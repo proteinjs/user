@@ -100,7 +100,8 @@ export type ProviderStart = { identity: CompanyIdentity; emailProven: boolean };
 
 /**
  * A sign-up that arrived through a company the person signed in with (`Signup.createUser`): the
- * address the company shared, and what the account starts with. It carries no password and no invite.
+ * address the company shared, the person's name where the company sent one beside its answer, and
+ * what the account starts with. It carries no password and no invite.
  */
 export type ProviderSignup = { email: User['email']; name?: User['name']; provider: ProviderStart };
 

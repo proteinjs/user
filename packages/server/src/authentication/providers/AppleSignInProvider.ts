@@ -1,4 +1,10 @@
-import { SignedAnswerClaims, SignInProvider, SignInProviderEndpoints, SignInTry } from './SignInProvider';
+import {
+  NameBesideAnswer,
+  SignedAnswerClaims,
+  SignInProvider,
+  SignInProviderEndpoints,
+  SignInTry,
+} from './SignInProvider';
 
 /**
  * Apple, described. Every fact here is from Apple's own pages as they stood on 2026-12-15:
@@ -30,6 +36,15 @@ import { SignedAnswerClaims, SignInProvider, SignInProviderEndpoints, SignInTry 
  *   (https://developer.apple.com/documentation/signinwithapplerestapi/revoke-tokens); and that
  *   what its token address answers holds an access token, which that address takes
  *   (https://developer.apple.com/documentation/signinwithapplerestapi/tokenresponse).
+ *
+ * And, from its pages as they stood on 2026-12-16:
+ * - that the name it was asked for comes back beside its code, in the posted field `user`, as data
+ *   whose `name` holds `firstName` and `lastName`, with the email beside `name`
+ *   (https://developer.apple.com/documentation/signinwithapple/incorporating-sign-in-with-apple-into-other-platforms);
+ * - that the name is no part of its signed answer, and that the name and the email are shared the
+ *   first time a person signs in, and again only after the person stops signing in with Apple here
+ *   and later comes back
+ *   (https://developer.apple.com/documentation/signinwithapple/authenticating-users-with-sign-in-with-apple).
  */
 export class AppleSignInProvider extends SignInProvider {
   private static readonly ENDPOINTS: SignInProviderEndpoints = {
@@ -58,6 +73,17 @@ export class AppleSignInProvider extends SignInProvider {
    * Apple's place needs no key.
    */
   readonly signedSecretAudience = AppleSignInProvider.ISSUER;
+  /**
+   * Apple sends the name it was asked for beside its code and not inside its signed answer: in the
+   * posted field `user`, whose data holds the name's two parts under `name`.
+   */
+  readonly nameBesideAnswer: NameBesideAnswer = {
+    field: 'user',
+    parts: [
+      ['name', 'firstName'],
+      ['name', 'lastName'],
+    ],
+  };
 
   constructor(endpoints: SignInProviderEndpoints = AppleSignInProvider.ENDPOINTS) {
     super(endpoints);

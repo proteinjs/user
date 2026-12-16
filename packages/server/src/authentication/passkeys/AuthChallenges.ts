@@ -153,6 +153,8 @@ export type KeptForLogInPayload = {
   subject: string;
   /** The email address the company shared, as a label: handed, and kept, only where the company proves it. */
   email?: string;
+  /** The person's name, where the company sent one beside its answer: what an account made from this row is named. */
+  name?: string;
 };
 
 /** Who a challenge made inside a session is for: the account, the session it was made in, and the purpose. */
@@ -222,8 +224,9 @@ export type ClaimedSessionChallenge = SessionChallengeMemo & { challenge: string
  *
  * WHAT A COMPANY'S ANSWER PROVED OF A PERSON, KEPT FOR ONE LOG-IN (`mintKeptForLogIn`), is a row
  * that names no account, in a kind of its own. It holds the company, the company's id for the
- * person and, only where the company proves it, the email address the company shared, as a label:
- * no token of the company's, and nothing else of its answer. It is written under the digest of a
+ * person and, only where the company proves it, the email address the company shared, as a label;
+ * and the person's name, where the company sent one beside its answer. It holds no token of the
+ * company's, and nothing else of its answer. It is written under the digest of a
  * value minted here, and it lives ten minutes from its minting; nothing later moves that time.
  * `claimKeptForLogIn` is THE claim, by that value, so what was kept is handed out once. None of the
  * methods above answers a row of this kind, and this pair answers no row of theirs.
@@ -578,15 +581,18 @@ export class AuthChallenges {
   /**
    * Keep, for one log-in, what a company's answer proved of a person: one row that names no
    * account, in a kind of its own, written under the digest of a value minted here. The row holds
-   * the company, the company's id for the person and, where `kept` carries one, the email address
-   * the company shared, and nothing else that `kept` carries. It lives ten minutes from here, and
-   * nothing later moves that time. Resolves to the value (its token, the only time it exists on
-   * the server) and to the moment the row lapses.
+   * the company, the company's id for the person and, each where `kept` carries one, the email
+   * address the company shared and the person's name, and nothing else that `kept` carries. It
+   * lives ten minutes from here, and nothing later moves that time. Resolves to the value (its
+   * token, the only time it exists on the server) and to the moment the row lapses.
    */
   async mintKeptForLogIn(kept: KeptForLogInPayload): Promise<{ token: string; expiresAt: Moment }> {
     const payload: KeptForLogInPayload = { provider: kept.provider, subject: kept.subject };
     if (kept.email) {
       payload.email = kept.email;
+    }
+    if (kept.name) {
+      payload.name = kept.name;
     }
     const expiresAt = moment().add(AuthChallenges.KEPT_FOR_LOG_IN_LIFE_MINUTES, 'minutes');
     const token = MailedTokenValue.mint();

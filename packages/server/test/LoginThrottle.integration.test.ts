@@ -4050,6 +4050,215 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
       expect(finished.signedInAs).toBeUndefined();
     });
 
+    /** A field as Apple posts one beside its code: the name's two parts, with an address of the field's own beside them. */
+    const namedBeside = (firstName: unknown, lastName: unknown) =>
+      JSON.stringify({ name: { firstName, lastName }, email: 'the-fields-own@field.example' });
+
+    it('a person who signs up with a company that sent their name beside its answer has that name on the account that is made: made at once from the sign-up page, made by the third body from what was kept, and where the sign-up starts a waiting account over; the name is in no address the browser is sent to, no cookie and no answer; a name sent beside the answer of a company whose description names none is not read; and a sign-in that reaches an account that exists writes no name', async () => {
+      objectCache()[SIGN_IN_METHODS_KEY] = [PlayedSignInCompany.on(google, microsoft, apple)];
+      const field = namedBeside('Zofia', 'Quill');
+      /** What a browser was handed, answer by answer: what each answered, where it was sent on, and the cookies it then held. */
+      const handed: unknown[] = [];
+      /** A whole try from the page at `landing`, with the name's field posted beside the company's answer. */
+      const tried = async (
+        ip: string,
+        company: PlayedSignInCompany,
+        claims: Record<string, unknown>,
+        landing: string
+      ) => {
+        const { jar, begun, address } = await begin(ip, company, {}, landing);
+        handed.push([begun.sent, { ...jar }]);
+        const back = await byForm(ip, { ...(await company.sendsBack(address, claims)), user: field }, jar);
+        handed.push([back.sent, back.headers, { ...jar }]);
+        const finished = await finish(ip, jar);
+        handed.push([finished.sent, finished.headers, { ...jar }]);
+        return { jar, back, finished };
+      };
+      try {
+        await mailsDuring(async () => {
+          // Begun on the sign-up page: the account is made at once, and is named as Apple named the person.
+          const first = 'door-named-1@field.example';
+          const atOnce = await tried(
+            '198.20.40.1',
+            apple,
+            apple.person('door-named-person-1', { email: first, proven: true }),
+            SIGN_UP
+          );
+          sentOn(atOnce.back, RETURNED_TO_SIGN_UP);
+          expect(atOnce.finished.sent).toEqual({});
+          expect(atOnce.finished.signedInAs).toBe(first);
+          expect((await accountAt(first))?.name).toBe('Zofia Quill');
+
+          // Begun on the log-in page: asked first, and the answer carries no name. The third body
+          // then makes the account from what was kept, with the name.
+          const second = 'door-named-2@field.example';
+          const asked = await tried(
+            '198.20.40.2',
+            apple,
+            apple.person('door-named-person-2', { email: second, proven: true }),
+            LOG_IN
+          );
+          expect(asked.finished.sent).toEqual({
+            ending: 'can-create-account',
+            provider: 'apple',
+            sharedEmail: second,
+          });
+          expect(await accountAt(second)).toBeUndefined();
+          const created = await makeAccount('198.20.40.2', asked.jar);
+          handed.push([created.sent, created.headers, { ...asked.jar }]);
+          expect(created.sent).toEqual({});
+          expect(created.signedInAs).toBe(second);
+          expect((await accountAt(second))?.name).toBe('Zofia Quill');
+
+          // A waiting account that the sign-up starts over is named so too: a start-over is a making.
+          productAsksForConfirmation(true);
+          try {
+            const third = 'door-named-3@field.example';
+            await new Signup().createUser({ email: third, password: 'the password of the earlier try' });
+            const waiting = (await accountAt(third)) as User;
+            await getDbAsSystem().update(tables.User, { id: waiting.id, name: 'The name of the earlier try' });
+            const over = await tried(
+              '198.20.40.3',
+              apple,
+              apple.person('door-named-person-3', { email: third, proven: true }),
+              SIGN_UP
+            );
+            expect(over.finished.sent).toEqual({});
+            expect(await accountRow(waiting)).toMatchObject({
+              email: third,
+              emailVerified: true,
+              name: 'Zofia Quill',
+            });
+          } finally {
+            productAsksForConfirmation(false);
+          }
+
+          // A company whose description names no name beside its answer: the same field, posted
+          // beside its answer, is not read, and the account is made with no name.
+          const fourth = 'door-named-4@field.example';
+          const other = await tried(
+            '198.20.40.4',
+            microsoft,
+            microsoft.person('door-named-person-4', { email: fourth, proven: true }),
+            SIGN_UP
+          );
+          expect(other.finished.sent).toEqual({});
+          expect(other.finished.signedInAs).toBe(fourth);
+          expect((await accountAt(fourth))?.name).toBe('');
+
+          // An account that exists, reached by the address Apple proves: it is signed in and tied,
+          // and its name stands as it was.
+          const nora = await account('door-named-nora@field.example');
+          const reached = await tried(
+            '198.20.40.5',
+            apple,
+            apple.person('door-named-person-5', { email: nora.email, proven: true }),
+            LOG_IN
+          );
+          expect(reached.finished.sent).toEqual({});
+          expect(reached.finished.signedInAs).toBe(nora.email);
+          expect((await accountRow(nora))?.name).toBe('Company Person');
+        });
+
+        // Nothing a browser was handed carries the name: no answer, no address, no cookie.
+        const carried = JSON.stringify(handed);
+        expect(handed).toHaveLength(16);
+        expect(carried).not.toContain('Zofia');
+        expect(carried).not.toContain('Quill');
+      } finally {
+        turnCompaniesOn();
+      }
+    });
+
+    it('the name a company sends beside its answer is read from the one field its description names, where that field is a text of at most 1,024 characters that reads as data: of that data the two members the description names are read and nothing else, each only where it is a text of at most 100 characters; control characters are taken out of each part and its ends trimmed, and the parts that stand are joined by one space; a field of any other shape is no name, and the try goes on; and a field carried back in the other form than the company answers in is not read', async () => {
+      objectCache()[SIGN_IN_METHODS_KEY] = [PlayedSignInCompany.on(google, microsoft, apple)];
+      /** A field of exactly `length` characters that holds the name's two parts. */
+      const ofLength = (length: number) => {
+        const whole = (filler: string) => JSON.stringify({ name: { firstName: 'Zofia', lastName: 'Quill' }, filler });
+        return whole('x'.repeat(length - whole('').length));
+      };
+      const hundred = 'Z'.repeat(100);
+      // Each row: what stands in the field, and the name that is kept with what the answer proved (undefined for none).
+      const rows: [string, unknown, string | undefined][] = [
+        ['both parts', namedBeside('Zofia', 'Quill'), 'Zofia Quill'],
+        ['the first part alone', JSON.stringify({ name: { firstName: 'Zofia' } }), 'Zofia'],
+        ['a part that is not a text is not read, and the other is', namedBeside(7, 'Quill'), 'Quill'],
+        [
+          'the two named members alone: the same names elsewhere in the data are not read',
+          JSON.stringify({
+            firstName: 'Elsewhere',
+            lastName: 'Elsewhere',
+            name: { firstName: 'Zofia', lastName: 'Quill', middleName: 'Elsewhere' },
+          }),
+          'Zofia Quill',
+        ],
+        ['the member that holds the parts is nothing', JSON.stringify({ name: null }), undefined],
+        ['a text that does not read as data', '{"name":{"firstName":"Zofia"', undefined],
+        ['the field is data and not a text', { name: { firstName: 'Zofia', lastName: 'Quill' } }, undefined],
+        ['a field of 1,024 characters', ofLength(1_024), 'Zofia Quill'],
+        ['a field of 1,025 characters', ofLength(1_025), undefined],
+        ['a part of 100 characters', namedBeside(hundred, 'Quill'), `${hundred} Quill`],
+        ['a part of 101 characters is not read, and the other is', namedBeside(`${hundred}Z`, 'Quill'), 'Quill'],
+        [
+          'control characters are taken out of a part',
+          namedBeside('Zo\u0000f\u0007ia\u007f', '\u0085Qu\u001bill'),
+          'Zofia Quill',
+        ],
+        ['the ends of a part are trimmed', namedBeside('  Zofia ', ' Quill  '), 'Zofia Quill'],
+        ['a part with nothing left in it is no part', namedBeside(' \u0000 ', 'Quill'), 'Quill'],
+        ['no part stands', namedBeside('', '   '), undefined],
+      ];
+      expect(ofLength(1_024).length).toBe(1_024);
+      /**
+       * What the callback kept, in the row of a try begun on the sign-up page, of Apple's answer
+       * for the person `sub`, carried back with `beside` beside it.
+       */
+      const keptOf = async (
+        ip: string,
+        sub: string,
+        beside: Record<string, unknown>,
+        carry: typeof byForm | typeof byQuery = byForm
+      ) => {
+        const known = (await tryRows()).map((row) => row.id);
+        const { jar, address } = await begin(ip, apple, {}, SIGN_UP);
+        const answer = await apple.sendsBack(
+          address,
+          apple.person(sub, { email: `${sub}@field.example`, proven: true })
+        );
+        sentOn(await carry(ip, { ...answer, ...beside }, jar), RETURNED_TO_SIGN_UP);
+        const [row, ...others] = (await tryRows()).filter((made) => !known.includes(made.id));
+        expect(others).toEqual([]);
+        return (row.payload as { kept?: unknown }).kept;
+      };
+      try {
+        const read: Record<string, unknown> = {};
+        const ruled: Record<string, unknown> = {};
+        for (let index = 0; index < rows.length; index++) {
+          const [row, field, name] = rows[index];
+          const sub = `door-name-read-person-${index}`;
+          read[row] = await keptOf(`198.20.41.${index + 1}`, sub, { user: field });
+          // The try goes on whatever the field holds: what the answer proved is kept, with a name only where one is read.
+          ruled[row] = {
+            proved: { personKey: sub, email: `${sub}@field.example`, emailProven: true, ...(name ? { name } : {}) },
+          };
+        }
+        expect(read).toEqual(ruled);
+
+        // Carried back in the address, which is not the form Apple answers in: the try did not
+        // finish, and nothing of the field is kept.
+        expect(
+          await keptOf(
+            '198.20.41.101',
+            'door-name-read-person-in-the-address',
+            { user: namedBeside('Zofia', 'Quill') },
+            byQuery
+          )
+        ).toEqual({ ending: 'did-not-finish' });
+      } finally {
+        turnCompaniesOn();
+      }
+    });
+
     /** The page the product names for a try that is to confirm an act. */
     const ACT_PAGE = PlayedSignInCompany.ACT_PAGE;
     /** A product's own words for the mail of a deletion. */

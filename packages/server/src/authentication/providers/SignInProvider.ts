@@ -51,6 +51,24 @@ export type ProvenIdentity = {
   email?: string;
   /** Whether the company proves that the email is the person's own, by the company's own rule. */
   emailProven: boolean;
+  /**
+   * The person's name, where the company sent one beside its answer
+   * (`SignInProvider.nameBesideAnswer`). No signed answer says it: it proves nothing and decides
+   * nothing, and is only what an account that this sign-in makes is named.
+   */
+  name?: string;
+};
+
+/**
+ * Where a company's answer to a try carries the person's name, for a company that sends the name
+ * beside its code and not inside its signed answer: the field of the answer that holds it, and
+ * where each of the name's two parts stands in that field's data.
+ */
+export type NameBesideAnswer = {
+  /** The field of the answer that carries the name. What it holds is a text that is read as data. */
+  field: string;
+  /** For each of the name's two parts, in the order they are said: the members of the data that lead to it. */
+  parts: readonly [first: readonly string[], second: readonly string[]];
 };
 
 /**
@@ -65,7 +83,8 @@ export type ProvenIdentity = {
  * - whether this site's client may prove itself to it with a secret signed at each use, and for
  *   which audience;
  * - the issuer its signed answers name, and whether one of its keys may sign for that issuer;
- * - how it names a person for good, and when it proves an email is the person's own.
+ * - how it names a person for good, and when it proves an email is the person's own;
+ * - whether the person's name may come beside its answer to a try, and where it then stands.
  *
  * A company's addresses are constants of its description, read from the company's own published
  * document on the day they were written; none is looked up while a sign-in runs. A product may
@@ -102,6 +121,12 @@ export abstract class SignInProvider {
    * company whose description names none.
    */
   readonly signedSecretAudience: string | undefined = undefined;
+  /**
+   * Where the person's name may come beside the company's answer to a try. None for a company whose
+   * description names none, which is every company unless its description says otherwise: nothing
+   * beside such a company's answer is read for a name.
+   */
+  readonly nameBesideAnswer: NameBesideAnswer | undefined = undefined;
 
   /** The company's key: the one word that names it in a request, a row and a log line. */
   abstract readonly key: string;
