@@ -46,6 +46,10 @@ type LoginField = 'email' | 'password';
  * row, says so to its door with the request that logs the person in, and no other request says it. A
  * page that shows no such line says `false`. Every page that renders the form says which it is: the
  * property is not optional.
+ *
+ * `companiesAlone` is said by a page whose slot is the companies' rows alone, with no row that logs a
+ * person in with a passkey alone (`SignInProviderButtons`): the email confirmation's page, on the
+ * screen a mailed link opens. With none said the slot is the log-in page's.
  */
 export function LoginForm({
   destination,
@@ -53,12 +57,14 @@ export function LoginForm({
   onPasskeyPrompt,
   tries,
   keptForLogInShown,
+  companiesAlone,
 }: {
   destination: string;
   onSecondStep: (secondStep: SignInSecondStep, address: string) => Promise<void>;
   onPasskeyPrompt: ((begun: PasskeyAddStep) => void) | null;
   tries: SignInTries | null;
   keptForLogInShown: boolean;
+  companiesAlone?: boolean;
 }) {
   const [fieldErrors, setFieldErrors] = useState<AuthFieldErrors<LoginField>>({});
   const [error, setError] = useState<string | undefined>();
@@ -145,6 +151,7 @@ export function LoginForm({
           destination={destination}
           formOut={busy}
           keptForLogInShown={keptForLogInShown}
+          companiesAlone={companiesAlone}
           onTry={() => {
             // A row's try takes away the form's own line and the lines under its two fields.
             setError(undefined);

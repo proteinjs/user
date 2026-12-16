@@ -12,21 +12,6 @@ import { MemoryRouter } from 'react-router-dom';
 import { SIGN_IN_PAGE_FACTS_SCRIPT_KEY, UserAuth } from '@proteinjs/user';
 import { loginPage } from '../src/pages/Login';
 
-jest.mock('@proteinjs/user', () => {
-  const actual = jest.requireActual('@proteinjs/user');
-  // The name the door of a sign-in with a company ends a finish on where no account uses the sign-in
-  // and one may be made, as that door spells it.
-  const anAccountMayBeMade = 'can-create-account';
-  return {
-    ...actual,
-    // The door's own list of endings, with that name where the installed common package's list does
-    // not hold it.
-    PROVIDER_SIGN_IN_ENDINGS: actual.PROVIDER_SIGN_IN_ENDINGS.includes(anAccountMayBeMade)
-      ? actual.PROVIDER_SIGN_IN_ENDINGS
-      : [...actual.PROVIDER_SIGN_IN_ENDINGS, anAccountMayBeMade],
-  };
-});
-
 /**
  * The login page's message seat: a page that sends a person to log in may hand the login page one
  * plain sentence in the router's location state (`{ message }`) — e.g. why they were just signed

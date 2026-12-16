@@ -35,10 +35,12 @@ import { KeptForLogIn } from '../src/authentication/providers/KeptForLogIn';
 import { LinkedIdentities } from '../src/authentication/providers/LinkedIdentities';
 import { PasskeyEmails } from '../src/emails/PasskeyEmails';
 import { SignInAddedEmails } from '../src/emails/SignInAddedEmails';
+import { userCache } from '../src/authorization/userCache';
 import { AccountDeletion } from '../src/services/AccountDeletion';
+import { EmailConfirmation } from '../src/services/EmailConfirmation';
 import { Passkeys } from '../src/services/Passkeys';
 import { Signup } from '../src/services/Signup';
-import { productAsksForConfirmation } from './emailConfirmationHarness';
+import { CONFIRMATION_MAIL, productAsksForConfirmation } from './emailConfirmationHarness';
 import { createPassportRequest } from './passportSessionHarness';
 import { PlayedSignInCompany } from './PlayedSignInCompany';
 import { SoftwareAuthenticator } from './SoftwareAuthenticator';
@@ -111,6 +113,11 @@ const testEnv = new UserServerTestEnvironment();
  * does not let it through, with what was kept serving one act; and an account that waits, which
  * such a sign-in starts over. And one case more: a tie that stood is read once more after the
  * session it reached its account by is saved.
+ *
+ * And, at the same routes, an address the company does not prove, where the product asks for the
+ * email confirmation (two cases of that describe): the sign-in goes on as a sign-up at that address
+ * and is answered one ending, whatever the address held; and a person whose account waits comes
+ * back to it by the company's button, with a try that began on the email confirmation's page.
  *
  * And, at the same routes, a sign-in that is to confirm an act of a signed-in person (the last
  * six cases of that describe), where a product says a company confirms a deletion: who may begin
@@ -4279,6 +4286,233 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
         ).toEqual({ ending: 'did-not-finish' });
       } finally {
         turnCompaniesOn();
+      }
+    });
+
+    /** The email confirmation's page's own address, and the same with the mark of a return in its query. */
+    const CONFIRM_EMAIL = `/${uiRoutes.account.verifyEmail}`;
+    const RETURNED_TO_CONFIRM_EMAIL = `${CONFIRM_EMAIL}?${PROVIDER_RETURN_MARK}`;
+    /**
+     * An account a sign-up by the form began and never confirmed, where the product asks for the
+     * email confirmation: its row, with a name and a tie of that earlier try, and the value of the
+     * link it was mailed.
+     */
+    const begunByTheForm = async (email: string) => {
+      const [mail] = await mailsDuring(async () => {
+        await new Signup().createUser({ email, password: 'the password of the earlier try' });
+      });
+      const link = /token=([0-9a-f]{64})/.exec(mail.text ?? '')?.[1] as string;
+      const begun = (await accountAt(email)) as User;
+      await getDbAsSystem().update(tables.User, { id: begun.id, name: 'The name of the earlier try' });
+      expect(await new LinkedIdentities().tie(begun.id, { provider: 'google', subject: `earlier-${begun.id}` })).toBe(
+        true
+      );
+      return { waiting: (await accountRow(begun)) as User, link };
+    };
+
+    it('where the product asks for the email confirmation and sign-up is open to the address, a sign-in with a company that does not prove the address it shared goes on as a sign-up at that address, at once from the sign-up page and by the third body from the log-in page, and is answered one ending with the address the mail went to, in lower case, whatever the address held: where no account held it, an account that waits is made with its one tie, its session opens and the link is mailed once; where an account that waited held it, that account is started over and still waits, with no password and the one new tie; where a confirmed account holds it, nothing of it changes, no session opens and it is mailed that the address is in use. A finish on the log-in page answers that an account may be made, with no address, and keeps the address with the word that the company does not prove it. Where the product does not ask, and where sign-up is not open to the address, the try ends as an address the company does not prove ends, and nothing is made', async () => {
+      /** A person at a company that does not prove the address it shares for them: what its answer says, and the tie it makes. */
+      const person = (sub: string, email: string) => ({
+        claims: microsoft.person(sub, { email }),
+        identity: { provider: 'microsoft', subject: microsoft.subjectOf(sub) },
+      });
+      /** The one ending, for a mail that went to `email`. */
+      const toConfirm = (email: string) => ({ ending: 'confirm-email', provider: 'microsoft', sentTo: email });
+      /** Every answer of a making in this case, with the address taken out: one same answer. */
+      const answers: string[] = [];
+      /**
+       * One sign-up through the company for the address `shared`, begun on the page at `landing`.
+       * From the sign-up page the finish makes at once. From the log-in page the finish asks first:
+       * it answers that an account may be made, with no address, opens no session, keeps the address
+       * in the member of its own that says the company does not prove it, and never under the
+       * label's name, and leaves everything else as it was (`unchanged`); the third body then makes.
+       * Resolves to what the making's request answered and to the mails sent meanwhile.
+       */
+      const signedUp = async (
+        ip: string,
+        who: ReturnType<typeof person>,
+        shared: string,
+        landing: string,
+        unchanged: () => Promise<void>
+      ) => {
+        let answered!: Attempt;
+        const mails = await mailsDuring(async () => {
+          const keptBefore = (await keptRows()).map((row) => row.id);
+          const { jar, finished } = await signIn(ip, microsoft, who.claims, landing);
+          if (landing === SIGN_UP) {
+            answered = finished;
+            return;
+          }
+
+          expect(finished.sent).toEqual({ ending: 'can-create-account', provider: 'microsoft' });
+          noSession(finished);
+          const kept = (await keptRows()).filter((row) => !keptBefore.includes(row.id));
+          expect(kept.map((row) => row.payload)).toEqual([{ ...who.identity, emailNotProven: shared }]);
+          await unchanged();
+          answered = await makeAccount(ip, jar);
+        });
+        answers.push(JSON.stringify({ ...answered.sent, sentTo: 'the address' }));
+        return { answered, mails: mails.map(({ to, subject, text }) => ({ to, subject, text: text ?? '' })) };
+      };
+
+      productAsksForConfirmation(true);
+      try {
+        for (const [page, landing] of [
+          ['sign-up', SIGN_UP],
+          ['log-in', LOG_IN],
+        ]) {
+          const ip = (leg: number) => `198.20.50.${landing === SIGN_UP ? leg : 10 + leg}`;
+
+          // NO ACCOUNT HELD THE ADDRESS: an account that waits, with its one tie, its session and its link.
+          const fresh = `door-not-proven-new-${page}@field.example`;
+          const newcomer = person(`door-not-proven-person-new-${page}`, `Door-Not-Proven-New-${page}@Field.Example`);
+          const made = await signedUp(ip(1), newcomer, `Door-Not-Proven-New-${page}@Field.Example`, landing, async () =>
+            expect(await accountAt(fresh)).toBeUndefined()
+          );
+          expect(made.answered.sent).toEqual(toConfirm(fresh));
+          expect(made.answered.signedInAs).toBe(fresh);
+          expect(made.answered.saved).toHaveLength(1);
+          const newRow = (await accountAt(fresh)) as User;
+          expect(newRow).toMatchObject({ email: fresh, emailVerified: false, emailConfirmationAsked: true });
+          expect(newRow.password ?? null).toBeNull();
+          expect(await tiesOf(newRow)).toEqual([newcomer.identity]);
+          expect(new EmailConfirmation().waits(newRow)).toBe(true);
+          expect(made.mails.map(({ to, subject }) => ({ to, subject }))).toEqual([
+            { to: [fresh], subject: CONFIRMATION_MAIL.subject },
+          ]);
+          const mailed = /token=([0-9a-f]{64})/.exec(made.mails[0].text)?.[1] as string;
+          expect((await new EmailVerificationToken().resolve(mailed)).status).toBe('live');
+
+          // AN ACCOUNT THAT WAITED HELD IT: started over, and still waiting. Inside the gap between
+          // two mails no second mail goes, and the link mailed before stands.
+          const waited = await begunByTheForm(`door-not-proven-waited-${page}@field.example`);
+          const second = person(`door-not-proven-person-waited-${page}`, waited.waiting.email);
+          const over = await signedUp(ip(2), second, waited.waiting.email, landing, async () =>
+            expect(await accountRow(waited.waiting)).toEqual(waited.waiting)
+          );
+          expect(over.answered.sent).toEqual(toConfirm(waited.waiting.email));
+          expect(over.answered.signedInAs).toBe(waited.waiting.email);
+          expect(over.answered.saved).toHaveLength(1);
+          const after = (await accountRow(waited.waiting)) as User;
+          expect(after).toMatchObject({ emailVerified: false, emailConfirmationAsked: true, name: '' });
+          expect(after.password ?? null).toBeNull();
+          expect(await tiesOf(after)).toEqual([second.identity]);
+          expect(new EmailConfirmation().waits(after)).toBe(true);
+          expect(over.mails).toEqual([]);
+          expect((await new EmailVerificationToken().resolve(waited.link)).status).toBe('live');
+
+          // A CONFIRMED ACCOUNT HOLDS IT: nothing of it changes, no session opens, and it is mailed
+          // that the address is in use.
+          const confirmed = await createAccount(`door-not-proven-confirmed-${page}@field.example`);
+          const third = person(`door-not-proven-person-confirmed-${page}`, confirmed.email);
+          const before = await accountRow(confirmed);
+          const tiesBefore = await tiesOf(confirmed);
+          const inUse = await signedUp(ip(3), third, confirmed.email, landing, async () =>
+            expect(await accountRow(confirmed)).toEqual(before)
+          );
+          expect(inUse.answered.sent).toEqual(toConfirm(confirmed.email));
+          noSession(inUse.answered);
+          expect(await accountRow(confirmed)).toEqual(before);
+          expect(await tiesOf(confirmed)).toEqual(tiesBefore);
+          expect(await new LinkedIdentities().accountOf(third.identity)).toBeUndefined();
+          expect(inUse.mails.map(({ to, subject }) => ({ to, subject }))).toEqual([
+            { to: [confirmed.email], subject: IN_USE },
+          ]);
+        }
+        // One same answer, with the same members, in each of the six.
+        expect(answers).toHaveLength(6);
+        expect(new Set(answers).size).toBe(1);
+
+        // WHERE SIGN-UP IS NOT OPEN TO THE ADDRESS, on either page: it ends as before, and nothing is
+        // made or mailed.
+        const closedTo = 'door-not-proven-closed@field.example';
+        const shutOut = person('door-not-proven-person-closed', closedTo);
+        const mailedWhereClosed = await mailsDuring(async () => {
+          await whereSignUpIsClosedTo(
+            (address) => address === closedTo,
+            async () => {
+              for (const [ip, landing] of [
+                ['198.20.50.31', SIGN_UP],
+                ['198.20.50.32', LOG_IN],
+              ]) {
+                const { finished } = await signIn(ip, microsoft, shutOut.claims, landing);
+                expect(finished.sent).toEqual({ ending: 'email-not-proven', provider: 'microsoft' });
+                noSession(finished);
+              }
+            }
+          );
+        });
+        expect(mailedWhereClosed).toEqual([]);
+        expect(await accountAt(closedTo)).toBeUndefined();
+        expect(await new LinkedIdentities().accountOf(shutOut.identity)).toBeUndefined();
+      } finally {
+        productAsksForConfirmation(false);
+      }
+
+      // WHERE THE PRODUCT DOES NOT ASK FOR THE CONFIRMATION: it ends as before, and nothing is made
+      // or mailed.
+      const unasked = 'door-not-proven-unasked@field.example';
+      const notAsked = person('door-not-proven-person-unasked', unasked);
+      const mailedUnasked = await mailsDuring(async () => {
+        const ended = await signIn('198.20.50.41', microsoft, notAsked.claims, SIGN_UP);
+        expect(ended.finished.sent).toEqual({ ending: 'email-not-proven', provider: 'microsoft' });
+        noSession(ended.finished);
+      });
+      expect(mailedUnasked).toEqual([]);
+      expect(await accountAt(unasked)).toBeUndefined();
+      expect(await new LinkedIdentities().accountOf(notAsked.identity)).toBeUndefined();
+    });
+
+    it('a person whose sign-up through a company left an account that waits comes back by that company’s button in another browser: the sign-in reaches the account by its tie and opens its session, and that session answers as nobody while the account waits. And a try that began on the email confirmation’s page comes back to that page’s path alone, whatever its landing carried, and where it reaches no account it is asked first: nothing is made until the third body', async () => {
+      productAsksForConfirmation(true);
+      try {
+        // THE SAME PERSON COMES BACK: by the tie the making wrote, from a browser of its own.
+        const email = 'door-waits-comes-back@field.example';
+        const claims = microsoft.person('door-waits-comes-back-person', { email });
+        await mailsDuring(async () => {
+          const first = await signIn('198.20.51.1', microsoft, claims, SIGN_UP);
+          expect(first.finished.sent).toMatchObject({ ending: 'confirm-email' });
+        });
+        const again = await signIn('198.20.51.2', microsoft, claims);
+        expect(again.finished.sent).toEqual({});
+        expect(again.finished.signedInAs).toBe(email);
+        expect(again.finished.saved).toHaveLength(1);
+        // Who that session is to the server, by the one function that answers it: nobody, while its account waits.
+        expect(new EmailConfirmation().waits((await accountAt(email)) as User)).toBe(true);
+        expect(await userCache.create('the-session-that-waits', email)).toEqual(guestUser);
+
+        // A TRY THAT BEGAN ON THE EMAIL CONFIRMATION'S PAGE, by a person whose sign-up by the form
+        // waits and whose company proves the address: the landing carried a value in its query and
+        // in its fragment, and the browser comes back to the page's path with the mark alone.
+        const begun = await begunByTheForm('door-link-screen@field.example');
+        const value = 'c0ffee'.padEnd(64, '0');
+        await mailsDuring(async () => {
+          const tried = await returned(
+            '198.20.51.3',
+            google,
+            google.person('door-link-screen-person', { email: begun.waiting.email, proven: true }),
+            `${CONFIRM_EMAIL}?token=${value}#${value}`
+          );
+          sentOn(tried.back, RETURNED_TO_CONFIRM_EMAIL);
+          expect(JSON.stringify(await triesAsTheyStand())).not.toContain(value);
+
+          // Asked first, as on every page but the sign-up page: nothing of the account changes.
+          const finished = await finish('198.20.51.3', tried.jar);
+          expect(finished.sent).toEqual({
+            ending: 'can-create-account',
+            provider: 'google',
+            sharedEmail: begun.waiting.email,
+          });
+          noSession(finished);
+          expect(await accountRow(begun.waiting)).toEqual(begun.waiting);
+
+          const created = await makeAccount('198.20.51.3', tried.jar);
+          expect(created.sent).toEqual({});
+          expect(created.signedInAs).toBe(begun.waiting.email);
+        });
+        expect(await accountRow(begun.waiting)).toMatchObject({ emailVerified: true });
+      } finally {
+        productAsksForConfirmation(false);
       }
     });
 
