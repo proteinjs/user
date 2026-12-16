@@ -29,6 +29,14 @@ export const routes: { [name: string]: { path: string; method: 'get' | 'post' | 
    * email confirmation, a finish or a third body that went on as a sign-up at that address answers
    * the ending `confirm-email` with the address a mail went to (`sentTo`), and the page shows the
    * confirmation's screen for it (`uiRoutes.account.verifyEmail`).
+   *
+   * Where the product's own app raises a sheet of the device's own for a company, a start may carry
+   * one more member, `sheet: true`. It is answered `{ sheet: { nonce, clientId? } }`, what that sheet
+   * is asked with (`ProviderSheetAsk`), in place of an address, and the browser goes nowhere. A
+   * fourth body, `{ sheetAnswer, name? }`, hands on the sheet's signed answer and, where the device
+   * gave one, the two parts of the person's name (`{ first, last }`). It is answered as a finish is.
+   * A start that names an act begins no such sign-in. Where the product hands no sheet for the
+   * company, both are answered 404.
    */
   providerSignIn: { path: '/user/provider-sign-in', method: 'post' },
   /**

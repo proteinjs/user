@@ -54,6 +54,12 @@ export class PlayedSignInCompany {
   readonly takeBacks: Record<string, string>[] = [];
   /** Whether the product says a sign-in with this company may confirm the deletion of an account here: what `on` hands. */
   confirmsDeletion = false;
+  /**
+   * What the product hands for a sheet of the device's own at this company, while a case has it
+   * hand any: the ids the sheet's signed answer may be for, and the parties it may name. It is what
+   * `on` hands, as it stands when the answer is asked.
+   */
+  sheet?: { audiences: unknown; parties?: unknown };
   private takesBack: () => Promise<Response> = PlayedSignInCompany.takenBack;
   private readonly issued = new Map<string, IssuedCode>();
   /** The public half of the key this site's client signs its secret with, for a company that takes a signed one. */
@@ -115,13 +121,24 @@ export class PlayedSignInCompany {
       passkeysForEveryone: async () => false,
       providers: async () => {
         const providers: Partial<
-          Record<SignInProviderKey, { client: object; addresses: object; confirmsDeletion: boolean }>
+          Record<
+            SignInProviderKey,
+            {
+              client: object;
+              addresses: object;
+              confirmsDeletion: boolean;
+              sheetAudiences?: unknown;
+              sheetParties?: unknown;
+            }
+          >
         > = {};
         for (const company of companies) {
           providers[company.provider] = {
             client: company.client,
             addresses: company.addresses,
             confirmsDeletion: company.confirmsDeletion,
+            ...(company.sheet ? { sheetAudiences: company.sheet.audiences } : {}),
+            ...(company.sheet && 'parties' in company.sheet ? { sheetParties: company.sheet.parties } : {}),
           };
         }
         return { siteAddress: PlayedSignInCompany.SITE, providers, actReturnPage: PlayedSignInCompany.ACT_PAGE };
@@ -175,13 +192,8 @@ export class PlayedSignInCompany {
     const asked = new URL(address).searchParams;
     const now = Math.floor(Date.now() / 1000);
     const tenant = PlayedSignInCompany.WORK_TENANT;
-    const issuers: Record<SignInProviderKey, string> = {
-      apple: PlayedSignInCompany.APPLE,
-      google: 'https://accounts.google.com',
-      microsoft: `https://login.microsoftonline.com/${tenant}/v2.0`,
-    };
     const signedAnswer = await this.sign({
-      iss: issuers[this.provider],
+      iss: this.issuer(),
       aud: asked.get('client_id'),
       iat: now,
       exp: now + 300,
@@ -196,6 +208,36 @@ export class PlayedSignInCompany {
       returnAddress: asked.get('redirect_uri'),
     });
     return { state: asked.get('state') ?? '', code };
+  }
+
+  /**
+   * The signed answer a sheet of the device's own hands on for this company, as the company signs
+   * one: what it says of the person, for `audience`, repeating `nonce`, the value the sheet was
+   * asked with. `says` is what the answer says in place of any of that, or beside it. No code is
+   * issued for it: the answer of a sheet is handed on, and exchanged for nothing.
+   */
+  async sheetAnswers(audience: string, nonce: string, person: Claims, says: Claims = {}): Promise<string> {
+    const now = Math.floor(Date.now() / 1000);
+    return await this.sign({
+      iss: this.issuer(),
+      aud: audience,
+      iat: now,
+      exp: now + 300,
+      nonce,
+      ...(this.provider === 'microsoft' ? { tid: PlayedSignInCompany.WORK_TENANT } : {}),
+      ...person,
+      ...says,
+    });
+  }
+
+  /** The issuer this company's signed answers name. */
+  private issuer(): string {
+    const issuers: Record<SignInProviderKey, string> = {
+      apple: PlayedSignInCompany.APPLE,
+      google: 'https://accounts.google.com',
+      microsoft: `https://login.microsoftonline.com/${PlayedSignInCompany.WORK_TENANT}/v2.0`,
+    };
+    return issuers[this.provider];
   }
 
   private async makeKey(): Promise<void> {

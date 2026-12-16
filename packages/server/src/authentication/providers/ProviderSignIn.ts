@@ -186,6 +186,37 @@ type FollowedProof = { provider: SignInProviderKey; proved: ProvenIdentity; arri
  * so it names an account only as that account is made or started over: a sign-in that reaches an
  * account that exists writes nothing of it.
  *
+ * A SHEET OF THE DEVICE'S OWN. Where the product's own app raises a sheet of the device's own for
+ * a company, and the product handed the ids that sheet's signed answer may be for
+ * (`EnabledSignInProvider.sheetAudiences`), a sign-in runs on two requests at the door's own path,
+ * and the browser goes to no page of the company.
+ * - ITS START is the start, told by one member of its body, `sheet`, read as a plain yes. It
+ *   stands behind the start's own questions, in their order: a browser that is already signed in,
+ *   the client's window, whether the company is on. A try is then begun in a row of a kind of its
+ *   own (`AuthChallenges.mintProviderSheet`), which names no account and lives five minutes; its
+ *   token is set as the try's cookie; and the start answers `{ sheet }`: the nonce the sheet is
+ *   asked with and, where this site's own client at the company is one of the ids the sheet's
+ *   answer may be for, that client's id. No address of the company is built, and no value is
+ *   carried to it. A start that names an act never begins such a try: a sign-in that is to
+ *   confirm an act goes to the company's own page.
+ * - ITS ANSWER is THE FOURTH BODY, `{ sheetAnswer, name? }`, which the page posts once the sheet
+ *   has answered: the sheet's signed answer, a text of at most `CODE_MAX_LENGTH` characters (a
+ *   longer one is read as nothing). The try is claimed by its cookie alone, once, before anything
+ *   of the answer is checked (`AuthChallenges.claimProviderSheet`): an answer that fails its
+ *   check has spent its try. The company is the one the try's row names. The answer is checked by
+ *   the one importer, as an answer this site fetched is (`IdTokenVerifier.checkHanded`): for one
+ *   of the ids the product handed for that company's sheet and no other, from a party the
+ *   product handed where it handed any, and against the nonce of the claimed row. No code of the
+ *   company is redeemed, and no token is taken back from such a try. What the answer proved then
+ *   goes to the same ONE place (`completed`), with the page the try began on as its own row keeps
+ *   it. Only for a company whose description says a name may come beside its answer, the name's
+ *   two parts are read from the body's member `name` (`nameHanded`), made into a name as the
+ *   parts a company sent are, and kept, handed on and never answered as that name is.
+ * Where the product hands no sheet for the company, the start's member and the fourth body are
+ * each answered 404, as a path that does not exist, with one line (`NOT_THERE`). A try through a
+ * sheet and a try that goes to the company's page are rows of two kinds, each claimed by its own
+ * method alone: neither is ever finished in the other's way.
+ *
  * A SIGN-IN THAT IS TO CONFIRM AN ACT of a signed-in person runs on the same three requests, and
  * logs nobody in. Its start carries a third member, `act`, and is answered only for a browser
  * that is signed in, for the session's own account and never one the body names, and only where
@@ -238,9 +269,10 @@ type FollowedProof = { provider: SignInProviderKey; proved: ProvenIdentity; arri
  * Secure outside development (the session cookie's own rule); SameSite=Strict; a path of its own.
  * The try's two cookies ride this door's own path and are cleared by the finish, whatever follows.
  * The first lives as long as the try may, ten minutes at most, and the second what is left of
- * that. The cookie of what is kept for one log-in rides the two log-in routes' paths and this
- * door's own, lives as long as its row, and is cleared here by the third body alone, on every one
- * of its paths.
+ * that. A try through a sheet of the device's own has the first alone, for its five minutes, and
+ * the fourth body clears it. The cookie of what is kept for one log-in rides the two log-in
+ * routes' paths and this door's own, lives as long as its row, and is cleared here by the third
+ * body alone, on every one of its paths.
  */
 export class ProviderSignIn {
   /** The cookie of the browser that began a try: the try's token. */
@@ -284,7 +316,16 @@ export class ProviderSignIn {
     signupDropped: 'the checks before an account is made dropped the sign-up',
     makingFailed: 'the making of an account failed',
     tieGone: 'the tie that reached the account no longer reaches it',
+    noSheet: 'no sheet of the device is handed here',
+    noSheetTry: 'the answer of a sheet finds no open try',
+    noSignedAnswer: 'the answer of a sheet carries no signed answer',
   } as const;
+
+  /**
+   * What a start or a finish resolves to where its body asks for a road the product did not hand:
+   * it is sent as the answer of a path that does not exist (`sent`).
+   */
+  private static readonly NOT_THERE = Symbol('a path that does not exist');
 
   /**
    * The error words of a company's answer that a line may carry as they are: the ones the code
@@ -370,10 +411,13 @@ export class ProviderSignIn {
     private readonly response: any
   ) {}
 
-  /** `POST /user/provider-sign-in`: the start, the finish or the making of an account, by its body. */
+  /**
+   * `POST /user/provider-sign-in`: the start, the finish, the making of an account or the answer
+   * of a sheet of the device's own, by its body.
+   */
   async answer(): Promise<void> {
     if (!(await this.anyCompanyOn())) {
-      this.response.status(404).send();
+      this.notThere();
       return;
     }
 
@@ -387,16 +431,21 @@ export class ProviderSignIn {
 
     const body = this.request.body;
     if (typeof body === 'object' && body !== null && 'provider' in body) {
-      this.response.send(await this.start(body));
+      this.sent(await this.start(body));
       return;
     }
     // The third body is told by its one member, and nothing else of it is read.
     if (typeof body === 'object' && body !== null && body.create === true) {
-      this.response.send(await this.create());
+      this.sent(await this.create());
+      return;
+    }
+    // The fourth body is told by the member that carries a sheet's signed answer.
+    if (typeof body === 'object' && body !== null && 'sheetAnswer' in body) {
+      this.sent(await this.sheetAnswered(body));
       return;
     }
 
-    this.response.send(await this.finish());
+    this.sent(await this.finish());
   }
 
   /**
@@ -415,9 +464,13 @@ export class ProviderSignIn {
     }
   }
 
-  /** The start: a try for the company the body names, its cookie, and the company's address for it. */
-  private async start(body: Record<string, unknown>): Promise<ProviderSignInBegun> {
-    // A start that names an act is to confirm that act of a signed-in person: it logs nobody in.
+  /**
+   * The start: a try for the company the body names, its cookie, and the company's address for it;
+   * or, for a start that asks for a sheet of the device's own, what that sheet is asked with.
+   */
+  private async start(body: Record<string, unknown>): Promise<ProviderSignInBegun | typeof ProviderSignIn.NOT_THERE> {
+    // A start that names an act is to confirm that act of a signed-in person: it logs nobody in,
+    // and it goes to the company's own page, whatever else its body asks for.
     if ('act' in body) {
       return await this.startToConfirm(body);
     }
@@ -434,6 +487,10 @@ export class ProviderSignIn {
     if (!here) {
       this.refused(ProviderSignIn.REFUSALS.notOn);
       return { error: UNABLE_TO_LOG_IN };
+    }
+    // A start that asks for a sheet of the device's own says so with a plain yes, and with nothing else.
+    if (body.sheet === true) {
+      return await this.sheetBegun(here, body.landing);
     }
 
     return this.begun(here, await this.challenges.mintProviderTry(here.key, ProviderSignIn.landingOf(body.landing)));
@@ -491,6 +548,35 @@ export class ProviderSignIn {
         nonce: attempt.nonce,
         codeVerifier: attempt.codeVerifier,
       }),
+    };
+  }
+
+  /**
+   * The start of a try through a sheet of the device's own, behind the start's own questions.
+   * Where the product handed no id that the sheet's signed answer may be for, the company has no
+   * sheet here: nothing is begun, no row is made and no cookie is set; its one line, and the
+   * answer of a path that does not exist. Otherwise a try is begun for the page at `landing`
+   * (`AuthChallenges.mintProviderSheet`), its token is set as the try's cookie, and the start
+   * answers what the sheet is asked with: the try's nonce and, where this site's own client at
+   * the company is one of the ids the sheet's answer may be for, that client's id.
+   */
+  private async sheetBegun(
+    here: SignInProviderHere,
+    landing: unknown
+  ): Promise<ProviderSignInBegun | typeof ProviderSignIn.NOT_THERE> {
+    if (!here.sheet) {
+      this.refused(ProviderSignIn.REFUSALS.noSheet, { provider: here.key });
+      return ProviderSignIn.NOT_THERE;
+    }
+
+    const attempt = await this.challenges.mintProviderSheet(here.key, ProviderSignIn.landingOf(landing));
+    this.cookie(ProviderSignIn.TRY_COOKIE, routes.providerSignIn.path, {
+      value: attempt.token,
+      expiresAt: attempt.expiresAt,
+    });
+    const { clientId } = here.client;
+    return {
+      sheet: { nonce: attempt.nonce, ...(here.sheet.audiences.includes(clientId) ? { clientId } : {}) },
     };
   }
 
@@ -568,6 +654,79 @@ export class ProviderSignIn {
       provider: kept.provider,
       proved: ProviderSignIn.provedIn(kept),
       arrival: { at: 'create' },
+    });
+  }
+
+  /**
+   * THE FOURTH BODY: the signed answer of a sheet of the device's own, which the page hands on once
+   * the sheet has answered. It is the finish of a try that began through a sheet. In this order:
+   * - the try's token is read from its cookie, and that cookie is cleared with the request that
+   *   presents it, whatever follows;
+   * - the request is counted against the client, as every request here is;
+   * - where the product hands a sheet for no company, the body is answered as a path that does not
+   *   exist, with nothing claimed;
+   * - the try is claimed by its token alone, once, before anything of the answer is read: an
+   *   answer that then fails has spent its try. A claim that takes nothing is a try that did not
+   *   finish;
+   * - a browser that is already signed in stays the person it was: nothing is decided for it;
+   * - the company is the one the try's row names, never one the body names. Where it has no sheet
+   *   here any more, the body is answered as a path that does not exist;
+   * - the signed answer is a text of at most `CODE_MAX_LENGTH` characters. A longer one, like one
+   *   that is no text, is read as nothing, and the try did not finish;
+   * - the answer is checked by the one importer, with that company's description, for the ids and
+   *   the parties the product handed for its sheet, and against the nonce of the claimed row;
+   * - the person's name is read from the body only where the company's description says a name
+   *   may come beside its answer (`nameHanded`);
+   * - what the answer proved goes to the one place that follows a proof (`completed`), with the
+   *   page the try began on as its own row keeps it, never one the body names.
+   */
+  private async sheetAnswered(
+    body: Record<string, unknown>
+  ): Promise<ProviderSignInFinished | typeof ProviderSignIn.NOT_THERE> {
+    const token = this.request.cookies?.[ProviderSignIn.TRY_COOKIE];
+    this.cookie(ProviderSignIn.TRY_COOKIE, routes.providerSignIn.path);
+    if (await this.throttled()) {
+      return { error: SignInThrottle.ANSWER };
+    }
+    if ((await this.methods.providersWithSheet()).length === 0) {
+      this.refused(ProviderSignIn.REFUSALS.noSheet);
+      return ProviderSignIn.NOT_THERE;
+    }
+
+    const claimed = await this.challenges.claimProviderSheet(token);
+    if (!claimed) {
+      this.refused(ProviderSignIn.REFUSALS.noSheetTry);
+      return { ending: 'did-not-finish' };
+    }
+    if (UserAuth.isLoggedIn()) {
+      return {};
+    }
+
+    const provider = claimed.provider;
+    const here = await this.methods.provider(provider);
+    if (!here?.sheet) {
+      this.refused(ProviderSignIn.REFUSALS.noSheet, { provider });
+      return ProviderSignIn.NOT_THERE;
+    }
+
+    const signedAnswer = ProviderSignIn.text(body.sheetAnswer, ProviderSignIn.CODE_MAX_LENGTH);
+    if (signedAnswer === undefined) {
+      this.refused(ProviderSignIn.REFUSALS.noSignedAnswer, { provider });
+      return { ending: 'did-not-finish', provider };
+    }
+
+    const description = ProviderSignIn.descriptionOf(here);
+    const verdict = await new IdTokenVerifier().checkHanded(description, here.sheet, signedAnswer, claimed.nonce);
+    if (!verdict.verified) {
+      this.refused(verdict.reason, { provider });
+      return { ending: 'did-not-finish', provider };
+    }
+
+    const name = ProviderSignIn.nameHanded(description, body.name);
+    return await this.completed({
+      provider,
+      proved: name === undefined ? verdict.proven : { ...verdict.proven, name },
+      arrival: { at: 'finish', landing: claimed.landing },
     });
   }
 
@@ -1159,6 +1318,24 @@ export class ProviderSignIn {
     return (await this.methods.providerKeys()).length > 0;
   }
 
+  /**
+   * Send what a start or a finish resolved to. `NOT_THERE` is sent as the answer of a path that
+   * does not exist: what a body is answered that asks for a road the product did not hand.
+   */
+  private sent(answered: ProviderSignInBegun | ProviderSignInFinished | typeof ProviderSignIn.NOT_THERE): void {
+    if (answered === ProviderSignIn.NOT_THERE) {
+      this.notThere();
+      return;
+    }
+
+    this.response.send(answered);
+  }
+
+  /** The answer of a path that does not exist: 404, with no body. */
+  private notThere(): void {
+    this.response.status(404).send();
+  }
+
   /** Count this request against the client; resolves to whether it is over the window, with its line written. */
   private async throttled(): Promise<boolean> {
     if (!(await signInThrottle.admit(this.ip()))) {
@@ -1346,6 +1523,22 @@ export class ProviderSignIn {
       .map((part) => ProviderSignIn.namePart(part))
       .filter((part): part is string => part !== undefined);
     return parts.length > 0 ? parts.join(' ') : undefined;
+  }
+
+  /**
+   * The person's name as a page handed it beside a sheet's signed answer, or undefined where none
+   * is read. It is read only for a company whose description says a name may come beside its
+   * answer, from the body's one member for it, where that member holds the name's two parts
+   * (`first`, `last`): the name is made of them as it is of any two parts that were sent
+   * (`nameOf`). Nothing else of the member is read, and a member of any other shape is no name.
+   */
+  private static nameHanded(description: SignInProvider, handed: unknown): string | undefined {
+    if (description.nameBesideAnswer === undefined || typeof handed !== 'object' || handed === null) {
+      return undefined;
+    }
+
+    const { first, last } = handed as { first?: unknown; last?: unknown };
+    return ProviderSignIn.nameOf([first, last]);
   }
 
   /**
