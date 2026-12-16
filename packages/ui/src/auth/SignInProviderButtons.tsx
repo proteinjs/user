@@ -1,6 +1,6 @@
 import React, { ComponentType, useEffect, useRef, useState } from 'react';
 import { Box, Typography } from '@mui/material';
-import { PasskeyCeremonies, SIGN_IN_PROVIDER_KEYS, SignInProviderKey } from '@proteinjs/user';
+import { DEVICE_UNLOCK_WORDS, PasskeyCeremonies, SIGN_IN_PROVIDER_KEYS, SignInProviderKey } from '@proteinjs/user';
 import { AuthButton, AuthButtonColors } from './AuthButton';
 import { AuthPageProducts } from './AuthPageProduct';
 import { PasskeyLoginAttempt } from './PasskeyLoginAttempt';
@@ -15,7 +15,7 @@ import { SignInPageFacts } from './SignInPageFacts';
 const WORDS: { or: string; company: Record<SignInProviderKey, string>; passkey: string } = {
   or: 'or',
   company: { google: 'Continue with Google', microsoft: 'Sign in with Microsoft' },
-  passkey: 'Use face, fingerprint, or PIN',
+  passkey: DEVICE_UNLOCK_WORDS,
 };
 
 /**
