@@ -16,14 +16,25 @@ export type CompanyIdentity = Pick<LinkedIdentity, 'provider' | 'subject'>;
  * reaches an account, this one or another, writes nothing, and the id reaches the account it did.
  * An account may hold several ties, two ids at one company among them.
  *
- * AN ACCOUNT'S TIES ARE REMOVED TOGETHER (`removeAllOf`), by the account alone, in ONE place
- * (`ofAccount`): every id that reached the account reaches none after, and may be tied again.
+ * AN ACCOUNT'S TIES ARE READ AND REMOVED TOGETHER, by the account alone, in ONE place
+ * (`ofAccount`): the companies it is tied to (`providersOf`), which says nothing of an id; and the
+ * removal (`removeAllOf`), after which every id that reached the account reaches none, and may be
+ * tied again.
  */
 export class LinkedIdentities {
   /** The id of the account that `identity` reaches, or undefined when it reaches none. */
   async accountOf(identity: CompanyIdentity): Promise<string | undefined> {
     const ties = await getDbAsSystem().query(tables.LinkedIdentity, this.ofIdentity(identity));
     return ties[0]?.scope;
+  }
+
+  /**
+   * The companies the account `userId` is tied to, each by its key and once, however many ids it
+   * holds there; none where the account holds no tie. No id at a company is answered.
+   */
+  async providersOf(userId: string): Promise<string[]> {
+    const ties = await getDbAsSystem().query(tables.LinkedIdentity, this.ofAccount(userId));
+    return Array.from(new Set(ties.map((tie) => tie.provider)));
   }
 
   /**
@@ -69,12 +80,13 @@ export class LinkedIdentities {
   }
 
   /**
-   * The rows of ONE account: the condition the removal starts from. An account id that is not a
-   * text, or is an empty one, is refused before it becomes a filter, as `named` refuses an id.
+   * The rows of ONE account: the condition a read of an account's ties and their removal start
+   * from. An account id that is not a text, or is an empty one, is refused before it becomes a
+   * filter, as `named` refuses an id.
    */
   private ofAccount(userId: string) {
     if (typeof userId !== 'string' || userId.length === 0) {
-      throw new Error('A removal of ties names the account it is for: no account id was given');
+      throw new Error('A read or a removal of ties names the account it is for: no account id was given');
     }
 
     return new QueryBuilderFactory()

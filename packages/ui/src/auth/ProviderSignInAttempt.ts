@@ -1,5 +1,5 @@
 import { PROVIDER_RETURN_MARK } from '@proteinjs/user';
-import type { ProviderSignInEnding, SignInProviderKey } from '@proteinjs/user';
+import type { ProviderConfirmedAct, ProviderSignInEnding, SignInProviderKey } from '@proteinjs/user';
 import { AuthApi, ProviderSignInFinish } from './AuthApi';
 import { SignInEndings } from './SignInEndings';
 
@@ -19,12 +19,16 @@ export type ProviderSignInStart =
  * - `open`: the session is open, and the page loads its landing anew;
  * - `kept`: no session, and a log-in that follows on this page can join the sign-in to the account
  *   it opens: `line` names the company, for the page's message place;
- * - `ended`: no session: `sentence` is the one sentence for the page's message place, and there is
- *   none where the person declined on the company's own page.
+ * - `confirmed`: the sign-in was to confirm an act of the signed-in person, and did: `confirmation`
+ *   is the one value the page hands on with that act, at once, and keeps nowhere;
+ * - `ended`: no session and no confirmation: `sentence` is the one sentence for the page's message
+ *   place, and there is none where the person declined on the company's own page, and none where
+ *   the browser did not come back from a company at all.
  */
 export type ProviderSignInReturn =
   | { status: 'open' }
   | { status: 'kept'; line: string }
+  | { status: 'confirmed'; provider: SignInProviderKey; confirmation: string }
   | { status: 'ended'; sentence?: string };
 
 /**
@@ -55,6 +59,12 @@ export type ProviderSignInReturn =
  * that carries the email address the company shared is one, and the line names that address. The
  * door carries no address the company does not prove, so the one ending of such an address is one
  * by its name, and its line names the company alone.
+ *
+ * A SIGN-IN THAT IS TO CONFIRM AN ACT of the signed-in person is the same two halves. Its start
+ * names the act (`begin`, with `act`), from a product's own page, and the company sends the
+ * browser back to that page. Its finish answers the confirmation the sign-in earned (`confirmed`),
+ * which the page hands on with the act itself, or how it ended: a return as another account of the
+ * company has a sentence of its own (`SignInEndings`).
  */
 export class ProviderSignInAttempt {
   /** The name of a sign-in whose company shared an email address it does not prove, as the door spells it. */
@@ -72,11 +82,15 @@ export class ProviderSignInAttempt {
     return ProviderSignInAttempt.partsOf(search).some(ProviderSignInAttempt.isTheMark);
   }
 
-  /** Begin a sign-in with the company `provider` names, from the page the browser stands on, and resolve to what the start came to. */
-  async begin(provider: SignInProviderKey): Promise<ProviderSignInStart> {
+  /**
+   * Begin a sign-in with the company `provider` names, from the page the browser stands on, and
+   * resolve to what the start came to. With `act`, the sign-in is to confirm that act of the
+   * signed-in person; with none it is to log a person in.
+   */
+  async begin(provider: SignInProviderKey, act?: ProviderConfirmedAct): Promise<ProviderSignInStart> {
     try {
       const { pathname, search, hash } = window.location;
-      const begun = await this.api.beginProviderSignIn(provider, `${pathname}${search}${hash}`);
+      const begun = await this.api.beginProviderSignIn(provider, `${pathname}${search}${hash}`, act);
       return begun.status === 'neither' ? this.endedOn(begun.line) : begun;
     } catch (error: unknown) {
       return this.endedOnAFailure(error);
@@ -92,8 +106,8 @@ export class ProviderSignInAttempt {
         return { status: 'ended' };
       }
       const finished = await this.api.finishProviderSignIn();
-      if (finished.status === 'open') {
-        return { status: 'open' };
+      if (finished.status === 'open' || finished.status === 'confirmed') {
+        return finished;
       }
 
       return finished.status === 'ended' ? this.endedBy(finished) : this.endedOn(finished.line);

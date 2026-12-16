@@ -18,6 +18,7 @@ import { AuthChallenges } from '../src/authentication/passkeys/AuthChallenges';
 import { WebAuthnVerifier } from '../src/authentication/passkeys/WebAuthnVerifier';
 import { IdTokenVerifier } from '../src/authentication/providers/IdTokenVerifier';
 import { KeptForLogIn } from '../src/authentication/providers/KeptForLogIn';
+import { LinkedIdentities } from '../src/authentication/providers/LinkedIdentities';
 import { SignInAddedEmails } from '../src/emails/SignInAddedEmails';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { PasswordResetToken } from '../src/authentication/PasswordResetToken';
@@ -27,10 +28,11 @@ import { executePasswordReset } from '../src/routes/executePasswordReset';
 import { initiatePasswordReset } from '../src/routes/initiatePasswordReset';
 import { login } from '../src/routes/login';
 import { passkeyLogin } from '../src/routes/passkeyLogin';
-import { providerCallbackByQuery } from '../src/routes/providerCallback';
+import { providerCallback, providerCallbackByQuery } from '../src/routes/providerCallback';
 import { providerSignIn } from '../src/routes/providerSignIn';
 import { validateResetPasswordToken } from '../src/routes/validateResetPasswordToken';
 import { signup } from '../src/routes/signup';
+import { AccountDeletion } from '../src/services/AccountDeletion';
 import { MachineCredentials } from '../src/services/MachineCredentials';
 import { Passkeys } from '../src/services/Passkeys';
 import { Signup } from '../src/services/Signup';
@@ -61,6 +63,10 @@ const testEnv = new UserServerTestEnvironment();
  * - a log-in by a passkey alone: a refused try, before and after its answer verified;
  * - a sign-in at a company: a try that reached an account and was refused, one that reached none,
  *   a company's error, a start and an answer with no try, and a failure inside the callback;
+ * - a sign-in at a company that is to confirm an act of a signed-in person: a start that is not
+ *   begun, a finish that hands nothing, a company that did not take its tokens back, and a
+ *   confirmation that is not taken; the same capture holds nothing of the confirmation, of a token
+ *   of the company's or of what this site's client proved itself with;
  * - what a sign-in at a company kept for one log-in, at that log-in: tied, and tied to nothing; the
  *   same capture holds no id at a company and nothing of the cookie's value either;
  * - a password handed as the confirmation of an add or a removal of a passkey: the same capture
@@ -676,6 +682,152 @@ describe('no e-mail address reaches the server log', () => {
         log.expectFreeOf(value);
       }
     } finally {
+      PlayedSignInCompany.stop();
+      objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [];
+    }
+  });
+
+  it(`a sign-in that is to confirm an act: each start that is not begun and each finish that hands nothing is one "Sign-in refused" line with a reason of the route's own, naming the company by its key once it is known and the account by its digest once one is known; a company that did not take its tokens back is one error line of the same kind; a confirmation that is not taken is one line of its owner's; and no line carries an address, an id at the company, a value of the try, the confirmation, what this site's client proved itself with, or a token of the company's`, async () => {
+    const apple = new PlayedSignInCompany('apple');
+    await PlayedSignInCompany.play(apple);
+    apple.confirmsDeletion = true;
+    objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [PlayedSignInCompany.on(apple)];
+    const person = async (email: string) =>
+      await getDbAsSystem().insert(tables.User, {
+        name: 'Company Confirms',
+        email,
+        password: sha256Hex('correct-password'),
+        emailVerified: true,
+        roles: [],
+      });
+    const tied = await person('logs-confirm-tied@field.example');
+    const untied = await person('logs-confirm-untied@field.example');
+    const sub = 'logs-confirm-person-1';
+    expect(await new LinkedIdentities().tie(tied.id, { provider: 'apple', subject: sub })).toBe(true);
+    const plain = (text: string) => text.replace(new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g'), '');
+    const nobody = () => testEnv.actAs(guestUser as never);
+    /** Every value of a try that a browser, a company or a row holds, and every confirmation: none of them may reach a line. */
+    const values: string[] = [];
+    // One browser at the routes: its cookies ride each request and follow what each response sets and clears.
+    const jar: Record<string, string> = {};
+    /** One request at a route: its body as JSON, or, with `asForm`, as the posted form a company's own page sends. */
+    const ask = async (
+      route: { onRequest: (request: never, response: never) => Promise<void> },
+      body: Record<string, unknown>,
+      asForm = false
+    ): Promise<any> => {
+      let sent: any;
+      const response: any = {
+        status: () => response,
+        set: () => response,
+        end: () => undefined,
+        send: (answer: unknown) => {
+          sent = answer;
+        },
+        cookie: (name: string, value: string) => {
+          jar[name] = value;
+          values.push(value);
+        },
+        clearCookie: (name: string) => {
+          delete jar[name];
+        },
+      };
+      const length = Buffer.byteLength(new URLSearchParams(body as Record<string, string>).toString());
+      const { request } = await createPassportRequest({
+        body,
+        query: {},
+        headers: asForm
+          ? { 'content-type': 'application/x-www-form-urlencoded', 'content-length': String(length) }
+          : {},
+        cookies: { ...jar },
+        socket: { remoteAddress: '198.18.20.4' },
+        app: { get: () => false },
+      });
+      await route.onRequest(request as never, response as never);
+      return sent;
+    };
+    const start = { provider: 'apple', landing: PlayedSignInCompany.ACT_PAGE, act: 'delete' };
+    /**
+     * One try that is to confirm the deletion of the tied account, from its start to its finish:
+     * begun by that account, the company's answer for `claims` carried back with no session, and
+     * finished with `finishedBy` signed in.
+     */
+    const tried = async (claims: Record<string, unknown>, finishedBy = tied) => {
+      testEnv.actAs(tied);
+      const begun = await ask(providerSignIn, start);
+      const answer = await apple.sendsBack(begun.address, claims);
+      values.push(answer.state, answer.code, String(new URL(begun.address).searchParams.get('nonce')));
+      nobody();
+      await ask(providerCallback, answer, true);
+      testEnv.actAs(finishedBy);
+      return await ask(providerSignIn, {});
+    };
+    /** Time for a line that follows an answer of the company's to be written. */
+    const aMoment = async () => await new Promise((resolve) => setTimeout(resolve, 100));
+
+    try {
+      const log = await LogCapture.during(async () => {
+        // A start with nobody signed in, and one by an account that may not give the company.
+        nobody();
+        expect(await ask(providerSignIn, start)).toEqual({ ending: 'did-not-finish' });
+        testEnv.actAs(untied);
+        expect(await ask(providerSignIn, start)).toEqual({ ending: 'did-not-finish' });
+        // A return as another account of the company, which shares the tied account's own address.
+        expect(await tried(apple.person('logs-confirm-person-other', { email: tied.email, proven: true }))).toEqual({
+          ending: 'other-account',
+          provider: 'apple',
+        });
+        // A finish by another account than the one that began the try.
+        expect(await tried(apple.person(sub), untied)).toEqual({ ending: 'did-not-finish', provider: 'apple' });
+        // The company does not take its tokens back, and the confirmation is handed all the same.
+        apple.takesTokensBackAs(
+          async () => new Response(JSON.stringify({ error: 'invalid_request' }), { status: 400 })
+        );
+        const confirmed = await tried(apple.person(sub));
+        expect(Object.keys(confirmed).sort()).toEqual(['confirmation', 'provider']);
+        values.push(confirmed.confirmation);
+        await aMoment();
+        // The confirmation deletes the account; presented again, it is not taken.
+        const confirmation = { providerConfirmation: confirmed.confirmation };
+        await new AccountDeletion().requestDeletion(confirmation);
+        await expect(new AccountDeletion().requestDeletion(confirmation)).rejects.toThrow();
+      });
+
+      const refusals = log.linesContaining('Sign-in refused').lines.map(plain);
+      expect(refusals).toHaveLength(4);
+      expect(refusals.every((line) => /reason: '[^']+'/.test(line))).toBe(true);
+      // The company's key stands on every line but the first, whose start named no account to ask the owner for.
+      expect(refusals.map((line) => line.includes("provider: 'apple'"))).toEqual([false, true, true, true]);
+      // The account's digest stands where the account that is signed in is the one the line is about.
+      expect(refusals[0]).not.toContain('account:');
+      expect(refusals[1]).toContain(digests.account(untied.email));
+      expect(refusals[2]).toContain(digests.account(tied.email));
+      expect(refusals[3]).not.toContain('account:');
+      const failures = log.linesContaining('Sign-in failed').lines.map(plain);
+      expect(failures).toHaveLength(1);
+      expect(failures[0]).toContain("provider: 'apple'");
+      expect(failures[0]).toMatch(/reason: '[^']+'/);
+      const notTaken = log.linesContaining('Passkey confirmation refused').lines.map(plain);
+      expect(notTaken).toHaveLength(1);
+      expect(notTaken[0]).toContain(digests.account(tied.email));
+      expect(notTaken[0]).toMatch(/reason: '[^']+'/);
+
+      expect(log.addresses).toEqual([]);
+      expect(log.text).not.toContain('logs-confirm-person');
+      // Three tries were exchanged, and the company was asked to take its tokens back after the
+      // two whose answer named the tied account's own tie.
+      const tokens = [
+        ...apple.handedBack.map((handed) => handed.accessToken),
+        ...apple.handedBack.map((handed) => handed.refreshToken),
+      ];
+      const secrets = [...apple.exchanges, ...apple.takeBacks].map((form) => form.client_secret);
+      expect([tokens.length, secrets.length, apple.takeBacks.length]).toEqual([6, 5, 2]);
+      expect(values.length).toBeGreaterThan(15);
+      for (const value of [...values, ...tokens, ...secrets]) {
+        log.expectFreeOf(value);
+      }
+    } finally {
+      nobody();
       PlayedSignInCompany.stop();
       objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [];
     }

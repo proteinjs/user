@@ -420,13 +420,14 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
 
     /**
      * What the list says of the proofs of a person who need not use a passkey and holds none: the
-     * password for an add, a removal and a deletion, and nothing for a reset.
+     * password for an add, a removal and a deletion, and nothing for a reset. No company for any
+     * act: none is on here.
      */
     const PASSWORD_ALONE = {
-      add: { passkey: false, password: true },
-      remove: { passkey: false, password: true },
-      reset: { passkey: false, password: false },
-      delete: { passkey: false, password: true },
+      add: { passkey: false, password: true, providers: [] },
+      remove: { passkey: false, password: true, providers: [] },
+      reset: { passkey: false, password: false, providers: [] },
+      delete: { passkey: false, password: true, providers: [] },
     };
 
     /** Run `act` with the clock every challenge and passkey row is read and stamped by set to `now`. */
@@ -851,7 +852,8 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
         ];
         for (const purpose of purposes) {
           const named = { ...expected, password: expected.password && purpose.act !== 'reset' };
-          expect({ [purpose.act]: proofs[purpose.act] }).toEqual({ [purpose.act]: named });
+          // No company is on here, so the list names none beside the two.
+          expect({ [purpose.act]: proofs[purpose.act] }).toEqual({ [purpose.act]: { ...named, providers: [] } });
           expect({ [purpose.act]: await taken(user, purpose, held) }).toEqual({ [purpose.act]: named });
         }
       };

@@ -26,13 +26,15 @@ export type SignInProviderClient =
   | { clientId: string; signingKey: SignInProviderSigningKey };
 
 /**
- * The three addresses a sign-in at a company is made at: where the browser is sent, where the code
- * is exchanged, and where the keys are read.
+ * The addresses a sign-in at a company is made at: where the browser is sent, where the code is
+ * exchanged, and where the keys are read; and, where the one that plays the company has it, a
+ * fourth, where the company takes its tokens back.
  */
 export type SignInProviderAddresses = {
   authorization: string;
   token: string;
   keys: string;
+  revocation?: string;
 };
 
 /** What a product hands for one company that is on. */
@@ -44,12 +46,21 @@ export type EnabledSignInProvider = {
   client: SignInProviderClient;
   /**
    * Only for a development provider, one that plays the company on the machine the server runs on:
-   * its three addresses, used in place of the company's own. They are taken only where each of the
-   * three is http or https on a loopback host (localhost, 127.0.0.1, [::1]). A set that holds any
-   * other address is not taken, and the company is then not on here. Nothing else of a company is
-   * handed: its issuer and its rules are the library's own.
+   * its three addresses, used in place of the company's own, and its fourth where it has one. They
+   * are taken only where each one handed is http or https on a loopback host (localhost,
+   * 127.0.0.1, [::1]). A set that holds any other address is not taken, and the company is then
+   * not on here. The company is called at exactly the addresses handed: with no fourth handed, it
+   * is called at no fourth. Nothing else of a company is handed: its issuer and its rules are the
+   * library's own.
    */
   addresses?: SignInProviderAddresses;
+  /**
+   * Whether a sign-in with this company may confirm the deletion of an account that is joined to
+   * it. A product that does not answer has it off. It is taken as on only for a company whose own
+   * description names where it takes its tokens back, so that the company can be told the account
+   * is going.
+   */
+  confirmsDeletion?: boolean;
 };
 
 /** A product's answer to which companies a person can sign in with in this deployment. */
@@ -63,6 +74,16 @@ export type EnabledSignInProviders = {
   siteAddress: string;
   /** The companies that are on, each by its key. A company that is left out is off. */
   providers: Partial<Record<SignInProviderKey, EnabledSignInProvider>>;
+  /**
+   * The page of this site on which a signed-in person finishes an act that a sign-in with a
+   * company confirms: its path alone (`/account`), with no query and no fragment. A sign-in begun
+   * on that page to confirm an act returns to it, with whatever query and fragment the page's
+   * address held. It is the product's own, declared and never read from a request. It stands in a
+   * closed list beside the log-in page: only a landing whose path is this very path is kept for
+   * such a sign-in, so a product that names none, or anything that is not such a path, has no such
+   * page, and such a sign-in then returns to the log-in page.
+   */
+  actReturnPage?: string;
 };
 
 /** What a sign-in at one company is made with here: its key, and what the product handed for it. */
@@ -73,6 +94,13 @@ export type SignInProviderHere = {
   addresses?: SignInProviderAddresses;
   /** This site's own origin, from the address the product declared (scheme, host, port; no trailing slash). */
   siteOrigin: string;
+  /**
+   * Present, and true, only where a sign-in with this company may confirm the deletion of an
+   * account here, as the library takes the product's answer.
+   */
+  confirmsDeletion?: true;
+  /** Present only where the product named, as a text, the page a sign-in that confirms an act returns to. */
+  actReturnPage?: string;
 };
 
 /**
@@ -108,10 +136,12 @@ export interface EnabledSignInMethods extends Loadable {
  * The ways of signing in that are on in this deployment: the registered answer, read in ONE place.
  * With no registration nothing is on.
  *
- * Which companies are on is read through two narrow readers over the one answer: the keys alone
- * (`providerKeys`), which is all a page is told, and what a sign-in at one company is made with
- * (`provider`), which is asked where such a sign-in is made and nowhere else. So what writes a
- * page never holds a client's secret or its signing key.
+ * Which companies are on is read through narrow readers over the one answer: the keys alone
+ * (`providerKeys`), which is all a page is told; the keys of the companies whose sign-in may
+ * confirm a deletion here (`providersConfirmingDeletion`), which is all the confirmations' owner
+ * is told; and what a sign-in at one company is made with (`provider`), which is asked where such
+ * a sign-in is made and nowhere else. So what writes a page never holds a client's secret or its
+ * signing key.
  */
 export class SignInMethods {
   /** The hosts that are this machine itself, as an address names them. */
@@ -138,6 +168,16 @@ export class SignInMethods {
   }
 
   /**
+   * The keys of the companies whose sign-in may confirm the deletion of an account here, in the
+   * library's order: a company that is on, that the product says confirms a deletion here, and
+   * whose own description names where it takes its tokens back. None where the product does not
+   * answer for any.
+   */
+  async providersConfirmingDeletion(): Promise<SignInProviderKey[]> {
+    return (await this.providersOn()).filter((provider) => provider.confirmsDeletion).map((provider) => provider.key);
+  }
+
+  /**
    * What a sign-in at the company `key` names is made with here, or undefined where that company is
    * not on. `key` may be any value: whatever is not the key of a company that is on answers undefined.
    */
@@ -150,7 +190,11 @@ export class SignInMethods {
    * - only a company the library knows, in the library's order;
    * - no company where this site's own address is not taken (`siteOrigin`);
    * - not a company whose handed addresses are not all taken (`allOnLoopback`);
-   * - not a company whose handed client is of a kind the company does not take (`ofAKindTaken`).
+   * - not a company whose handed client is of a kind the company does not take (`ofAKindTaken`);
+   * - a company confirms a deletion only where the product says so with the value true, and its
+   *   own description names where it takes its tokens back (`confirmsDeletion`);
+   * - the page a sign-in that confirms an act returns to, as the product named it, where it named
+   *   one as a text.
    */
   private async providersOn(): Promise<SignInProviderHere[]> {
     const registered = SignInMethods.registered();
@@ -160,6 +204,7 @@ export class SignInMethods {
       return [];
     }
 
+    const actReturnPage = typeof answered.actReturnPage === 'string' ? answered.actReturnPage : undefined;
     const on: SignInProviderHere[] = [];
     for (const key of SIGN_IN_PROVIDER_KEYS) {
       const handed = answered.providers[key];
@@ -175,6 +220,8 @@ export class SignInMethods {
         client: handed.client,
         ...(handed.addresses ? { addresses: handed.addresses } : {}),
         siteOrigin,
+        ...(SignInMethods.confirmsDeletion(key, handed) ? { confirmsDeletion: true } : {}),
+        ...(actReturnPage ? { actReturnPage } : {}),
       });
     }
     return on;
@@ -220,9 +267,25 @@ export class SignInMethods {
     return undefined;
   }
 
-  /** Whether each of the three addresses is http or https on a loopback host. */
+  /**
+   * Whether a sign-in with the company `key` may confirm the deletion of an account here: only
+   * where the product says so with the value true, and the company's own description names where
+   * it takes its tokens back.
+   */
+  private static confirmsDeletion(key: SignInProviderKey, handed: EnabledSignInProvider): boolean {
+    return handed.confirmsDeletion === true && SignInProviderDescriptions.of(key).endpoints.revocation !== undefined;
+  }
+
+  /**
+   * Whether each address handed is http or https on a loopback host: the three, and the fourth
+   * where one was handed. A fourth that is handed and is not such an address leaves the set untaken.
+   */
   private static allOnLoopback(addresses: SignInProviderAddresses): boolean {
-    return [addresses.authorization, addresses.token, addresses.keys].every((address) => {
+    const handed: unknown[] = [addresses.authorization, addresses.token, addresses.keys];
+    if (addresses.revocation !== undefined) {
+      handed.push(addresses.revocation);
+    }
+    return handed.every((address) => {
       const url = SignInMethods.parsed(address);
       return (
         !!url &&

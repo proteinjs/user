@@ -1,7 +1,10 @@
 import { createHash } from 'crypto';
 import type { SignInProviderClient, SignInProviderSigningKey } from '../EnabledSignInMethods';
 
-/** The three addresses a sign-in with a company runs on. */
+/**
+ * The addresses a sign-in with a company runs on: three for every company, and a fourth for a
+ * company that takes its tokens back.
+ */
 export type SignInProviderEndpoints = {
   /** Where a person's browser is sent, to prove who they are to the company. */
   authorization: string;
@@ -9,6 +12,12 @@ export type SignInProviderEndpoints = {
   token: string;
   /** Where the company publishes the keys it signs its answers with. */
   keys: string;
+  /**
+   * Where the company takes its tokens back, so that it can be told that an account joined to it
+   * is going. None for a company whose description names no such address: it is then called at
+   * none.
+   */
+  revocation?: string;
 };
 
 /** What a start hands a description for the company's address: this site's client there, and the try's own values. */
@@ -49,7 +58,8 @@ export type ProvenIdentity = {
  * signed answer is read. A description is data and rules and makes no call. Everything two
  * companies differ in stands in their descriptions and nowhere else, so what runs a sign-in holds
  * no company's name:
- * - its key, its three addresses, and the form its answer to a try comes back in;
+ * - its key, its three addresses, the address where it takes its tokens back if it has one, and
+ *   the form its answer to a try comes back in;
  * - what its address for a try asks: its scopes, whether it carries a code challenge, and the ask
  *   for its account chooser;
  * - whether this site's client may prove itself to it with a secret signed at each use, and for
@@ -61,6 +71,8 @@ export type ProvenIdentity = {
  * document on the day they were written; none is looked up while a sign-in runs. A product may
  * hand other addresses for a company (`at`), for a development provider that answers in the
  * company's place: the description at those addresses is the same company's, with every rule kept.
+ * It has exactly the addresses handed: where no fourth was handed it names none, whatever the
+ * company's own description names.
  */
 export abstract class SignInProvider {
   /** An email address is at most 254 characters long. */

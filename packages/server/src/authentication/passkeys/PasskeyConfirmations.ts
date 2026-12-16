@@ -1,15 +1,30 @@
+import { Moment } from 'moment';
 import { Logger } from '@proteinjs/logger';
 import { RequestDigests } from '@proteinjs/util-node';
-import { AccountProofs, PasskeyConfirmationPurpose, PasskeyConfirmationStep, User } from '@proteinjs/user';
+import {
+  AccountProofs,
+  PasskeyConfirmationPurpose,
+  PasskeyConfirmationStep,
+  SignInProviderKey,
+  User,
+} from '@proteinjs/user';
 import { SignInThrottle, signInThrottle } from '../../throttle/SignInThrottle';
+import { SignInMethods } from '../EnabledSignInMethods';
 import { PasswordHasher } from '../PasswordHasher';
 import { SecondFactorGate } from '../SecondFactorGate';
+import { LinkedIdentities } from '../providers/LinkedIdentities';
 import { AuthChallenges, SessionChallengeHolder } from './AuthChallenges';
 import { UserPasskeys } from './UserPasskeys';
 import { WebAuthnVerifier } from './WebAuthnVerifier';
 
 /** The account a confirmation is asked of: who its passkeys are read by, and what says whether its password is a proof. */
 type ConfirmingAccount = Pick<User, 'id' | 'email' | 'roles' | 'isLoadedFromSource' | 'password'>;
+
+/**
+ * What confirmed an act. A passkey and the password say nothing more of themselves. A sign-in
+ * with a company is named by the company's key (`provider`).
+ */
+export type ActConfirmedBy = { provider?: SignInProviderKey };
 
 /**
  * What a check of an account's password came to: it is the account's (`right`), it is not
@@ -23,13 +38,16 @@ export type PasswordVerdict = 'right' | 'wrong' | 'limit';
  * confirmation an act on an account's own sign-in asks before it runs: adding a passkey, removing
  * one, an admin's reset of another person's, and the deletion of the account. The proof is one of
  * the account's own passkeys or, for an account that need not use a passkey, before it adds a
- * passkey, removes one or deletes the account, the account's password. Which of the two it was
- * handed, and whether the account may give it, is said here and nowhere else.
+ * passkey, removes one or deletes the account, the account's password, or, before it deletes the
+ * account, a sign-in with a company the account is joined to. Which of them it was handed, and
+ * whether the account may give it, is said here and nowhere else.
  *
  * WHICH PROOFS AN ACCOUNT MAY GIVE FOR AN ACT is one answer (`proofs`). A signed-in page is
  * handed it for its own account (`PasskeysService.list`), and every refusal here asks it: a
- * confirmation that is not begun (`begin`) and a password that is not read (`confirms`). So what
- * a page offers and what is taken here cannot differ.
+ * confirmation that is not begun (`begin`), a password that is not read, and a company's
+ * confirmation that is not handed (`providerConfirmed`) or not taken (`confirmedBy`). What begins
+ * a sign-in that is to confirm an act asks it too. So what a page offers and what is taken here
+ * cannot differ.
  *
  * A confirmation is two calls. `begin` mints a challenge bound to the account, the session and
  * the act (`AuthChallenges.mintInSession`; for a removal or a reset the challenge also names the
@@ -62,6 +80,14 @@ export type PasswordVerdict = 'right' | 'wrong' | 'limit';
  * steps 2 and 3. It is the one act whose proof is the thing it replaces: it is asked of every
  * account that holds a password, an account that must use a passkey among them, and no passkey
  * confirms it.
+ *
+ * A SIGN-IN WITH A COMPANY is a proof in two calls of its own. Where such a sign-in, begun in the
+ * account's session to confirm an act, came back as the account's own tie, its finish asks here
+ * for the confirmation it earned (`providerConfirmed`): one value, bound to the account, the
+ * session and the act as a passkey's step is, which lapses when that sign-in would have. The page
+ * hands the value with the act itself, and `confirmedBy` claims it: once, and only where the
+ * account may still give that company for the act. A refusal is one line naming the account by
+ * digest, the act and a fixed reason. No line carries the value.
  */
 export class PasskeyConfirmations {
   /**
@@ -73,13 +99,19 @@ export class PasskeyConfirmations {
 
   /** The acts the account's password is a proof of, for an account that may give it. */
   private static readonly PASSWORD_ACTS: readonly string[] = ['add', 'remove', 'delete'];
+  /** The one act a sign-in with a company is a proof of, for an account that may give it. */
+  private static readonly PROVIDER_ACT = 'delete';
   /** What a refusal's line names a change of the password by. */
   private static readonly PASSWORD_CHANGE = 'change-password';
+  /** Why a company's confirmation is not taken, where the account may not give that company for the act. */
+  private static readonly NOT_A_PROOF = 'the account may not give this company for the act';
 
   private readonly logger = new Logger({ name: 'PasskeyConfirmations' });
   private readonly challenges = new AuthChallenges();
   private readonly passkeys = new UserPasskeys();
   private readonly gate = new SecondFactorGate();
+  private readonly methods = new SignInMethods();
+  private readonly ties = new LinkedIdentities();
 
   /**
    * Begin a confirmation of `purpose` by `account`, in the session `sessionId`: resolves to the
@@ -106,11 +138,8 @@ export class PasskeyConfirmations {
 
   /**
    * Whether `confirmation`, as the client sent it, confirms `purpose` for `account` in the session
-   * `sessionId`. It is a passkey's (the step's token with the assertion that answered it: the
-   * challenge is spent by the asking, whatever the answer) or the account's password (an object
-   * that carries one). False is a confirmation that confirms nothing, and the caller answers the
-   * person. A password at the log-in's limit, and one that is not the account's, are refused
-   * here, thrown in the words the person is told.
+   * `sessionId` (`confirmedBy`, which says what it was). False is a confirmation that confirms
+   * nothing, and the caller answers the person.
    */
   async confirms(
     account: ConfirmingAccount,
@@ -118,8 +147,30 @@ export class PasskeyConfirmations {
     purpose: PasskeyConfirmationPurpose,
     confirmation: unknown
   ): Promise<boolean> {
+    return (await this.confirmedBy(account, sessionId, purpose, confirmation)) !== false;
+  }
+
+  /**
+   * What confirmed `purpose` for `account` in the session `sessionId`, where `confirmation`, as
+   * the client sent it, confirms it: THE ONE PLACE a proof is claimed. It is a passkey's (the
+   * step's token with the assertion that answered it: the challenge is spent by the asking,
+   * whatever the answer), the account's password (an object that carries one), or the
+   * confirmation a sign-in with a company earned (an object that carries its value, which is
+   * spent by the asking too). False is a confirmation that confirms nothing, and the caller
+   * answers the person. A password at the log-in's limit, and one that is not the account's, are
+   * refused here, thrown in the words the person is told.
+   */
+  async confirmedBy(
+    account: ConfirmingAccount,
+    sessionId: string,
+    purpose: PasskeyConfirmationPurpose,
+    confirmation: unknown
+  ): Promise<ActConfirmedBy | false> {
     if (PasskeyConfirmations.handsPassword(confirmation)) {
-      return await this.passwordConfirms(account, purpose, confirmation.password);
+      return (await this.passwordConfirms(account, purpose, confirmation.password)) ? {} : false;
+    }
+    if (PasskeyConfirmations.handsProviderConfirmation(confirmation)) {
+      return await this.providerConfirms(account, sessionId, purpose, confirmation.providerConfirmation);
     }
 
     const { token, assertion } = (confirmation ?? {}) as { token?: unknown; assertion?: unknown };
@@ -137,28 +188,54 @@ export class PasskeyConfirmations {
       return this.refused(account, purpose.act, asserted.refused);
     }
 
-    return true;
+    return {};
   }
 
   /**
    * Which proofs `account` may give for `act`: THE ONE ANSWER. A signed-in page is handed it for
-   * its own account (`PasskeysService.list`), and every refusal here asks it.
+   * its own account (`PasskeysService.list`), and every refusal here asks it. `act` is an act's
+   * name as its caller holds it: a name that is no act's has no password and no company.
    * - A passkey, where the account holds one.
    * - Its password, for an add, a removal and a deletion, where the account need not use a
    *   passkey (`SecondFactorGate.mustUse`) and holds a password.
+   * - A sign-in with a company, for a deletion alone, where the account need not use a passkey,
+   *   is tied to that company (`LinkedIdentities.providersOf`), and the company may confirm a
+   *   deletion here (`SignInMethods.providersConfirmingDeletion`: it is on, the product says so,
+   *   and its description names where it takes its tokens back).
    * `held` is how many passkeys the account has, where the caller has read them; they are counted
    * here otherwise.
    */
-  async proofs(
-    account: ConfirmingAccount,
-    act: PasskeyConfirmationPurpose['act'],
-    held?: number
-  ): Promise<AccountProofs> {
+  async proofs(account: ConfirmingAccount, act: string, held?: number): Promise<AccountProofs> {
     return {
       passkey: (held ?? (await this.passkeys.count(account.id))) > 0,
       password:
         PasskeyConfirmations.PASSWORD_ACTS.includes(act) && !this.gate.mustUse(account) && this.holdsPassword(account),
+      providers: await this.providersFor(account, act),
     };
+  }
+
+  /**
+   * The confirmation that a sign-in with the company `provider` earned `account` for `act`, in
+   * the session `sessionId`: asked for by the finish of such a sign-in, once it has held the
+   * sign-in to the account and the session that began it. It is minted for the same holder that
+   * `confirmedBy` claims it as, and lapses at `lapsesAt`, the moment that sign-in would have
+   * lapsed. Resolves to its value, for the page to hand on with the act; or to undefined, with
+   * nothing minted, where the account may not give that company for the act (`proofs`): the
+   * finish that asked writes that refusal's line.
+   */
+  async providerConfirmed(
+    account: ConfirmingAccount,
+    sessionId: string,
+    act: string,
+    provider: SignInProviderKey,
+    lapsesAt: Moment
+  ): Promise<string | undefined> {
+    if (!(await this.proofs(account, act)).providers.includes(provider)) {
+      return undefined;
+    }
+
+    const holder = this.holder(account, sessionId, { act } as PasskeyConfirmationPurpose);
+    return await this.challenges.mintProviderConfirmation(holder, provider, lapsesAt);
   }
 
   /**
@@ -200,6 +277,50 @@ export class PasskeyConfirmations {
     }
 
     return true;
+  }
+
+  /**
+   * Whether the confirmation a sign-in with a company earned, handed with the act, confirms
+   * `purpose`. `value` is whatever the client sent under that name, and it is spent by the asking,
+   * whatever the answer: claimed as the account's, in this session, for this act. It then confirms
+   * only where the account may still give the company it names for the act (`proofs`). Resolves
+   * to that company, or to false.
+   */
+  private async providerConfirms(
+    account: ConfirmingAccount,
+    sessionId: string,
+    purpose: PasskeyConfirmationPurpose,
+    value: unknown
+  ): Promise<ActConfirmedBy | false> {
+    const provider = await this.challenges.claimProviderConfirmation(value, this.holder(account, sessionId, purpose));
+    if (!provider) {
+      return this.refused(account, purpose.act, 'no open confirmation of this act in this session');
+    }
+    if (!(await this.proofs(account, purpose.act)).providers.includes(provider)) {
+      return this.refused(account, purpose.act, PasskeyConfirmations.NOT_A_PROOF);
+    }
+
+    return { provider };
+  }
+
+  /**
+   * The companies whose sign-in `account` may give as the proof of `act`: the part of `proofs`
+   * that names a company, in the library's order. None for any act but a deletion, and none for
+   * an account that must use a passkey. The account's ties are read only where a company may
+   * confirm a deletion here at all.
+   */
+  private async providersFor(account: ConfirmingAccount, act: string): Promise<SignInProviderKey[]> {
+    if (act !== PasskeyConfirmations.PROVIDER_ACT || this.gate.mustUse(account)) {
+      return [];
+    }
+
+    const here = await this.methods.providersConfirmingDeletion();
+    if (here.length === 0) {
+      return [];
+    }
+
+    const tiedTo = await this.ties.providersOf(account.id);
+    return here.filter((provider) => tiedTo.includes(provider));
   }
 
   /**
@@ -247,6 +368,11 @@ export class PasskeyConfirmations {
   /** Whether what the client sent is the account's password, an object that carries one, and not a passkey's confirmation. */
   private static handsPassword(confirmation: unknown): confirmation is { password: unknown } {
     return typeof confirmation === 'object' && confirmation !== null && 'password' in confirmation;
+  }
+
+  /** Whether what the client sent is the confirmation a sign-in with a company earned: an object that carries its value. */
+  private static handsProviderConfirmation(confirmation: unknown): confirmation is { providerConfirmation: unknown } {
+    return typeof confirmation === 'object' && confirmation !== null && 'providerConfirmation' in confirmation;
   }
 
   /** One line for a proof that proved nothing: the account by digest, the act, the reason. */

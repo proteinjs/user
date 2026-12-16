@@ -1,8 +1,10 @@
 import moment, { Moment } from 'moment';
 import { getDbAsSystem } from '@proteinjs/db';
 import { Logger } from '@proteinjs/logger';
+import { Session } from '@proteinjs/server-api';
 import {
   PROVIDER_RETURN_MARK,
+  ProviderConfirmedAct,
   ProviderSignInBegun,
   ProviderSignInEnding,
   ProviderSignInFinished,
@@ -20,7 +22,9 @@ import { SignInThrottle, signInThrottle } from '../../throttle/SignInThrottle';
 import { SignInMethods, SignInProviderHere } from '../EnabledSignInMethods';
 import { JsonBody } from '../JsonBody';
 import { SignInCompletion, UNABLE_TO_LOG_IN } from '../SignInCompletion';
-import { AnsweredProviderTry, AuthChallenges } from '../passkeys/AuthChallenges';
+import { SignedInAccount } from '../SignedInAccount';
+import { AnsweredProviderTry, AuthChallenges, ConfirmingTryRow, MintedProviderTry } from '../passkeys/AuthChallenges';
+import { PasskeyConfirmations } from '../passkeys/PasskeyConfirmations';
 import { AccountLinking, AccountLinkingEnding } from './AccountLinking';
 import { IdTokenVerifier, SignedAnswerRefusal } from './IdTokenVerifier';
 import { KeptForLogIn } from './KeptForLogIn';
@@ -99,6 +103,35 @@ type CompanyAnswer = { carried?: string; code?: string; error?: string; issuer?:
  * proves it. Nothing is kept where the company shared no address, where the account must use a
  * passkey, where the person declined, or where the try did not finish.
  *
+ * A SIGN-IN THAT IS TO CONFIRM AN ACT of a signed-in person runs on the same three requests, and
+ * logs nobody in. Its start carries a third member, `act`, and is answered only for a browser
+ * that is signed in, for the session's own account and never one the body names, and only where
+ * the confirmations' one owner says that account may give that company for that act
+ * (`PasskeyConfirmations.proofs`). A start that is not begun writes no row, sets no cookie and is
+ * answered the ending `did-not-finish`. The try's row names the account, the act and the session
+ * (`AuthChallenges.mintProviderTry`), and lives five minutes. Its landing may also be the one page
+ * the product names for such a try (`EnabledSignInProviders.actReturnPage`). The callback is the
+ * same callback: it reads no session and opens none. Each of the three requests is counted
+ * against the client as every request here is, and no session opens to forgive one.
+ *
+ * ITS FINISH IS A ROAD OF ITS OWN (`confirmed`), told from a log-in's by the try's row alone,
+ * never by anything of the request. It answers a confirmation only where the browser is signed
+ * in, the session's account is the row's, the session is the one the try was begun in, and the
+ * company's id for the person, as the answer proved it, is tied to that same account. The email
+ * the company shared is not read there. The confirmation is one value, minted by the
+ * confirmations' owner for the act (`PasskeyConfirmations.providerConfirmed`), answered in the
+ * body of this answer and nowhere else. An answer that names another account of the company ends
+ * by a name of its own, `other-account`; anything else that does not hold ends as a try that did
+ * not finish. This road never reaches the joining rules, the one end of a sign-in or the tie's
+ * writer, keeps nothing for a log-in, and leaves the session as it was.
+ *
+ * THE COMPANY IS TOLD THAT AN ACCOUNT IS GOING at the callback of a try that is to confirm the
+ * deletion of the account, and of no other try: only where the checked answer names the company's
+ * id that is tied to the try's own account, the company is asked to take back the tokens of that
+ * same exchange (`IdTokenVerifier.takeTokensBack`), at the address its description names for it.
+ * The callback does not wait for the company and reads nothing of what it answers: a company that
+ * was not told is one error line, and changes nothing a person meets.
+ *
  * WHERE NO COMPANY IS ON (`SignInMethods`: the product's registered answer) the start and the
  * finish answer 404, as a path that does not exist, and the callback sends the browser to the
  * log-in page with no mark, having read nothing.
@@ -157,6 +190,11 @@ export class ProviderSignIn {
     machineAccount: 'a machine account is not signed in by a company',
     refusedAtTheEnd: 'the account was not signed in',
     tieNotWritten: 'the tie could not be written',
+    notSignedIn: 'no account is signed in to confirm an act',
+    notAProof: 'the account may not give the company for the act',
+    otherSession: 'the try is not finished by the account and in the session that began it',
+    otherAccount: 'the answer names another account of the company',
+    notTold: 'the company could not be told that the account is going',
   } as const;
 
   /**
@@ -184,7 +222,11 @@ export class ProviderSignIn {
   ];
   /** The log-in page's own address: where a try returns to when nothing else may stand. */
   private static readonly LOG_IN_PAGE = `/${uiRoutes.auth.login}`;
-  /** The pages that finish a sign-in when a browser comes back to them: the only paths a landing may name. */
+  /**
+   * The pages that finish a sign-in when a browser comes back to them: the only paths a landing
+   * may name. For a try that is to confirm an act, the one page the product names for such a try
+   * stands beside them (`landingOf`).
+   */
   private static readonly RETURN_PAGES: readonly string[] = [ProviderSignIn.LOG_IN_PAGE];
   /** The endings at which what the company's answer proved is kept for one log-in. */
   private static readonly KEPT_FOR_LOG_IN_AT: readonly ProviderSignInEnding[] = [
@@ -197,12 +239,17 @@ export class ProviderSignIn {
   private static readonly CODE_MAX_LENGTH = 4_096;
   private static readonly ERROR_MAX_LENGTH = 64;
   private static readonly ISSUER_MAX_LENGTH = 255;
+  /** The most characters the name of an act may have, as a start hands it; a longer one is read as nothing. */
+  private static readonly ACT_MAX_LENGTH = 32;
+  /** The one act at whose confirmation the company is told that the account is going. */
+  private static readonly DELETION: ProviderConfirmedAct = 'delete';
 
   private readonly logger = new Logger({ name: 'providerSignIn' });
   private readonly digests = new RequestDigests();
   private readonly methods = new SignInMethods();
   private readonly challenges = new AuthChallenges();
   private readonly ties = new LinkedIdentities();
+  private readonly confirmations = new PasskeyConfirmations();
   private coarseIp?: string;
 
   constructor(
@@ -252,6 +299,10 @@ export class ProviderSignIn {
 
   /** The start: a try for the company the body names, its cookie, and the company's address for it. */
   private async start(body: Record<string, unknown>): Promise<ProviderSignInBegun> {
+    // A start that names an act is to confirm that act of a signed-in person: it logs nobody in.
+    if ('act' in body) {
+      return await this.startToConfirm(body);
+    }
     // A browser that is already signed in is handed no try, and its request is not counted: the
     // page loads its landing.
     if (UserAuth.isLoggedIn()) {
@@ -267,7 +318,49 @@ export class ProviderSignIn {
       return { error: UNABLE_TO_LOG_IN };
     }
 
-    const attempt = await this.challenges.mintProviderTry(here.key, ProviderSignIn.landingOf(body.landing));
+    return this.begun(here, await this.challenges.mintProviderTry(here.key, ProviderSignIn.landingOf(body.landing)));
+  }
+
+  /**
+   * The start of a try that is to confirm an act of the person signed in at this browser. It is
+   * counted against the client as every start is. It is begun only for an account that is signed
+   * in, the session's own and never one the body names, and only where the confirmations' one
+   * owner says that account may give the company for the act. A start that is not begun writes no
+   * row and sets no cookie: its one line, and the ending of a try that did not finish.
+   */
+  private async startToConfirm(body: Record<string, unknown>): Promise<ProviderSignInBegun> {
+    if (await this.throttled()) {
+      return { error: SignInThrottle.ANSWER };
+    }
+
+    const signedIn = await this.signedInHere();
+    if (!signedIn) {
+      this.refused(ProviderSignIn.REFUSALS.notSignedIn);
+      return { ending: 'did-not-finish' };
+    }
+
+    const { account, sessionId } = signedIn;
+    const here = await this.methods.provider(body.provider);
+    if (!here) {
+      this.refused(ProviderSignIn.REFUSALS.notOn, { account });
+      return { ending: 'did-not-finish' };
+    }
+
+    const act = ProviderSignIn.text(body.act, ProviderSignIn.ACT_MAX_LENGTH);
+    if (!act || !(await this.confirmations.proofs(account, act)).providers.includes(here.key)) {
+      this.refused(ProviderSignIn.REFUSALS.notAProof, { provider: here.key, account });
+      return { ending: 'did-not-finish' };
+    }
+
+    const landing = ProviderSignIn.landingOf(body.landing, here.actReturnPage);
+    return this.begun(
+      here,
+      await this.challenges.mintProviderTry(here.key, landing, { userId: account.id, sessionId, act })
+    );
+  }
+
+  /** A try that was begun: its token set as a cookie, and the company's address for it answered. */
+  private begun(here: SignInProviderHere, attempt: MintedProviderTry): ProviderSignInBegun {
     this.cookie(ProviderSignIn.TRY_COOKIE, routes.providerSignIn.path, {
       value: attempt.token,
       expiresAt: attempt.expiresAt,
@@ -295,13 +388,17 @@ export class ProviderSignIn {
     }
 
     const claimed = await this.challenges.claimProviderTry(second, token);
-    // A browser that is already signed in stays the person it was: nothing is decided for it.
-    if (UserAuth.isLoggedIn()) {
-      return {};
-    }
     if (!claimed) {
       this.refused(ProviderSignIn.REFUSALS.nothingToClaim);
       return { ending: 'did-not-finish' };
+    }
+    // A try that was to confirm an act goes a road of its own, told from any other by its row alone.
+    if (claimed.confirming) {
+      return await this.confirmed(claimed.provider, claimed.kept, claimed.confirming);
+    }
+    // A browser that is already signed in stays the person it was: nothing is decided for it.
+    if (UserAuth.isLoggedIn()) {
+      return {};
     }
 
     const kept = ProviderSignIn.keptIn(claimed.kept);
@@ -311,6 +408,62 @@ export class ProviderSignIn {
     }
 
     return await this.completed(claimed.provider, kept.proved);
+  }
+
+  /**
+   * WHAT FOLLOWS A PROOF THAT WAS TO CONFIRM AN ACT, IN ONE PLACE: `keptOfTheAnswer` is what the
+   * callback kept of the company's answer to a try that `began` says a signed-in person began. A
+   * confirmation is answered only where all of these hold, asked in this order:
+   * - the answer proved who the person is at the company;
+   * - an account is signed in at this browser, it is the account the try's row names, and its
+   *   session is the one the try was begun in;
+   * - the company's id for the person, as the answer proved it, is tied to that same account;
+   * - the confirmations' one owner hands the confirmation, which it does only where the account
+   *   may still give this company for the act.
+   * The email the company shared is not read. An answer that names another account of the company
+   * ends by its own name. Nothing here reaches the joining rules, the one end of a sign-in or the
+   * tie's writer, nothing is kept for a log-in, and the session is left as it was.
+   */
+  private async confirmed(
+    provider: SignInProviderKey,
+    keptOfTheAnswer: object | undefined,
+    began: ConfirmingTryRow
+  ): Promise<ProviderSignInFinished> {
+    const kept = ProviderSignIn.keptIn(keptOfTheAnswer);
+    if ('ending' in kept) {
+      // The callback wrote this try's line when it kept the name.
+      return { ending: kept.ending, provider };
+    }
+
+    const signedIn = await this.signedInHere();
+    if (
+      !signedIn ||
+      signedIn.account.id !== began.userId ||
+      !this.challenges.madeInSession(signedIn.sessionId, began.session)
+    ) {
+      this.refused(ProviderSignIn.REFUSALS.otherSession, { provider });
+      return { ending: 'did-not-finish', provider };
+    }
+
+    const { account, sessionId } = signedIn;
+    if ((await this.ties.accountOf({ provider, subject: kept.proved.personKey })) !== account.id) {
+      this.refused(ProviderSignIn.REFUSALS.otherAccount, { provider, account });
+      return { ending: 'other-account', provider };
+    }
+
+    const confirmation = await this.confirmations.providerConfirmed(
+      account,
+      sessionId,
+      began.act,
+      provider,
+      began.expiresAt
+    );
+    if (confirmation === undefined) {
+      this.refused(ProviderSignIn.REFUSALS.notAProof, { provider, account });
+      return { ending: 'did-not-finish', provider };
+    }
+
+    return { confirmation, provider };
   }
 
   /**
@@ -477,13 +630,57 @@ export class ProviderSignIn {
       return this.unfinished(ProviderSignIn.REFUSALS.noCode, { provider });
     }
 
-    const verdict = await new IdTokenVerifier().exchange(description, here.client, {
+    const confirmsADeletion = answered.confirming?.act === ProviderSignIn.DELETION;
+    const importer = new IdTokenVerifier();
+    const verdict = await importer.exchange(description, here.client, {
       code: answer.code,
       codeVerifier: answered.codeVerifier,
       nonce: answered.nonce,
       returnAddress: ProviderSignIn.returnAddressOf(here),
+      ...(confirmsADeletion ? { mayTakeTokensBack: true } : {}),
     });
-    return verdict.verified ? { proved: verdict.proven } : this.unfinished(verdict.reason, { provider });
+    if (!verdict.verified) {
+      return this.unfinished(verdict.reason, { provider });
+    }
+    if (answered.confirming && confirmsADeletion) {
+      await this.tellOfTheDeletion(importer, description, here, answered.confirming, verdict.proven);
+    }
+
+    return { proved: verdict.proven };
+  }
+
+  /**
+   * THE ONE STEP OF A TRY THAT IS TO CONFIRM A DELETION: the company is told that the account is
+   * going. Only where the company's id for the person, as the checked answer proved it, is tied to
+   * the account the try's row names: `importer`, which made this try's exchange, then asks the
+   * company to take back the tokens of that exchange. The row's account is all that is read of a
+   * person: no session. The asking is begun here and not waited for, and nothing the company
+   * answers is read. A company that was not told is one error line, with its key and a reason
+   * from a closed list. Nothing that happens here changes what the answer came to.
+   */
+  private async tellOfTheDeletion(
+    importer: IdTokenVerifier,
+    description: SignInProvider,
+    here: SignInProviderHere,
+    began: ConfirmingTryRow,
+    proved: ProvenIdentity
+  ): Promise<void> {
+    const provider = here.key;
+    const notTold = () => this.failed(ProviderSignIn.REFUSALS.notTold, { provider });
+    try {
+      if ((await this.ties.accountOf({ provider, subject: proved.personKey })) !== began.userId) {
+        return;
+      }
+    } catch {
+      notTold();
+      return;
+    }
+
+    void importer.takeTokensBack(description, here.client).then((why) => {
+      if (why) {
+        this.failed(why, { provider });
+      }
+    }, notTold);
   }
 
   /** A taken try whose answer proved nothing: its line, and the name it is kept under. */
@@ -590,13 +787,29 @@ export class ProviderSignIn {
   }
 
   /**
+   * The account signed in at this request, read fresh from its row, and the id of the session the
+   * request rides. Undefined where nobody is signed in, for a caller that has no account row, and
+   * for a request that rides no session.
+   */
+  private async signedInHere(): Promise<{ account: User; sessionId: string } | undefined> {
+    if (!UserAuth.isLoggedIn()) {
+      return undefined;
+    }
+
+    const account = await new SignedInAccount().account();
+    const sessionId = Session.getData()?.sessionId;
+    return account && typeof sessionId === 'string' && sessionId.length > 0 ? { account, sessionId } : undefined;
+  }
+
+  /**
    * The page a try returns to, as its row keeps it: the handed landing in the return rule's
    * resolved form, where it is a text of at most `LANDING_MAX_LENGTH` characters, the rule reads
-   * it as a path of this site, and that path is a page that finishes a sign-in. The log-in page
-   * for anything else. What the landing's fragment names is not judged here: the page judges it
-   * when it reads it.
+   * it as a path of this site, and that path is a page that finishes a sign-in. For a try that is
+   * to confirm an act, `actReturnPage` is such a page too: the one page the product names for it,
+   * where it names one. The log-in page for anything else. What the landing's fragment names is
+   * not judged here: the page judges it when it reads it.
    */
-  private static landingOf(handed: unknown): string {
+  private static landingOf(handed: unknown, actReturnPage?: string): string {
     if (typeof handed !== 'string' || handed.length > ProviderSignIn.LANDING_MAX_LENGTH) {
       return ProviderSignIn.LOG_IN_PAGE;
     }
@@ -607,7 +820,9 @@ export class ProviderSignIn {
     }
 
     const path = resolved.split(/[?#]/, 1)[0];
-    return ProviderSignIn.RETURN_PAGES.includes(path) ? resolved : ProviderSignIn.LOG_IN_PAGE;
+    const finishesIt =
+      ProviderSignIn.RETURN_PAGES.includes(path) || (actReturnPage !== undefined && path === actReturnPage);
+    return finishesIt ? resolved : ProviderSignIn.LOG_IN_PAGE;
   }
 
   /** `landing` with the mark of a return added to its query, and nothing else of it changed. */

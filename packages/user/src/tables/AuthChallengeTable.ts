@@ -4,7 +4,8 @@ import { Moment } from 'moment';
 /**
  * What a challenge is for: a passkey's registration, a passkey's sign-in assertion, a try at
  * signing in with a company, which is of one kind until the company's answer is taken and of the
- * other after, or what a company's answer proved of a person, kept for one log-in.
+ * other after, what a company's answer proved of a person, kept for one log-in, or the
+ * confirmation that a sign-in with a company earned a signed-in person for one act.
  */
 export const AUTH_CHALLENGE_KINDS = [
   'webauthn_register',
@@ -12,6 +13,7 @@ export const AUTH_CHALLENGE_KINDS = [
   'provider_sign_in',
   'provider_sign_in_answered',
   'kept_for_log_in',
+  'provider_confirmation',
 ] as const;
 export type AuthChallengeKind = (typeof AUTH_CHALLENGE_KINDS)[number];
 

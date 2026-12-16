@@ -318,13 +318,19 @@ describe('the fact written into the page for the sign-in pages', () => {
     expect(await factWritten()).toEqual({ signupOpen: true });
 
     // A development provider's addresses are taken only where each of the three is http or https on
-    // this machine; with any other among them, that company is not on.
+    // this machine, and the fourth where one is handed; with any other among them, that company
+    // is not on.
     const local = {
       authorization: 'http://localhost:4000/authorize',
       token: 'http://127.0.0.1:4000/token',
       keys: 'https://[::1]:4000/keys',
     };
     answers({ google: { ...google, addresses: local }, microsoft }, 'http://localhost:3000');
+    expect(await factWritten()).toEqual({ signupOpen: true, signInProviders: ['google', 'microsoft'] });
+    answers(
+      { google: { ...google, addresses: { ...local, revocation: 'http://localhost:4000/revoke' } }, microsoft },
+      'http://localhost:3000'
+    );
     expect(await factWritten()).toEqual({ signupOpen: true, signInProviders: ['google', 'microsoft'] });
     for (const elsewhere of [
       'https://provider.test/keys',
@@ -333,7 +339,7 @@ describe('the fact written into the page for the sign-in pages', () => {
       'ftp://localhost/keys',
       'not an address',
     ]) {
-      for (const which of ['authorization', 'token', 'keys'] as const) {
+      for (const which of ['authorization', 'token', 'keys', 'revocation'] as const) {
         const addresses = { ...local, [which]: elsewhere };
         answers({ google: { ...google, addresses }, microsoft }, 'http://localhost:3000');
         expect(await factWritten()).toEqual({ signupOpen: true, signInProviders: ['microsoft'] });

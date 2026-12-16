@@ -8,6 +8,10 @@ import {
   ManifestGrant,
   PasskeyConfirmation,
   PasswordConfirmation,
+  ProviderConfirmation,
+  SIGN_IN_PROVIDER_KEYS,
+  SIGN_IN_PROVIDER_NAMES,
+  SignInProviderKey,
   User,
   UserRepo,
   tables,
@@ -16,6 +20,8 @@ import { DefaultAdminCredentials } from '../authentication/DefaultAdminCredentia
 import { AccountSessions } from '../authentication/AccountSessions';
 import { SignedInAccount } from '../authentication/SignedInAccount';
 import { PasskeyConfirmations } from '../authentication/passkeys/PasskeyConfirmations';
+import { LinkedIdentities } from '../authentication/providers/LinkedIdentities';
+import { SignInProviderDescriptions } from '../authentication/providers/SignInProviderDescriptions';
 import { AccountDeletionEmails } from '../emails/AccountDeletionEmails';
 import { SetUserStatus } from './SetUserStatus';
 
@@ -31,9 +37,15 @@ const GRANT_CHUNK_SIZE = 100;
  * notifications — all scoped to the locked-out user, invisible behind the auth gate, purged by
  * the walker. Leaving them preserves watermarks and pins exactly for cancel-restore.
  *
- * A DELETION IS CONFIRMED FIRST, with the call itself: by one of the account's passkeys or by its
- * password, as the account may give them. The confirmations' one owner says which and checks it
- * (`PasskeyConfirmations`, for the act `delete`); no check of a password is made here.
+ * A DELETION IS CONFIRMED FIRST, with the call itself: by one of the account's passkeys, by its
+ * password, or by a sign-in with a company the account is joined to, as the account may give
+ * them. The confirmations' one owner says which and checks it (`PasskeyConfirmations`, for the
+ * act `delete`); no check of a password is made here.
+ *
+ * A COMPANY THAT TAKES ITS TOKENS BACK is told that the account is going only where its own
+ * sign-in was the confirmation, at that sign-in's return. So the deletion's mail is handed the
+ * name of every company of that kind the account is tied to that was not this deletion's
+ * confirmation: the product's mail may say where the person can take this site off there.
  */
 export class AccountDeletion implements AccountDeletionService {
   /** Any authenticated user — the call acts only on the session user (the confirmation inside). */
@@ -57,9 +69,11 @@ export class AccountDeletion implements AccountDeletionService {
    * stored manifest. The caller's sessions die last, so the response is the last authenticated
    * exchange.
    */
-  async requestDeletion(confirmation: PasskeyConfirmation | PasswordConfirmation): Promise<{ purgeAfter: Moment }> {
+  async requestDeletion(
+    confirmation: PasskeyConfirmation | PasswordConfirmation | ProviderConfirmation
+  ): Promise<{ purgeAfter: Moment }> {
     // 1. The confirmation — a miss throws with nothing written.
-    const user = await this.confirmedSessionAccount(confirmation);
+    const { account: user, confirmedBy } = await this.confirmedSessionAccount(confirmation);
     const db = getDbAsSystem();
 
     // 2. Resume check: an existing row means a prior call crashed mid-flight — resume with the
@@ -94,7 +108,11 @@ export class AccountDeletion implements AccountDeletionService {
     // has. The deletion state is already durable, so a mail-transport failure logs loudly
     // instead of misreporting the committed deactivation as failed.
     try {
-      await new AccountDeletionEmails().sendDeletionRequested(user.email, deletion.purgeAfter);
+      await new AccountDeletionEmails().sendDeletionRequested(
+        user.email,
+        deletion.purgeAfter,
+        await this.companiesNotTold(user, confirmedBy)
+      );
     } catch (error: any) {
       this.logger.error({
         message: 'Failed to send the deletion-requested email',
@@ -161,11 +179,15 @@ export class AccountDeletion implements AccountDeletionService {
   /**
    * The session's account, once the person at the session has confirmed the deletion: its row
    * read fresh (`SignedInAccount`), and `confirmation` put to the confirmations' one owner for
-   * the act `delete`. Throws with nothing written: for the built-in default admin, which has no
-   * account row, before anything is read; in the owner's own words for a password that is not
-   * the account's and at the log-in's limit; and for anything else that confirms nothing.
+   * the act `delete`. Resolves to the account, and to the key of the company whose sign-in was
+   * the confirmation where one was. Throws with nothing written: for the built-in default admin,
+   * which has no account row, before anything is read; in the owner's own words for a password
+   * that is not the account's and at the log-in's limit; and for anything else that confirms
+   * nothing.
    */
-  private async confirmedSessionAccount(confirmation: unknown): Promise<User> {
+  private async confirmedSessionAccount(
+    confirmation: unknown
+  ): Promise<{ account: User; confirmedBy?: SignInProviderKey }> {
     const sessionUser = new UserRepo().getUser();
     if (DefaultAdminCredentials.is(sessionUser.email)) {
       throw new Error('The default admin session has no account row to delete.');
@@ -175,11 +197,28 @@ export class AccountDeletion implements AccountDeletionService {
     }
 
     const { account, sessionId } = await new SignedInAccount().read();
-    if (!(await new PasskeyConfirmations().confirms(account, sessionId, { act: 'delete' }, confirmation))) {
+    const confirmed = await new PasskeyConfirmations().confirmedBy(account, sessionId, { act: 'delete' }, confirmation);
+    if (!confirmed) {
       throw new Error(AccountDeletion.CONFIRM_FIRST);
     }
 
-    return account;
+    return { account, confirmedBy: confirmed.provider };
+  }
+
+  /**
+   * The companies the deletion's mail is handed, each by its name as a sentence says it, in the
+   * library's order: every company the account is tied to whose own description names where it
+   * takes its tokens back, but for `confirmedBy`, the one whose sign-in confirmed this deletion
+   * and was told then. None for an account that is tied to no such company.
+   */
+  private async companiesNotTold(user: User, confirmedBy?: SignInProviderKey): Promise<string[]> {
+    const tiedTo = await new LinkedIdentities().providersOf(user.id);
+    return SIGN_IN_PROVIDER_KEYS.filter(
+      (key) =>
+        key !== confirmedBy &&
+        tiedTo.includes(key) &&
+        SignInProviderDescriptions.of(key).endpoints.revocation !== undefined
+    ).map((key) => SIGN_IN_PROVIDER_NAMES[key]);
   }
 
   /**

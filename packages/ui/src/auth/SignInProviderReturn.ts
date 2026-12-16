@@ -54,7 +54,8 @@ export function useProviderReturn(page: {
         if (came.status === 'kept') {
           page.tries.keptForLogIn(came.line);
         } else {
-          page.tries.rowEnds(came.sentence);
+          // A confirmation is for the page of the act it confirms: a log-in page says nothing of one.
+          page.tries.rowEnds(came.status === 'ended' ? came.sentence : undefined);
         }
         setFinishing(false);
       });

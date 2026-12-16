@@ -44,6 +44,10 @@
  * session lands where a log-in lands. One that reached no account, and that a log-in can follow,
  * leaves a line above the fields that names the company, and a log-in made at that line says so to
  * its door. The door is a stand-in here too: no company's page is opened.
+ *
+ * THE SAME ROW, DRAWN BY A PRODUCT'S OWN PAGE for a signed-in person with an act to confirm, asks
+ * the door with that act, and what the browser comes back with is read by the same class: the
+ * confirmation the door answered, or how the sign-in ended.
  */
 import React from 'react';
 import { createRoot, Root } from 'react-dom/client';
@@ -62,8 +66,10 @@ import {
 import type { EmailConfirmationStateResponse, InitializeSignupResponse } from '@proteinjs/user';
 import { AuthenticatedPageContainer } from '../src/AuthenticatedPageContainer';
 import { AuthApi } from '../src/auth/AuthApi';
+import { ProviderSignInAttempt } from '../src/auth/ProviderSignInAttempt';
 import { ReturnTo } from '../src/auth/ReturnTo';
 import { SignInEndings } from '../src/auth/SignInEndings';
+import { SignInProviderRow } from '../src/auth/SignInProviderButtons';
 import { CONFIRM_EMAIL_WORDS, confirmEmailPage } from '../src/pages/ConfirmEmail';
 import { loginPage } from '../src/pages/Login';
 import { signupPage } from '../src/pages/Signup';
@@ -1564,6 +1570,73 @@ describe('signing in with a passkey step: the page changes in place, and lands i
           { provider: 'google', landing: LOG_IN },
           { provider: 'microsoft', landing: LOG_IN },
         ]);
+      });
+
+      it('a company’s row that a product’s own page draws for a signed-in person, with an act to confirm: it stands only where the product handed the company’s mark; its tap asks the door with the company’s key, the address of the page and the act, the row waits meanwhile, and the browser goes to the address the door answered; a page the browser brings back as it stood has the row free again; a start that ends on the page hands the page that drew the row its one sentence, and the row is free; and what the browser came back with is read by the same class, with the mark off the address before the door is asked: the confirmation the door answered, and a return as another account of the company as a sentence of its own that names the company', async () => {
+        const THE_STEP = '/account?section=delete';
+        const BACK_AT_THE_STEP = '/account?section=delete&provider-return';
+        const came: unknown[] = [];
+        const TheStep = () => (
+          <div>
+            <SignInProviderRow provider='apple' act='delete' onCame={(start) => came.push(start)} />
+            <SignInProviderRow provider='google' act='delete' onCame={(start) => came.push(start)} />
+          </div>
+        );
+        product = {
+          signInProviderMark: (company: string) => (company === 'apple' ? () => <svg data-a-mark='' /> : undefined),
+        };
+        const held = doorHoldingItsAnswers();
+        await renderPage(TheStep, THE_STEP);
+
+        // Only the company whose mark the product handed has a row, and the load asked the door nothing.
+        expect(rows()).toEqual(['apple']);
+        expect(held.sent).toEqual([]);
+
+        // The tap: the company's key, the page's address as the browser holds it, and the act.
+        await tapTheCompanysRow('apple');
+        expect(held.sent).toEqual([{ provider: 'apple', landing: THE_STEP, act: 'delete' }]);
+        expect(companysRow('apple')!.disabled).toBe(true);
+        held.answer(0, { address: COMPANYS_PAGE });
+        await settle();
+        expect([...locationSpy.assign.mock.calls.map(([address]) => address), ...locationSpy.hrefSets]).toEqual([
+          COMPANYS_PAGE,
+        ]);
+        expect(companysRow('apple')!.disabled).toBe(true);
+        expect(came).toEqual([]);
+        // The browser brings the page back from the company's page as it stood: the row is free again.
+        await act(async () => {
+          window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+        });
+        expect(companysRow('apple')!.disabled).toBe(false);
+
+        // A start that ends on the page: the page that drew the row is handed its one sentence.
+        await aFreshPage();
+        door({ body: { ending: 'did-not-finish' } });
+        await renderPage(TheStep, THE_STEP);
+        await tapTheCompanysRow('apple');
+        expect(came).toEqual([{ status: 'ended', sentence: DID_NOT_FINISH }]);
+        expect(companysRow('apple')!.disabled).toBe(false);
+
+        // What the browser came back with, read once the mark is off the address the browser holds.
+        const cameBackWith = async (answer: Answer) => {
+          window.history.replaceState({}, '', BACK_AT_THE_STEP);
+          const requests = door(answer);
+          const read = await new ProviderSignInAttempt().finish();
+          expect(requests.map((request) => [request.path, request.body, request.from])).toEqual([
+            [routes.providerSignIn.path, {}, THE_STEP],
+          ]);
+          return read;
+        };
+        expect(await cameBackWith({ body: { confirmation: 'the-value-the-door-handed', provider: 'apple' } })).toEqual({
+          status: 'confirmed',
+          provider: 'apple',
+          confirmation: 'the-value-the-door-handed',
+        });
+        const asAnotherAccount = await cameBackWith({ body: { ending: 'other-account', provider: 'apple' } });
+        expect(asAnotherAccount).toEqual({ status: 'ended', sentence: expect.any(String) });
+        const itsSentence = (asAnotherAccount as { sentence: string }).sentence;
+        expect(itsSentence).toContain(SIGN_IN_PROVIDER_NAMES.apple);
+        expect(itsSentence).not.toBe(DID_NOT_FINISH);
       });
     });
   });
