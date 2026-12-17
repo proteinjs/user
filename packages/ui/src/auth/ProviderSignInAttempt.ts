@@ -69,7 +69,9 @@ export type ProviderSignInInPlace =
  * THE START (`begin`), from a person's tap on the company's button: the door is handed the company's
  * key and the landing, and nothing else. The landing is the address of the page the tap was made on,
  * as the browser holds it: its path, its query and its fragment, so a return address in the fragment
- * rides with it. The door answers the company's own page, and the page that asked goes there.
+ * rides with it. Where the page that began the try named a landing of its own, a path of this site
+ * with its query and its fragment, that one is handed in its place, and nothing is written into the
+ * address the browser holds. The door answers the company's own page, and the page that asked goes there.
  *
  * THE FINISH (`finish`), on the page the company sent the browser back to. The door marks that
  * page's address with one key in its query (`PROVIDER_RETURN_MARK`, `cameBackTo`). The mark comes
@@ -175,10 +177,12 @@ export class ProviderSignInAttempt {
   /**
    * Begin a sign-in with the company `provider` names, from the page the browser stands on, and
    * resolve to what the start came to. With `act`, the sign-in is to confirm that act of the
-   * signed-in person; with none it is to log a person in.
+   * signed-in person; with none it is to log a person in. With `landing`, the sign-in returns to
+   * that address, as the page that began it names it; with none it returns to the address the
+   * browser stands on.
    */
-  async begin(provider: SignInProviderKey, act?: ProviderConfirmedAct): Promise<ProviderSignInStart> {
-    return await this.start(provider, act, false);
+  async begin(provider: SignInProviderKey, act?: ProviderConfirmedAct, landing?: string): Promise<ProviderSignInStart> {
+    return await this.start(provider, act, false, landing);
   }
 
   /**
@@ -239,15 +243,18 @@ export class ProviderSignInAttempt {
   /**
    * The start: the door is asked for the company's own page, from the page the browser stands on.
    * With `returnsToApp`, the address it answers is for a window the product's own app opens, and
-   * the door is told that the sign-in returns to that app.
+   * the door is told that the sign-in returns to that app. The landing it is handed is `named`
+   * where the page that began the try named one, and otherwise the address the browser holds.
    */
   private async start(
     provider: SignInProviderKey,
     act: ProviderConfirmedAct | undefined,
-    returnsToApp: boolean
+    returnsToApp: boolean,
+    named?: string
   ): Promise<ProviderSignInStart> {
     try {
-      const begun = await this.api.beginProviderSignIn(provider, ProviderSignInAttempt.landing(), act, returnsToApp);
+      const landing = named ?? ProviderSignInAttempt.landing();
+      const begun = await this.api.beginProviderSignIn(provider, landing, act, returnsToApp);
       return begun.status === 'neither' ? this.endedOn(begun.line) : begun;
     } catch (error: unknown) {
       return this.endedOnAFailure(error);

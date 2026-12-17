@@ -1,4 +1,5 @@
 import React from 'react';
+import { Box } from '@mui/material';
 import { AuthLayout } from './AuthLayout';
 import { PasskeyStepBody } from './PasskeyStepBody';
 
@@ -38,13 +39,25 @@ export interface CreateAccountAsked {
  * until the page is left or the form is back; the quiet line does not stand meanwhile, so one act
  * is out at a time. Log in another way brings the page's form back.
  *
+ * The page has nothing to type, so it stands centered whole, as the offer of a faster log-in does:
+ * the title and its one line in the middle of the column, over the button and the quiet line. The
+ * line breaks into even lines, so no single word stands alone on a second line.
+ *
  * It is a drawing: it makes no request and holds nothing. Whoever draws it holds the question, says
  * its line and says what its two acts do. The button and the quiet line are drawn through the one
  * body every step of a sign-in page is drawn through (`PasskeyStepBody`), so they stand where a
  * step's stand.
  */
 export const CreateAccountQuestion: React.FC<{ question: CreateAccountAsked }> = ({ question }) => (
-  <AuthLayout title={WORDS.title} subtitle={question.line}>
+  <AuthLayout
+    title={WORDS.title}
+    subtitle={
+      <Box component='span' sx={{ display: 'block', textWrap: 'balance' }}>
+        {question.line}
+      </Box>
+    }
+    centered
+  >
     <PasskeyStepBody
       step='create-account'
       act={{ name: 'create-account', words: WORDS.create, busy: question.creating, onClick: question.create }}

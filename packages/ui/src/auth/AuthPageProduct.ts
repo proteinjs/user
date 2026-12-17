@@ -75,6 +75,8 @@ export interface AuthPageProduct extends Loadable {
    * page's fact names the company and the product handed its mark. So a product also answers none
    * where its pages run somewhere a sign-in with a company cannot be finished (a shell of its own).
    * The mark draws at its company's own size for a button 48px tall and in its company's own colors.
+   * The button is white on a light page and dark on a dark one, and a mark is drawn on it as it is:
+   * a product hands one that can be read on both, and that brings no ground of its own to a dark one.
    * Its seat is 24px wide and 24px tall and is the mark's center, so the marks of a column stand on
    * one line: a mark that draws larger than its seat stands whole, centered on it, and the product
    * names its size (`signInProviderMarkSize`). A page asks once, while it first renders. With none

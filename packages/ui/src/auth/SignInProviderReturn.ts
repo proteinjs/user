@@ -22,14 +22,14 @@ export interface InPlaceHost {
 /**
  * What stands in the form's place on a page that hosts the return from a company:
  * - `form`: nothing does: the page's own form stands, with every row;
- * - `title`: the page's own layout with its title and nothing under it;
+ * - `ground`: the page's plain ground and nothing on it (`AuthGround`);
  * - `question`: the question of whether an account is made (`CreateAccountQuestion`), with its one
  *   line and its two acts.
  * And, whatever stands there, what the page hands the rows under its form (`inPlace`).
  */
 export type ProviderReturnPlace = { inPlace: InPlaceHost } & (
   | { shows: 'form' }
-  | { shows: 'title' }
+  | { shows: 'ground' }
   | { shows: 'question'; question: CreateAccountAsked }
 );
 
@@ -39,11 +39,13 @@ export type ProviderReturnPlace = { inPlace: InPlaceHost } & (
  * this once, saying which page it is, with its tries and the address its sign-in lands on, and is
  * answered what stands in its form's place (`ProviderReturnPlace`).
  *
- * WHILE THE DOOR IS ASKED (`title`), from the page's first render on: the page shows its own layout
- * with its title and nothing under it, so no form, no row and no word stands before the door has
- * answered. Whether the browser came back from a company is read once, while the page first
- * renders, from the address it was opened at. A signed-in person finishes nothing here: the page
- * sends them on, as it does on any day.
+ * WHILE THE DOOR IS ASKED (`ground`), from the page's first render on: the page draws its plain
+ * ground and nothing on it, so no title, no form, no row and no word stands before the door has
+ * answered, and no screen shows and then goes. What follows is drawn whole, in one draw: the load
+ * of the landing where the session opens, and otherwise the page with its title, its sentence and
+ * its form, or the question of whether an account is made. Whether the browser came back from a
+ * company is read once, while the page first renders, from the address it was opened at. A
+ * signed-in person finishes nothing here: the page sends them on, as it does on any day.
  *
  * THE ONE PLACE THAT FOLLOWS WHAT A HALF CAME TO (`follow`), for the finish and for the making of an
  * account alike, so a page that finishes a sign-in follows it nowhere else:
@@ -162,7 +164,7 @@ export function useProviderReturn(host: {
 
   const inPlace: InPlaceHost = { page: host.page, follow };
   if (finishing) {
-    return { shows: 'title', inPlace };
+    return { shows: 'ground', inPlace };
   }
   if (!asking) {
     return { shows: 'form', inPlace };

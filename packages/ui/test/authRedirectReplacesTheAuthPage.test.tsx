@@ -1308,7 +1308,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         expect((await startEndsOn({ body: { address: 7 } })).seat).toBe(DID_NOT_FINISH);
       });
 
-      it('a page a company sent the browser back to takes the mark off its address before it asks the door, asks it once with nothing in the body, and shows its title and none of its form until the door has answered; an open session lands where the page’s address names, replacing the page; a reload shows the plain page and asks the door nothing, and so does a page mounted anew once the mark is off; and a signed-in person is sent on with nothing asked', async () => {
+      it('a page a company sent the browser back to takes the mark off its address before it asks the door, asks it once with nothing in the body, and draws no heading and none of its form until the door has answered; an open session lands where the page’s address names, replacing the page, with no heading drawn at any moment; where the sign-in ends on the page, the title, the sentence and the form arrive together; a reload shows the plain page and asks the door nothing, and so does a page mounted anew once the mark is off; and a signed-in person is sent on with nothing asked', async () => {
         companiesAreOn({ passkeys: true });
         const requests: Request[] = [];
         const held: Array<(answer: object) => void> = [];
@@ -1324,12 +1324,12 @@ describe('signing in with a passkey step: the page changes in place, and lands i
             return { status: 200, statusText: 'OK', json: async () => answer };
           }
         );
-        // Whatever of a form, a row or a message place is painted, however briefly, is seen.
+        // Whatever of a heading, a form, a row or a message place is painted, however briefly, is seen.
         const painted: string[] = [];
         const see = (records: MutationRecord[]) =>
           records.forEach((record) =>
             record.addedNodes.forEach((node) => {
-              const SEEN = 'form, input, button, [data-signin-slot], [role="status"]';
+              const SEEN = 'h1, h2, form, input, button, [data-signin-slot], [role="status"]';
               if (node instanceof Element && (node.matches(SEEN) || node.querySelector(SEEN))) {
                 painted.push(node.tagName);
               }
@@ -1347,16 +1347,16 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         expect(requests).toEqual([
           { path: routes.providerSignIn.path, body: {}, saysWhatWasKeptWasShown: false, from: LOG_IN },
         ]);
-        // Until the door answers: the page's title, and no form, no field, no row and no word above them.
+        // Until the door answers: no heading, no form, no field, no row and no word.
         see(watcher.takeRecords());
         expect(painted).toEqual([]);
-        expect(container.querySelector('h1')).not.toBeNull();
-        expect(container.querySelectorAll('form, input, button, a, [data-signin-slot], [role="status"]')).toHaveLength(
-          0
-        );
+        expect(
+          container.querySelectorAll('h1, h2, form, input, button, a, [data-signin-slot], [role="status"]')
+        ).toHaveLength(0);
+        expect(container.textContent).toBe('');
 
         // The session is open: the landing the page's address names is loaded anew, replacing the page, and
-        // the page still shows none of its form.
+        // the page still shows no heading and none of its form.
         held[0]({});
         await settle();
         expect(locationSpy.replace.mock.calls).toEqual([[RETURN_TO]]);
@@ -1365,6 +1365,26 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         watcher.disconnect();
         expect(painted).toEqual([]);
         expect(requests).toHaveLength(1);
+
+        // WHERE THE SIGN-IN ENDS ON THE PAGE, the page arrives whole: at no moment does its title stand with no
+        // field under it, and once the door has answered the title, the sentence and the form stand together.
+        await aFreshPage();
+        held.length = 0;
+        const titleStoodAlone: boolean[] = [];
+        const wholeOrNothing = new MutationObserver(() =>
+          titleStoodAlone.push(container.querySelector('h1') !== null && container.querySelector('input') === null)
+        );
+        wholeOrNothing.observe(container, { childList: true, subtree: true });
+        await renderPage(loginPage.component, BACK_FROM_A_COMPANY);
+        await settle();
+        expect(container.querySelectorAll('h1, input')).toHaveLength(0);
+        held[0]({ ending: 'did-not-finish' });
+        await settle();
+        wholeOrNothing.disconnect();
+        expect(titleStoodAlone).not.toContain(true);
+        expect(container.querySelector('h1')).not.toBeNull();
+        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: DID_NOT_FINISH, line: null });
+        expect(rows()).toEqual(['google', 'microsoft', 'passkey']);
 
         // A reload, which opens the address as the browser now holds it: the plain page, and the door is asked nothing.
         const reloaded = theAddress();
@@ -1655,6 +1675,39 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         expect(itsSentence).not.toBe(DID_NOT_FINISH);
       });
 
+      it('a company’s row that its page hands the address its sign-in returns to begins its try with that address, and writes nothing into the address the browser holds; a row handed none begins with the address of the page', async () => {
+        const THE_STEP = '/account?section=profile';
+        /** The address the page names for its row's try: this page's path and query, with a fragment of the page's own. */
+        const NAMED = '/account?section=profile#what-the-page-reads-when-it-comes-back';
+        const TheStep = () => (
+          <div>
+            <SignInProviderRow provider='apple' act='add' landing={NAMED} onCame={() => undefined} />
+            <SignInProviderRow provider='google' act='add' onCame={() => undefined} />
+          </div>
+        );
+        product = { signInProviderMark: () => () => <svg data-a-mark='' /> };
+        const held = doorHoldingItsAnswers();
+        await renderPage(TheStep, THE_STEP);
+        expect(rows()).toEqual(['apple', 'google']);
+
+        // The row its page handed an address: the door is handed that address as the landing, as it was named.
+        await tapTheCompanysRow('apple');
+        // The row handed none: the address of the page, as the browser holds it.
+        await tapTheCompanysRow('google');
+        expect(held.sent).toEqual([
+          { provider: 'apple', landing: NAMED, act: 'add' },
+          { provider: 'google', landing: THE_STEP, act: 'add' },
+        ]);
+        // Nothing was written into the address the browser holds, before the door answered or after.
+        expect(theAddress()).toBe(THE_STEP);
+        held.answer(0, { address: COMPANYS_PAGE });
+        await settle();
+        expect(theAddress()).toBe(THE_STEP);
+        expect([...locationSpy.assign.mock.calls.map(([address]) => address), ...locationSpy.hrefSets]).toEqual([
+          COMPANYS_PAGE,
+        ]);
+      });
+
       it('where the door ends a return on the name that says an account may be made, the log-in page asks first: under a title of its own a line that names the company, Create account and Log in another way, with none of the form, and the door is asked nothing more; Create account asks the door once, with the one member that says so and nothing else, and waits with no other act standing until the door’s own empty answer loads the landing anew, replacing the page; Log in another way brings the form back with every row under the line of what was kept, and a log-in made at it says so to its door', async () => {
         companiesAreOn({ passkeys: true });
         const MAY_BE_MADE = { ending: 'can-create-account', provider: 'google', sharedEmail: SHARED };
@@ -1730,7 +1783,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         ]);
       });
 
-      it('a page a company sent the browser back to, where the try began on the sign-up page: it asks the door once and shows its title and none of its form until the door has answered; an open session loads Home anew, replacing the page; an ending that asks for no log-in says its sentence above the fields, with the form and every row under it; and what asks for a log-in is said on the log-in page, which takes the page’s place: the line of what was kept, at which a log-in says so to its door, and the sentence of an account that logs in the way it usually does, at which a log-in says nothing of it', async () => {
+      it('a page a company sent the browser back to, where the try began on the sign-up page: it asks the door once and draws no heading and none of its form until the door has answered; an open session loads Home anew, replacing the page; an ending that asks for no log-in says its sentence above the fields, with the form and every row under it; and what asks for a log-in is said on the log-in page, which takes the page’s place: the line of what was kept, at which a log-in says so to its door, and the sentence of an account that logs in the way it usually does, at which a log-in says nothing of it', async () => {
         companiesAreOn();
         const BACK_AT_SIGN_UP = '/signup?provider-return';
         /** Whether the form that makes an account stands: its password is a new one. */
@@ -1775,8 +1828,8 @@ describe('signing in with a passkey step: the page changes in place, and lands i
             .map((request) => [request.path, request.saysWhatWasKeptWasShown]);
         const REFUSAL: Answer = { status: 401, body: { error: 'the door’s refusal' } };
 
-        // UNTIL THE DOOR HAS ANSWERED: the page's title, and no form, no field, no row and no word above
-        // them, however briefly. The door was asked once, with nothing in the body and the mark off the address.
+        // UNTIL THE DOOR HAS ANSWERED: no heading, no form, no field, no row and no word, however briefly.
+        // The door was asked once, with nothing in the body and the mark off the address.
         const requests: Request[] = [];
         const held: Array<(answer: object) => void> = [];
         (global as any).fetch = jest.fn(
@@ -1792,7 +1845,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
           }
         );
         const painted: string[] = [];
-        const SEEN = 'form, input, button, [data-signin-slot], [role="status"]';
+        const SEEN = 'h1, h2, form, input, button, [data-signin-slot], [role="status"]';
         const see = (records: MutationRecord[]) =>
           records.forEach((record) =>
             record.addedNodes.forEach((node) => {
@@ -1814,9 +1867,10 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         ]);
         see(watcher.takeRecords());
         expect(painted).toEqual([]);
-        expect(container.querySelector('h1')).not.toBeNull();
+        expect(container.querySelector('h1')).toBeNull();
+        expect(container.textContent).toBe('');
 
-        // The session is open: Home is loaded anew, replacing the page, which still shows none of its form.
+        // The session is open: Home is loaded anew, replacing the page, which still shows no heading and none of its form.
         held[0]({});
         await settle();
         expect(locationSpy.replace.mock.calls).toEqual([['/']]);
@@ -2237,7 +2291,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       expect(locationSpy.replace.mock.calls).toEqual([[LINK]]);
     });
 
-    it('where companies are on, that screen shows a row for each company and no other row; a tap on one takes the link’s value off the address the browser holds and keeps it in the tab, so the door is asked with the page’s path alone; the page the company sends the browser back to shows its title alone, and asks the route nothing, until the door has answered: where the door answers that an account may be made the question stands in the form’s place with its two acts, and an open session loads the page’s own path anew; that load asks the route with the value the tab kept, and the tab keeps it no longer once the route has answered', async () => {
+    it('where companies are on, that screen shows a row for each company and no other row; a tap on one takes the link’s value off the address the browser holds and keeps it in the tab, so the door is asked with the page’s path alone; the page the company sends the browser back to draws no heading and none of its form, and asks the route nothing, until the door has answered: where the door answers that an account may be made the question stands in the form’s place with its two acts, and an open session loads the page’s own path anew; that load asks the route with the value the tab kept, and the tab keeps it no longer once the route has answered', async () => {
       const VALUE = LINK.split('token=')[1];
       const PATH = `/${uiRoutes.account.verifyEmail}`;
       const BACK_FROM_A_COMPANY = `${PATH}?provider-return`;
@@ -2310,14 +2364,14 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         expect(theAddress()).toBe(PATH);
         expect(locationSpy.assign.mock.calls).toEqual([[COMPANYS_PAGE]]);
 
-        // THE PAGE THE COMPANY SENDS THE BROWSER BACK TO, until the door has answered: the screen's
-        // title alone. The door was asked once, with nothing in the body, and the route nothing.
+        // THE PAGE THE COMPANY SENDS THE BROWSER BACK TO, until the door has answered: no heading, no
+        // form and no word. The door was asked once, with nothing in the body, and the route nothing.
         await aFreshPage();
         asked = theServer('confirmed');
         await renderPage(confirmEmailPage.component, BACK_FROM_A_COMPANY);
         await settle();
-        expect(title()).toBe(CONFIRM_EMAIL_WORDS.logInFirstTitle);
-        expect(container.querySelectorAll('form, input, button, [data-signin-slot]')).toHaveLength(0);
+        expect(container.querySelectorAll('h1, h2, form, input, button, [data-signin-slot]')).toHaveLength(0);
+        expect(container.textContent).toBe('');
         expect(asked).toEqual([{ path: routes.providerSignIn.path, body: {} }]);
 
         // Where the door answers that an account may be made: the question, in the form's place.

@@ -4,6 +4,7 @@ import { Page } from '@proteinjs/ui';
 import { getSignupService, SIGNUP_CLOSED_SENTENCE, uiRoutes, UserAuth } from '@proteinjs/user';
 import { Helmet } from 'react-helmet';
 import { Navigate } from 'react-router-dom';
+import { AuthGround } from '../auth/AuthGround';
 import { AuthLayout } from '../auth/AuthLayout';
 import { AuthTextField } from '../auth/AuthTextField';
 import { AuthButton } from '../auth/AuthButton';
@@ -62,7 +63,7 @@ const SignupComponent: React.FC = () => {
  * another try (`useSignInTries`).
  *
  * A sign-in with a company comes back to this page, and the page finishes it (`useProviderReturn`):
- * until its door has answered the page shows its title alone. A session that is open loads Home
+ * until its door has answered the page draws its plain ground alone. A session that is open loads Home
  * anew, replacing this page, as the form's own sign-up does. What asks for a log-in is said on the
  * log-in page, where the hook sends the person; every other ending is said here, above the fields.
  * The door makes the account of a try that began here without asking first, so no question stands
@@ -72,14 +73,14 @@ const OpenSignup: React.FC = () => {
   const tries = useSignInTries({ arrival: undefined, stepLine: undefined, emptyStepLine: () => undefined });
   const returning = useProviderReturn({ page: 'sign-up', tries, destination: '/' });
 
-  if (returning.shows === 'title') {
-    // Until the door has answered: the page's own layout and title, and nothing under it.
+  if (returning.shows === 'ground') {
+    // Until the door has answered: the page's plain ground, and nothing on it.
     return (
       <>
         <Helmet>
           <title>Sign up</title>
         </Helmet>
-        <AuthLayout title={TITLE} />
+        <AuthGround />
       </>
     );
   }

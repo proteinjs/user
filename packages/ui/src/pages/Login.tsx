@@ -4,6 +4,7 @@ import { Page } from '@proteinjs/ui';
 import { uiRoutes, UserAuth } from '@proteinjs/user';
 import { Helmet } from 'react-helmet';
 import { Navigate, useLocation } from 'react-router-dom';
+import { AuthGround } from '../auth/AuthGround';
 import { AuthLayout } from '../auth/AuthLayout';
 import { AuthMessageLine } from '../auth/AuthMessageLine';
 import { CreateAccountQuestion } from '../auth/CreateAccountQuestion';
@@ -77,7 +78,7 @@ function newAccountLine(): { words: string; href: string } | undefined {
  * form's button or by a row (`useSignInTries`).
  *
  * A sign-in with a company comes back to this page, and the page finishes it (`useProviderReturn`):
- * until its door has answered the page shows its title alone. A session that is open lands where
+ * until its door has answered the page draws its plain ground alone. A session that is open lands where
  * the password would have. Where the sign-in reached no account and a log-in can follow it, the
  * place above the fields names the company, and that line stays while the person logs in; the form
  * is told while it is what the place draws, so a log-in made at it says so to its door.
@@ -114,14 +115,14 @@ const LoginComponent: React.FC = () => {
     return <Navigate to={landing} replace />;
   }
 
-  if (returning.shows === 'title') {
-    // Until the door has answered: the page's own layout and title, and nothing under it.
+  if (returning.shows === 'ground') {
+    // Until the door has answered: the page's plain ground, and nothing on it.
     return (
       <>
         <Helmet>
           <title>Log in</title>
         </Helmet>
-        <AuthLayout title='Log in' />
+        <AuthGround />
       </>
     );
   }
