@@ -1,0 +1,24 @@
+{
+  "branch": "fix/what-waits-on-a-trip-rides-the-trip",
+  "packages": ["ui"],
+  "suites": [
+    "packages/ui/test/authFormsReadTheirFields.test.tsx",
+    "packages/ui/test/authPages.test.tsx",
+    "packages/ui/test/authRedirectReplacesTheAuthPage.test.tsx",
+    "packages/ui/test/forgotPasswordAnswer.test.tsx",
+    "packages/ui/test/loginHonoursReturnTo.test.tsx",
+    "packages/ui/test/loginMessageSeat.test.tsx",
+    "packages/ui/test/passwordResetAutofill.test.tsx",
+    "packages/ui/test/signupAutofill.test.tsx"
+  ],
+  "removes": [],
+  "section": {
+    "heading": "## Sign-in pages — coming back from a company's sign-in shows a plain page for a moment, and the company buttons have a new look",
+    "text": "- **Coming back from Google, Microsoft or Apple.** While your sign-in is finished the page stays plain, where a page with only a title showed for a moment.\n- **The company buttons.** Each button's mark and its words sit together in the middle of the button.\n- **On a dark page.** The company buttons are dark with light words, like the button for face, fingerprint, or PIN under them.\n- **Create an account?** The question stands centered on its page.",
+    "smoke": [
+      "- NOT RUN: Log in with a company's button and allow it: between the company's page and the app you see a plain page, never a page with only a title.",
+      "- NOT RUN: Open Log in with the device set to dark: the company buttons are dark with light words, and each mark sits right beside its words in the middle."
+    ]
+  },
+  "notes": "Three things in the page package alone; no file of the server package changes. (1) SignInProviderRow gains one optional member, landing: the address the row's try returns to, where the page that draws the row names one (a path of this site with its query and its fragment). ProviderSignInAttempt.begin takes it as its third argument and the start hands it on as the landing; with none said it is the address the browser stands on, as before, and nothing is written into the address the browser holds. The try a product's own app runs on the page is not changed. (2) A page a company sent the browser back to draws the page's plain ground and nothing on it until the sign-in's finish has answered, where it drew its layout with its title alone: Log in, Sign up and the email confirmation's page, through the new AuthGround, each keeping its title for the browser's tab. The return's state title is named ground. (3) The rows' look: the mark and the row's own words together in the middle of every row (the room kept for the widest words, wordsRoom, is gone from AuthButton and the rows); on a dark page a company's row is the outlined row in the theme's colors, the same as the row under it, so a product hands a mark that can be read on both grounds; the page that asks whether an account is made stands centered whole. Cases in the suite that already mounts these pages; no case holds a look; no suite file is added. The dark rows are one pick with a mark for a dark ground: a product whose mark for a company carries a ground of its own hands one without it before it takes this. Cut at join/sign-in-the-librarys-built-pages-1216-b (759093b8). Held: nothing published."
+}
