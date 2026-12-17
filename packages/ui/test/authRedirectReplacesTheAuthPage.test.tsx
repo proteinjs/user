@@ -56,8 +56,9 @@
  * THE EMAIL CONFIRMATION'S PAGE takes part in a sign-in with a company twice. Where the door answers
  * that the email is to be confirmed, that page takes the place of the page that finished the
  * sign-in and shows the waiting screen for the address the door answered. And the screen a mailed
- * link opens for a log-in hosts the companies' rows: a sign-in that began there comes back there,
- * with the link's value kept in the tab meanwhile.
+ * link opens for a log-in hosts the companies' rows: a sign-in that began there comes back there.
+ * The route keeps the link meanwhile; the page writes nothing into the tab, and its address carries
+ * one mark that says the route is to be asked.
  */
 import React from 'react';
 import { createRoot, Root } from 'react-dom/client';
@@ -72,6 +73,7 @@ import {
   SIGN_IN_PROVIDER_NAMES,
   uiRoutes,
   UserAuth,
+  VERIFY_EMAIL_KEPT,
 } from '@proteinjs/user';
 import type {
   EmailConfirmationStateResponse,
@@ -2291,9 +2293,10 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       expect(locationSpy.replace.mock.calls).toEqual([[LINK]]);
     });
 
-    it('where companies are on, that screen shows a row for each company and no other row; a tap on one takes the link’s value off the address the browser holds and keeps it in the tab, so the door is asked with the page’s path alone; the page the company sends the browser back to draws no heading and none of its form, and asks the route nothing, until the door has answered: where the door answers that an account may be made the question stands in the form’s place with its two acts, and an open session loads the page’s own path anew; that load asks the route with the value the tab kept, and the tab keeps it no longer once the route has answered', async () => {
+    it('where companies are on, that screen shows a row for each company and no other row; a tap on one writes nothing into the tab and leaves the browser holding the page’s path with the one mark that the route keeps the link, so the link’s value is in no address from there on; the page the company sends the browser back to, in a tab that keeps nothing, draws no heading and none of its form, and asks the route nothing, until the door has answered: where the door answers that an account may be made the question stands in the form’s place with its two acts, and an open session loads the page’s path with the mark; that load asks the route with no value and follows its answer, the mark is off the address once the route has answered, and where the route keeps nothing the page goes on as with no link and says nothing', async () => {
       const VALUE = LINK.split('token=')[1];
       const PATH = `/${uiRoutes.account.verifyEmail}`;
+      const MARKED = `${PATH}?link=${VERIFY_EMAIL_KEPT}`;
       const BACK_FROM_A_COMPANY = `${PATH}?provider-return`;
       const COMPANYS_PAGE = 'https://accounts.a-company.example/authorize?client_id=this-site&state=a-carried-value';
       /** Every value the tab's own storage keeps. */
@@ -2308,9 +2311,10 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       /** What one request was: where it went, and what it carried where it carried a body. */
       type Asked = { path: string; body?: unknown };
       /**
-       * The server: the link's route answers `route`, and the door of a sign-in with a company answers
-       * each of `door` in turn, or holds its answer until the case lets it go (`held`) where it is
-       * given none. Every request is kept.
+       * The server: the link's route answers `route`, or refuses a request that carries no link where
+       * it keeps none (`nothing kept`); and the door of a sign-in with a company answers each of
+       * `door` in turn, or holds its answer until the case lets it go (`held`) where it is given none.
+       * Every request is kept.
        */
       const held: Array<(answer: object) => void> = [];
       function theServer(route: string, ...door: object[]) {
@@ -2319,7 +2323,9 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         (global as any).fetch = jest.fn(async (path: string, init: { body?: string }) => {
           if (path.startsWith(routes.verifyEmail.path)) {
             asked.push({ path });
-            return { status: 200, statusText: 'OK', json: async () => ({ state: route }) };
+            return route === 'nothing kept'
+              ? { status: 400, statusText: 'Bad Request', json: async () => ({ state: 'invalid' }) }
+              : { status: 200, statusText: 'OK', json: async () => ({ state: route }) };
           }
           asked.push({ path, body: JSON.parse(init.body ?? '{}') });
           const answer =
@@ -2354,18 +2360,21 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         expect(rows()).toEqual(['google', 'microsoft']);
         expect(theTabKeeps()).toEqual([]);
 
-        // A TAP ON A COMPANY'S ROW: the value is in the tab and in no address, and the door is asked
-        // with the page's path alone.
+        // A TAP ON A COMPANY'S ROW: nothing is written into the tab. The address the browser holds is
+        // the page's path with the mark, and the door is handed that address: the link's value is in
+        // neither.
         await tap('[data-signin-way="google"] button');
         expect(asked.slice(1)).toEqual([
-          { path: routes.providerSignIn.path, body: { provider: 'google', landing: PATH } },
+          { path: routes.providerSignIn.path, body: { provider: 'google', landing: MARKED } },
         ]);
-        expect(theTabKeeps()).toEqual([VALUE]);
-        expect(theAddress()).toBe(PATH);
+        expect(theTabKeeps()).toEqual([]);
+        expect(theAddress()).toBe(MARKED);
+        expect(MARKED).not.toContain(VALUE);
         expect(locationSpy.assign.mock.calls).toEqual([[COMPANYS_PAGE]]);
 
-        // THE PAGE THE COMPANY SENDS THE BROWSER BACK TO, until the door has answered: no heading, no
-        // form and no word. The door was asked once, with nothing in the body, and the route nothing.
+        // THE PAGE THE COMPANY SENDS THE BROWSER BACK TO, IN A TAB THAT KEEPS NOTHING, until the door
+        // has answered: no heading, no form and no word. The door was asked once, with nothing in the
+        // body, and the route nothing.
         await aFreshPage();
         asked = theServer('confirmed');
         await renderPage(confirmEmailPage.component, BACK_FROM_A_COMPANY);
@@ -2381,23 +2390,40 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         expect(container.querySelectorAll('form, input, [data-signin-slot]')).toHaveLength(0);
         expect(asked).toHaveLength(1);
 
-        // An open session, on a page of its own: the page's own path is loaded anew, and the tab
-        // still keeps the value.
+        // An open session, on a page of its own: the page's path is loaded with the mark.
         await aFreshPage();
         theServer('confirmed', {});
         await renderPage(confirmEmailPage.component, BACK_FROM_A_COMPANY);
         await settle();
-        expect(locationSpy.replace.mock.calls).toEqual([[PATH]]);
-        expect(theTabKeeps()).toEqual([VALUE]);
+        expect(locationSpy.replace.mock.calls).toEqual([[MARKED]]);
+        expect(theTabKeeps()).toEqual([]);
 
-        // THAT LOAD asks the route with the value the tab kept. The link confirms, the root is
-        // loaded anew, and the tab keeps the value no longer.
+        // THAT LOAD asks the route with no value, for the link the route keeps. The link confirms, the
+        // root is loaded anew, and the mark is off the address.
         await aFreshPage();
         asked = theServer('confirmed');
-        await renderPage(confirmEmailPage.component, PATH);
+        await renderPage(confirmEmailPage.component, MARKED);
         await settle();
-        expect(asked).toEqual([{ path: `${routes.verifyEmail.path}?token=${VALUE}` }]);
+        expect(asked).toEqual([{ path: `${routes.verifyEmail.path}?${VERIFY_EMAIL_KEPT}=1` }]);
         expect(locationSpy.replace.mock.calls).toEqual([['/']]);
+        expect(theAddress()).toBe(PATH);
+        expect(theTabKeeps()).toEqual([]);
+
+        // WHERE THE ROUTE KEEPS NOTHING (its ten minutes passed), the same load goes on as with no
+        // link: a session that waits meets its waiting screen, with nothing said under its button,
+        // and nothing is loaded.
+        await aFreshPage();
+        (globalThis as any).proteinjs = {
+          [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: { signupOpen: true, awaitingEmailConfirmation: { sentTo: EMAIL } },
+        };
+        asked = theServer('nothing kept');
+        await renderPage(confirmEmailPage.component, MARKED);
+        await settle();
+        expect(asked).toEqual([{ path: `${routes.verifyEmail.path}?${VERIFY_EMAIL_KEPT}=1` }]);
+        expect(title()).toBe(CONFIRM_EMAIL_WORDS.title);
+        expect(container.querySelector('[role="status"], [role="alert"]')?.textContent).toBe('');
+        expect(locationSpy.replace).not.toHaveBeenCalled();
+        expect(theAddress()).toBe(PATH);
         expect(theTabKeeps()).toEqual([]);
       } finally {
         window.sessionStorage.clear();

@@ -19,7 +19,10 @@ import moment from 'moment';
  *   each time nothing is sent the answer says why;
  * - where the product asks for the confirmation, what a session whose account waits can still reach of
  *   its own account: the re-send, the question on coming back, and the fact its page carries; and the
- *   link confirms only in the account's own session, ends no session, and sends the welcome once.
+ *   link confirms only in the account's own session, ends no session, and sends the welcome once;
+ * - a link that was answered log in first is kept by the route for that browser, for the one log-in
+ *   that follows: a request with no token that carries the member is answered for it, by the link's
+ *   own rule, and every other answer lets it go.
  * The mail transport and the config are doubled at the module boundary (SignupRoute.test.ts
  * pattern) — the config double records every context it is handed; the db stays real.
  */
@@ -48,7 +51,16 @@ jest.mock('@proteinjs/email-server', () => ({
 import { getDbAsSystem, Reference } from '@proteinjs/db';
 import { SourceRepository } from '@proteinjs/reflection';
 import { Session } from '@proteinjs/server-api';
-import { SIGN_IN_PAGE_FACTS_SCRIPT_KEY, tables, uiRoutes, User, UserAuth, UserRepo } from '@proteinjs/user';
+import {
+  routes,
+  SIGN_IN_PAGE_FACTS_SCRIPT_KEY,
+  tables,
+  uiRoutes,
+  User,
+  UserAuth,
+  UserRepo,
+  VERIFY_EMAIL_KEPT,
+} from '@proteinjs/user';
 import { EmailVerificationToken } from '../src/authentication/EmailVerificationToken';
 import { userCache } from '../src/authorization/userCache';
 import { verifyEmail } from '../src/routes/verifyEmail';
@@ -101,8 +113,23 @@ const signUp = async (email: string): Promise<{ user: User; token: string }> => 
   return { user: await userRow(email), token: mailedToken() };
 };
 
-const invokeVerify = async (query: Record<string, unknown>): Promise<RouteOutcome> => {
+/**
+ * What one browser holds of the route's cookies, as a browser holds them: each request presents
+ * them, and an answer's set and its clear are applied to them. `lastSet` is the cookie the last
+ * answer set, as the route handed it; none where that answer set nothing.
+ */
+type Browser = {
+  cookies: Record<string, string>;
+  lastSet?: { value: string; options: Record<string, unknown> };
+};
+
+/** One request to the route with `query`, from `browser` where one is named and from a browser that holds nothing otherwise. */
+const invokeVerify = async (
+  query: Record<string, unknown>,
+  browser: Browser = { cookies: {} }
+): Promise<RouteOutcome> => {
   const outcome: RouteOutcome = {};
+  browser.lastSet = undefined;
   const response = {
     status(code: number) {
       outcome.status = code;
@@ -111,8 +138,17 @@ const invokeVerify = async (query: Record<string, unknown>): Promise<RouteOutcom
     send(body?: unknown) {
       outcome.body = body as RouteOutcome['body'];
     },
+    cookie(name: string, value: string, options: Record<string, unknown>) {
+      browser.cookies[name] = value;
+      browser.lastSet = { value, options };
+      return this;
+    },
+    clearCookie(name: string) {
+      delete browser.cookies[name];
+      return this;
+    },
   };
-  await verifyEmail.onRequest({ query } as never, response as never);
+  await verifyEmail.onRequest({ query, cookies: { ...browser.cookies } } as never, response as never);
   return outcome;
 };
 
@@ -356,6 +392,92 @@ describe('email verification after sign-up', () => {
       await requestFrom(user.email);
       expect(await invokeVerify({ token })).toEqual({ status: 200, body: { state: 'confirmed' } });
       expect((await userRow(user.email)).emailVerified).toBe(true);
+    });
+
+    it("a link that is answered log in first is kept by the route for that browser, for the one log-in that follows: a request with no token that carries the member confirms it once, only in its account's own session, and a request with neither is refused as ever", async () => {
+      const { user, token } = await signUp('kept-for-a-log-in@test.local');
+      const another = await testEnv.createUser({ name: 'Another', email: 'another-kept@test.local' });
+      const asksForTheKept = { [VERIFY_EMAIL_KEPT]: '1' };
+      const browser: Browser = { cookies: {} };
+      const inDevelopment = process.env.DEVELOPMENT;
+      delete process.env.DEVELOPMENT;
+
+      try {
+        // Nobody signed in: log in first, and the browser now holds the link, in one cookie that no
+        // page reads, sent to this route alone, for ten minutes. The answer holds nothing of it.
+        await requestFrom(undefined);
+        expect(await invokeVerify({ token }, browser)).toEqual({ status: 200, body: { state: 'logInFirst' } });
+        expect(Object.values(browser.cookies)).toEqual([token]);
+        expect(browser.lastSet?.options).toEqual({
+          httpOnly: true,
+          secure: true,
+          sameSite: 'strict',
+          path: routes.verifyEmail.path,
+          maxAge: 10 * 60 * 1000,
+        });
+
+        // Asked for the kept link in another account's session: log in first, and it stays kept.
+        await requestFrom(another.email);
+        expect(await invokeVerify(asksForTheKept, browser)).toEqual({ status: 200, body: { state: 'logInFirst' } });
+        expect(Object.values(browser.cookies)).toEqual([token]);
+        expect((await userRow(user.email)).emailVerified).toBe(false);
+
+        // Asked in its account's own session: confirmed, and the route keeps it no longer.
+        await requestFrom(user.email);
+        expect(await invokeVerify(asksForTheKept, browser)).toEqual({ status: 200, body: { state: 'confirmed' } });
+        expect((await userRow(user.email)).emailVerified).toBe(true);
+        expect(browser.cookies).toEqual({});
+
+        // Once: asked again, nothing is kept, and a request with no token is refused as ever. So is
+        // one from a browser whose ten minutes have passed, which presents nothing.
+        expect(await invokeVerify(asksForTheKept, browser)).toEqual({ status: 400, body: { state: 'invalid' } });
+        expect(await invokeVerify(asksForTheKept)).toEqual({ status: 400, body: { state: 'invalid' } });
+
+        // A second account's link, kept the same way. A request with no token and without the member
+        // is refused as ever, in that account's own session too: nothing is confirmed, and the
+        // refusal lets the kept link go.
+        const { user: second, token: secondToken } = await signUp('kept-and-not-asked-for@test.local');
+        await requestFrom(undefined);
+        expect(await invokeVerify({ token: secondToken }, browser)).toEqual({
+          status: 200,
+          body: { state: 'logInFirst' },
+        });
+        expect(Object.values(browser.cookies)).toEqual([secondToken]);
+        await requestFrom(second.email);
+        expect(await invokeVerify({}, browser)).toEqual({ status: 400, body: { state: 'invalid' } });
+        expect((await userRow(second.email)).emailVerified).toBe(false);
+        expect(browser.cookies).toEqual({});
+
+        // The link itself was not used up by any of it: opened again in its session, it confirms.
+        expect(await invokeVerify({ token: secondToken }, browser)).toEqual({
+          status: 200,
+          body: { state: 'confirmed' },
+        });
+
+        // Every answer but log in first lets a kept link go: the answer for a link that is unknown, and the
+        // answer for the kept link itself once it has lapsed.
+        const { user: third, token: thirdToken } = await signUp('kept-and-then-lapsed@test.local');
+        await requestFrom(undefined);
+        await invokeVerify({ token: thirdToken }, browser);
+        expect(Object.values(browser.cookies)).toEqual([thirdToken]);
+        expect(await invokeVerify({ token: sha256Hex('never issued') }, browser)).toEqual({
+          status: 200,
+          body: { state: 'invalid' },
+        });
+        expect(browser.cookies).toEqual({});
+        await invokeVerify({ token: thirdToken }, browser);
+        expect(Object.values(browser.cookies)).toEqual([thirdToken]);
+        await getDbAsSystem().update(tables.User, {
+          id: third.id,
+          emailVerificationTokenExpiration: moment().subtract(1, 'minute'),
+        });
+        expect(await invokeVerify(asksForTheKept, browser)).toEqual({ status: 200, body: { state: 'expired' } });
+        expect(browser.cookies).toEqual({});
+      } finally {
+        if (inDevelopment !== undefined) {
+          process.env.DEVELOPMENT = inDevelopment;
+        }
+      }
     });
 
     it('confirming ends no session: a second waiting session of the account answers as itself after it; the welcome goes once, also when the write finds the link already used', async () => {

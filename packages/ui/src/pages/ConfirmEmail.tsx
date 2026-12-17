@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Box, Typography } from '@mui/material';
 import { Page } from '@proteinjs/ui';
-import { getSignupService, uiRoutes, UserAuth } from '@proteinjs/user';
+import { getSignupService, uiRoutes, UserAuth, VERIFY_EMAIL_KEPT } from '@proteinjs/user';
 import { Helmet } from 'react-helmet';
 import { Navigate, useLocation } from 'react-router-dom';
 import { AuthGround } from '../auth/AuthGround';
@@ -12,6 +12,7 @@ import { AuthQuietLink } from '../auth/AuthQuietLink';
 import { AuthApi } from '../auth/AuthApi';
 import { CreateAccountQuestion } from '../auth/CreateAccountQuestion';
 import { LoginForm } from '../auth/LoginForm';
+import { ProviderSignInAttempt } from '../auth/ProviderSignInAttempt';
 import { SignInPageFacts } from '../auth/SignInPageFacts';
 import { SignInPasskeyStep, usePasskeyStep } from '../auth/SignInPasskeyStep';
 import { SignInTries, useSignInTries } from '../auth/SignInProviderButtons';
@@ -62,76 +63,102 @@ function arrivalAddress(state: unknown): string | undefined {
   return typeof sentTo === 'string' && sentTo.length > 0 ? sentTo : undefined;
 }
 
-function tokenFromUrl(): string {
-  if (typeof window === 'undefined') {
-    return '';
-  }
-
-  return new URLSearchParams(window.location.search).get('token') || '';
-}
-
 /**
- * THE MAILED LINK'S VALUE, KEPT IN THE TAB'S OWN STORAGE while the address the browser holds does not
- * carry it. A sign-in with a company that begins on the screen the mailed link opens comes back to this
- * page's path alone, so the value is in no address then. The tab's session storage holds it: it is this
- * tab's and this site's alone, it outlives the trip to the company's page and back, and no request and
- * no address carries it.
+ * WHAT THIS PAGE'S OWN ADDRESS SAYS OF A MAILED LINK. The page puts nothing of a link into any store
+ * of the browser: it reads its address, and one of three things there makes it the link's landing.
  *
- * - It is kept when a try begins on that screen while the address does not carry the value (`keep`).
- * - A load of this page whose address carries no value reads it (`kept`).
- * - It is taken out once the route has answered for it, and when the screen is left for the screen of
- *   a mail that was sent (`takeOut`).
- * A tab whose storage cannot be used keeps nothing, and the person opens the mailed link again.
+ * - THE LINK'S VALUE (`token`), as the mail's link carries it.
+ * - THE MARK THAT THE ROUTE KEEPS THE LINK (`link=kept`, `keptByTheRoute`). Where the route answers
+ *   that a log-in comes first, it keeps the link's value itself for the one log-in that follows, for
+ *   ten minutes, where no page can read it. A person who then taps a company's row leaves this site,
+ *   and the company sends the browser back to this page's path alone. So the page's address carries
+ *   this one constant in the link's place: at the row's tap (`markedPath`), so that the browser's own
+ *   Back from the company's page leads to an address that asks the route; and at the load after such
+ *   a log-in. A load at a marked address asks the route with no value, and the route answers for the
+ *   link it keeps. The mark holds nothing of the link, and comes off the address once the route has
+ *   answered (`takeTheMarkOff`).
+ * - THE MARK OF A RETURN FROM A COMPANY (`ProviderSignInAttempt.cameBackTo`): the sign-in that began
+ *   on the link's screen is finished first, on that same screen.
  */
-class KeptLinkValue {
-  private static readonly KEY = '@proteinjs/user-ui/email-confirmation-link';
+class LinkInTheAddress {
+  /** The mark, as it stands in an address: the key `link` and, under it, the one word of the route's own member. */
+  private static readonly MARK = `link=${VERIFY_EMAIL_KEPT}`;
 
-  /** The value the tab keeps, or none. */
-  static kept(): string {
-    try {
-      return KeptLinkValue.storage()?.getItem(KeptLinkValue.KEY) || '';
-    } catch (error) {
-      return '';
-    }
+  /** The link's value the address carries, or none. */
+  static token(): string {
+    return new URLSearchParams(LinkInTheAddress.query()).get('token') || '';
   }
 
-  /** The tab keeps `value` from here on. */
-  static keep(value: string): void {
-    try {
-      KeptLinkValue.storage()?.setItem(KeptLinkValue.KEY, value);
-    } catch (error) {
-      // Nothing is kept: the person opens the mailed link again.
-    }
+  /** Whether the address says the route keeps the link. */
+  static keptByTheRoute(): boolean {
+    return LinkInTheAddress.parts().includes(LinkInTheAddress.MARK);
   }
 
-  /** The tab keeps the value no longer. */
-  static takeOut(): void {
-    try {
-      KeptLinkValue.storage()?.removeItem(KeptLinkValue.KEY);
-    } catch (error) {
-      // Nothing was kept that can be taken out.
-    }
+  /** Whether the address makes this page a link's landing: by the link's value, by the mark, or by a company's return. */
+  static stands(): boolean {
+    return (
+      LinkInTheAddress.token().length > 0 ||
+      LinkInTheAddress.keptByTheRoute() ||
+      ProviderSignInAttempt.cameBackTo(LinkInTheAddress.query())
+    );
   }
 
-  /** The tab's own storage, where there is a tab. */
-  private static storage(): Storage | undefined {
-    return typeof window === 'undefined' ? undefined : window.sessionStorage;
+  /** This page's path with the mark and nothing else: the address that asks the route for the link it keeps. */
+  static markedPath(): string {
+    return `${window.location.pathname}?${LinkInTheAddress.MARK}`;
+  }
+
+  /**
+   * The address loaded anew once a log-in on the link's screen has opened a session: the address
+   * the browser holds, link and all, where it carries the link's value; and otherwise this page's
+   * path with the mark, for the link the route keeps.
+   */
+  static afterALogIn(): string {
+    return LinkInTheAddress.token()
+      ? `${window.location.pathname}${window.location.search}`
+      : LinkInTheAddress.markedPath();
+  }
+
+  /** Takes the mark off the address the browser holds, in place, and changes nothing else of it. */
+  static takeTheMarkOff(): void {
+    const parts = LinkInTheAddress.parts();
+    const others = parts.filter((part) => part !== LinkInTheAddress.MARK);
+    if (others.length === parts.length) {
+      return;
+    }
+
+    const { pathname, hash } = window.location;
+    const query = others.length > 0 ? `?${others.join('&')}` : '';
+    window.history.replaceState(window.history.state, '', `${pathname}${query}${hash}`);
+  }
+
+  /** The parts of the query of the address the browser holds, each as it stands there. */
+  private static parts(): string[] {
+    return LinkInTheAddress.query()
+      .replace(/^\?/, '')
+      .split('&')
+      .filter((part) => part.length > 0);
+  }
+
+  /** The query of the address the browser holds; empty where there is none. */
+  private static query(): string {
+    return (typeof window === 'undefined' ? '' : window.location.search) || '';
   }
 }
 
 /**
  * THE EMAIL CONFIRMATION'S PAGE, at the address the mail's link carries (`uiRoutes.account.verifyEmail`),
- * open to everyone. With a token it is the link's landing; without one it is the one screen of a
- * session whose account waits for its address to be confirmed (`AuthenticatedPageContainer` sends such
- * a session here from every other address).
+ * open to everyone. Where its address says so it is the link's landing (`LinkInTheAddress`); otherwise
+ * it is the one screen of a session whose account waits for its address to be confirmed
+ * (`AuthenticatedPageContainer` sends such a session here from every other address).
  *
  * AN ARRIVAL THAT CARRIES AN ADDRESS (`ConfirmEmailLocationState`), with nobody signed in, is shown the
- * waiting screen for that address, whatever the page says of the session and whatever link the page
- * holds: a sign-in with a company went on as a sign-up at that address, and a mail went to it. The
+ * waiting screen for that address, whatever the page says of the session and whatever its address says
+ * of a link: a sign-in with a company went on as a sign-up at that address, and a mail went to it. The
  * address the screen names is the one that sign-in's door answered, and nothing else.
  *
- * The link's value is the one the address carries, else the one the tab kept while a sign-in with a
- * company that began on the link's screen was away (`KeptLinkValue`).
+ * What the address says of a link is read once, as the page first renders: the page takes its marks
+ * off the address while it stands. The page keeps the link's value nowhere but in that one read.
  *
  * EVERY ACT HERE THAT CHANGES WHO THE SESSION IS LOADS ITS DESTINATION ANEW (`window.location.replace`):
  * a confirmation loads the root, Log out loads Log in, Use a different email loads Sign up. The page's
@@ -139,7 +166,7 @@ class KeptLinkValue {
  * container would send a visitor straight back here.
  */
 const ConfirmEmailComponent: React.FC = () => {
-  const [token] = useState(() => tokenFromUrl() || KeptLinkValue.kept());
+  const [link] = useState(() => ({ stands: LinkInTheAddress.stands(), token: LinkInTheAddress.token() }));
   // Read on a line of its own, on every render, and chosen between afterwards: a hook is never
   // called on one side of a choice.
   const arrival = arrivalAddress(useLocation().state);
@@ -147,31 +174,39 @@ const ConfirmEmailComponent: React.FC = () => {
     return <WaitingScreen sentTo={arrival} linkGone={false} arrived />;
   }
 
-  return token ? <LinkLanding token={token} /> : <WithoutALink linkGone={false} />;
+  return link.stands ? <LinkLanding token={link.token} /> : <WithoutALink linkGone={false} />;
 };
 
 /**
- * The mail's link was opened. The route is asked once, and nothing but the bare ground paints until it
- * has answered (no screen shows and then goes):
+ * The page's address says a mailed link is to be followed (`LinkInTheAddress`). `token` is the link's
+ * value where the address carried it, and empty where the route keeps the link. The route is asked
+ * once, with that value or with none, and nothing but the bare ground paints until it has answered (no
+ * screen shows and then goes):
  * - confirmed: the root is loaded anew, and nothing is said;
- * - log in first (nobody signed in, or another account): the log-in form under its own title, and the
- *   same address is loaded anew after the log-in, so the link is asked again in that session. For an
- *   account that must use a passkey the form hands its step to this page, which draws it in the form's
- *   place under the same title (`SignInPasskeyStep`), and the address is loaded anew once it passes;
+ * - log in first (nobody signed in, or another account): the log-in form under its own title. After the
+ *   log-in the address the browser holds is loaded anew where it carries the link, so the link is asked
+ *   again in that session; where it does not, this page's path is loaded with the mark that the route
+ *   keeps the link (`LinkInTheAddress.afterALogIn`). For an account that must use a passkey the form
+ *   hands its step to this page, which draws it in the form's place under the same title
+ *   (`SignInPasskeyStep`), and the same address is loaded once it passes;
  * - a link that no longer works (used, lapsed, or replaced by a newer one): the page goes on as with no
  *   link, saying so. Where the page says this session waits it first asks once whether it still does:
- *   the fact can be older than a confirmation made a moment ago by the person's own other tap.
- * A call that cannot be made goes on as with no link, and says nothing.
+ *   the fact can be older than a confirmation made a moment ago by the person's own other tap;
+ * - nothing kept (asked with no value, and the route keeps no link for this browser: its ten minutes
+ *   have passed, or the browser takes no cookie): the page goes on as with no link, and says nothing.
+ * A call that cannot be made goes on as with no link, and says nothing. Once the route has answered,
+ * whatever it answered, the mark that it keeps the link is off the address.
  *
  * THE LOG-IN FIRST SCREEN HOSTS A SIGN-IN WITH A COMPANY, as the log-in page does: under its form's
- * button stands a row for each company a person can sign in with here, and no other row. A try that
- * begins there takes the link's value off the address the browser holds and keeps it in the tab
- * (`KeptLinkValue`), so the company sends the browser back to this page's path alone and the value is
- * in no address the company or its return ever holds. The page that the browser comes back to
- * finishes the sign-in before it asks the route anything (`useProviderReturn`), drawing its plain
- * ground alone until the door has answered:
- * - a session that is open loads this page's own path anew, and that load asks the route with the
- *   value the tab kept: the link confirms, or no longer works, as above;
+ * button stands a row for each company a person can sign in with here, and no other row. The route
+ * keeps the link from the moment it answered log in first, so a try that begins there keeps nothing.
+ * A company's row rewrites the address the browser holds to this page's path with the mark, and then
+ * begins: the link's value is in no address the company or its return ever holds, and the browser's
+ * own Back from the company's page leads to an address that asks the route. The page that the browser
+ * comes back to finishes the sign-in before it asks the route anything (`useProviderReturn`), drawing
+ * its plain ground alone until the door has answered:
+ * - a session that is open loads this page's path with the mark, and that load asks the route with no
+ *   value: the link the route keeps confirms, or no longer works, as above;
  * - where an account may be made, the question takes the form's place (`CreateAccountQuestion`), with
  *   its two acts, as on the log-in page;
  * - every other ending is said above the fields, and the line of what was kept for one log-in stands
@@ -182,9 +217,11 @@ const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
   // The one owner of what this screen last said, as on the log-in page: the line a passkey step ended
   // on and what a return from a company ended on are each written into it.
   const tries = useSignInTries({ arrival: undefined, stepLine: passkey.returnedWith, emptyStepLine: passkey.leave });
-  // A person logs in on this screen, so it hosts the return as the log-in page does. An open session
-  // loads the screen's own path anew.
-  const returning = useProviderReturn({ page: 'log-in', tries, destination: window.location.pathname });
+  // The address loaded anew under the session a log-in on this screen makes, by the form, by the
+  // device's own step or by a company: read from the address the browser holds as this render runs.
+  const destination = LinkInTheAddress.afterALogIn();
+  // A person logs in on this screen, so it hosts the return as the log-in page does.
+  const returning = useProviderReturn({ page: 'log-in', tries, destination });
   // A browser that came back from a company finishes that sign-in first: the route is asked nothing
   // by this load, and the screen it comes back to is the one the try began on.
   const [cameBack] = useState(returning.shows === 'ground');
@@ -198,9 +235,14 @@ const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
     asked.current = true;
 
     const follow = async (): Promise<LinkOutcome | undefined> => {
-      const state = await new AuthApi().confirmEmail(token);
-      // The route has answered for the link: the tab keeps its value no longer.
-      KeptLinkValue.takeOut();
+      // With the link's value where the address carried it, and with none for the link the route keeps.
+      const state = await new AuthApi().confirmEmail(token || undefined);
+      // The route has answered: the mark that it keeps the link comes off the address.
+      LinkInTheAddress.takeTheMarkOff();
+      if (state === 'nothingKept') {
+        // The route keeps no link for this browser: on as with no link, and nothing is said.
+        return 'unanswered';
+      }
       if (state === 'confirmed') {
         window.location.replace('/');
         return undefined;
@@ -234,8 +276,6 @@ const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
     return <AuthGround />;
   }
   if (outcome === 'logInFirst') {
-    // This same address, link and all, loaded anew under the session the log-in made.
-    const destination = `${window.location.pathname}${window.location.search}`;
     if (returning.shows === 'question') {
       // No account uses the company's sign-in, and one may be made: the question, in the form's place.
       return (
@@ -248,23 +288,13 @@ const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
       );
     }
 
-    /** While the address does not carry the link's value and a try from this screen is out, the tab keeps it. */
-    const keptWhileAway = () => {
-      if (!tokenFromUrl()) {
-        KeptLinkValue.keep(token);
-      }
-    };
     const hosted: SignInTries = {
       ...tries,
-      begin: () => {
-        keptWhileAway();
-        tries.begin();
-      },
       rowBegins: (row: string) => {
-        // A company's row was tapped. The value comes off the address the browser holds before the
-        // door is asked, so the page the company sends the browser back to is this page's path alone.
-        window.history.replaceState(window.history.state, '', window.location.pathname);
-        keptWhileAway();
+        // A company's row was tapped. Before the door is asked, the address the browser holds becomes
+        // this page's path with the mark that the route keeps the link: the link's value is in no
+        // address from here on, and Back from the company's page leads to an address that asks the route.
+        window.history.replaceState(window.history.state, '', LinkInTheAddress.markedPath());
         tries.rowBegins(row);
       },
     };
@@ -352,10 +382,6 @@ const WaitingScreen: React.FC<{ sentTo: string; linkGone: boolean; arrived?: boo
   const leaving = useRef(false);
 
   useEffect(() => {
-    if (arrived) {
-      // The screen a mailed link opened is left for this one: the tab keeps that link's value no longer.
-      KeptLinkValue.takeOut();
-    }
     let asking = false;
     const askOnComingBack = async () => {
       if (asking || document.visibilityState !== 'visible') {

@@ -72,7 +72,8 @@ export const routes: { [name: string]: { path: string; method: 'get' | 'post' | 
   /**
    * Confirms an account's email address from the token in its mailed link (`?token=`), answering
    * `{ state: VerifyEmailState }` as JSON for the page that calls it (user-server
-   * src/routes/verifyEmail.ts). The answer never names an address.
+   * src/routes/verifyEmail.ts). The answer never names an address. A request that carries no token
+   * and the member `VERIFY_EMAIL_KEPT` is answered for the link the route keeps for that browser.
    */
   verifyEmail: { path: '/user/verify-email', method: 'get' },
   /**
@@ -95,6 +96,15 @@ export const routes: { [name: string]: { path: string; method: 'get' | 'post' | 
  * - 'invalid': unknown, malformed, already used, or replaced by a newer link.
  */
 export type VerifyEmailState = 'confirmed' | 'logInFirst' | 'expired' | 'invalid';
+
+/**
+ * The one member, beside the token, a request to `routes.verifyEmail` may carry in its query. A
+ * request that carries it and no token asks the route to answer for the link it keeps for that
+ * browser: a link that was opened where a log-in came first, kept for the one log-in that follows.
+ * The member holds nothing of the link. The page whose address is to ask so carries the same word
+ * as the value of `link` in its own query (`link=kept`), and nothing of the link either.
+ */
+export const VERIFY_EMAIL_KEPT = 'kept';
 
 /**
  * The mark of a return from a company: one key of the query, with no value, that
