@@ -1,10 +1,11 @@
 import { Route } from '@proteinjs/server-api';
-import { routes, VerifyEmailState } from '@proteinjs/user';
+import { routes, VERIFY_EMAIL_KEPT, VerifyEmailState } from '@proteinjs/user';
 import { Logger } from '@proteinjs/logger';
 import { RequestDigests } from '@proteinjs/util-node';
 import { EmailVerificationToken } from '../authentication/EmailVerificationToken';
 import { EmailConfirmation } from '../services/EmailConfirmation';
 import { Signup } from '../services/Signup';
+import { KeptEmailLink } from './KeptEmailLink';
 
 /**
  * `GET /user/verify-email?token=` — confirms an account's email address from the token in its
@@ -34,14 +35,27 @@ import { Signup } from '../services/Signup';
  *     is 'confirmed' all the same, with no second welcome.
  * An account the confirmation is not asked of (one made before the product asked) is confirmed by its
  * link alone, exactly as where no product asks.
+ *
+ * THE LINK IS KEPT FOR THE ONE LOG-IN THAT FOLLOWS (`KeptEmailLink`). With the answer 'logInFirst',
+ * and with no other, the route keeps the link's value for that browser in a cookie of its own, for
+ * ten minutes: the person then logs in, which may take them to another site and back, and the page
+ * they come back to holds the link in no address. A request that carries no token and the member
+ * `VERIFY_EMAIL_KEPT` is answered for the kept link, by every rule above: it confirms only in its
+ * account's own session. A request with a token is answered for that token, whatever is kept. Every
+ * answer but 'logInFirst' clears what is kept, the refusal of a request with neither included.
  */
 export const verifyEmail: Route = {
   path: routes.verifyEmail.path,
   method: routes.verifyEmail.method,
   onRequest: async (request, response): Promise<void> => {
     const logger = new Logger({ name: 'verifyEmail' });
-    const { token } = request.query ?? {};
+    const kept = new KeptEmailLink(request, response);
+    const query = request.query ?? {};
+    // The token is the query's; or, for a request that carries no token and does carry the member,
+    // the link the route keeps for this browser. With neither, the request is refused as ever.
+    const token = query.token || (VERIFY_EMAIL_KEPT in query ? kept.kept() : undefined);
     if (!token) {
+      kept.clear();
       response.status(400).send({ state: 'invalid' satisfies VerifyEmailState });
       return;
     }
@@ -53,6 +67,7 @@ export const verifyEmail: Route = {
         message: `Invalid email verification token used`,
         obj: { reason: resolution.status, token: verification.fingerprint(token) },
       });
+      kept.clear();
       response.status(200).send({ state: 'invalid' satisfies VerifyEmailState });
       return;
     }
@@ -60,6 +75,7 @@ export const verifyEmail: Route = {
     const account = new RequestDigests().account(resolution.user.email);
     if (resolution.status === 'expired') {
       logger.info({ message: `Expired email verification token used`, obj: { account } });
+      kept.clear();
       response.status(200).send({ state: 'expired' satisfies VerifyEmailState });
       return;
     }
@@ -68,10 +84,17 @@ export const verifyEmail: Route = {
     const asked = confirmation.isAskedOf(resolution.user);
     if (asked && confirmation.sessionAddress() !== resolution.user.email.toLowerCase()) {
       logger.info({ message: `Email verification link opened outside its account's session`, obj: { account } });
+      // The one answer that keeps the link: a log-in follows, and the page that comes back asks for it. A link
+      // that resolved is one well-formed text.
+      if (typeof token === 'string') {
+        kept.keep(token);
+      }
       response.status(200).send({ state: 'logInFirst' satisfies VerifyEmailState });
       return;
     }
 
+    // Every answer from here on is one of the others: what was kept is kept no longer.
+    kept.clear();
     const wonTheWrite = await verification.confirm(resolution.user, resolution.token);
     if (!wonTheWrite && !asked) {
       logger.info({ message: `Email verification token already spent`, obj: { account } });

@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync, statSync } from 'fs';
+import { join, relative } from 'path';
 import { ReturnTo } from '../src/auth/ReturnTo';
 
 /**
@@ -43,5 +45,35 @@ describe('ReturnTo.landing', () => {
   it('with no returnTo at all lands on home', () => {
     expect(ReturnTo.landing('')).toBe('/');
     expect(ReturnTo.landing('#other=1')).toBe('/');
+  });
+});
+
+/**
+ * WHAT THE PAGES KEEP IN THE BROWSER FROM ONE LOAD TO THE NEXT: nothing. Where a sign-in lands rides
+ * the address (`ReturnTo`), and so does everything else a page here needs once the browser has been
+ * to another site and back: it is in the address the browser comes back to, or with the route that
+ * began the trip. A browser may hand a page that comes back an older copy of a store, so a page that
+ * leaned on one would lose what it put there. The rule is read from the source itself, comments and
+ * all: no file of the pages names a store of the browser.
+ */
+describe('what the pages keep in the browser from one load to the next', () => {
+  const SRC = join(__dirname, '..', 'src');
+  const A_STORE =
+    /\b(sessionStorage|localStorage|indexedDB|cookieStore)\b|\bdocument\s*\.\s*cookie\b|\bwindow\s*\.\s*name\b/;
+  const filesUnder = (folder: string): string[] =>
+    readdirSync(folder).reduce<string[]>((found, name) => {
+      const path = join(folder, name);
+      return found.concat(statSync(path).isDirectory() ? filesUnder(path) : [path]);
+    }, []);
+
+  it('nothing: no source file of the pages names a store of the browser', () => {
+    const sources = filesUnder(SRC).filter((path) => /\.tsx?$/.test(path));
+    expect(sources.length).toBeGreaterThan(0);
+
+    const naming = sources
+      .filter((path) => A_STORE.test(readFileSync(path, 'utf8')))
+      .map((path) => relative(SRC, path));
+
+    expect(naming).toEqual([]);
   });
 });

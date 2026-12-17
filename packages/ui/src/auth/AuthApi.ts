@@ -13,9 +13,17 @@ import {
   SIGN_IN_PROVIDER_KEYS,
   SignInProviderKey,
   UserSignup,
+  VERIFY_EMAIL_KEPT,
   VerifyEmailState,
   routes,
 } from '@proteinjs/user';
+
+/**
+ * What the confirm route answered a page, or `nothingKept`: the page asked with no token, for the
+ * link the route keeps for this browser, and the route keeps none (its ten minutes passed, or the
+ * browser carried nothing). `nothingKept` is this package's own word: it is not on the wire.
+ */
+export type ConfirmEmailAnswer = VerifyEmailState | 'nothingKept';
 
 /**
  * The passkey step the sign-in door answers IN PLACE OF a session, for an account that must use
@@ -442,12 +450,19 @@ export class AuthApi {
 
   /**
    * Asks the route to confirm the address from the token a mailed link carried, and resolves with what
-   * it answered (`VerifyEmailState`) for the page to follow.
+   * it answered (`VerifyEmailState`) for the page to follow. With no token, it asks for the link the
+   * route keeps for this browser (a link that was opened where a log-in came first): the request
+   * carries one member that says so and nothing of the link, and the route's refusal of it means that
+   * nothing is kept (`nothingKept`).
    */
-  async confirmEmail(token: string): Promise<VerifyEmailState> {
-    const response = await this.send(`${routes.verifyEmail.path}?token=${encodeURIComponent(token)}`, {
+  async confirmEmail(token?: string): Promise<ConfirmEmailAnswer> {
+    const asked = token ? `token=${encodeURIComponent(token)}` : `${VERIFY_EMAIL_KEPT}=1`;
+    const response = await this.send(`${routes.verifyEmail.path}?${asked}`, {
       method: routes.verifyEmail.method,
     });
+    if (!token && response.status === 400) {
+      return 'nothingKept';
+    }
     const body = await response.json();
     return body.state;
   }
