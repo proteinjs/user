@@ -924,6 +924,7 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
         for (const role of ['people-desk', 'admin']) {
           const owner = await withPassword(await person(`passkey.change.${role}`, [role]));
           const account = new RequestDigests().account(owner.email);
+          const stored = (await row(owner.id)).password;
           try {
             // Ten tries with a password that is not the account's, each answered as a wrong one.
             const wrong = await change('not the password');
@@ -938,7 +939,7 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
             const checked = checks.mock.calls.length;
             expect(await change(PASSWORD)).toEqual({ updated: false, error: SignInThrottle.ANSWER });
             expect(checks.mock.calls.length).toBe(checked);
-            expect((await row(owner.id)).password).toBe(sha256Hex(PASSWORD));
+            expect((await row(owner.id)).password).toBe(stored);
             expect(await signInThrottle.admit('a client of this case alone', account)).toBe('account');
 
             // Once the count is cleared, the account's own password changes it.

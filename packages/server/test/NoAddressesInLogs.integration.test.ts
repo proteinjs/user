@@ -1284,7 +1284,7 @@ describe('no e-mail address reaches the server log', () => {
       await getDbAsSystem().insert(tables.User, {
         name: 'Company Confirms',
         email,
-        password: sha256Hex('correct-password'),
+        password: await new PasswordHasher().hash('correct-password'),
         emailVerified: true,
         roles: [],
       });
