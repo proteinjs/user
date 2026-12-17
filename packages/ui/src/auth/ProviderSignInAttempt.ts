@@ -1,4 +1,4 @@
-import { PROVIDER_RETURN_MARK } from '@proteinjs/user';
+import { PROVIDER_RETURN_LAPSED, PROVIDER_RETURN_MARK } from '@proteinjs/user';
 import type { ProviderConfirmedAct, ProviderSheetAsk, ProviderSignInEnding, SignInProviderKey } from '@proteinjs/user';
 import { AuthApi, ProviderSignInFinish } from './AuthApi';
 import type { AuthPageProduct, SignInPage, SignInProviderSheet, SignInProviderWindow } from './AuthPageProduct';
@@ -34,7 +34,8 @@ export type ProviderSignInStart =
  *   browser did not come back from a company at all, and none where the person closed the window
  *   or the sheet the product's own app ran the sign-in through. `asksToLogIn` says that the
  *   sentence asks the person to log in the way they usually do: it is for a page a person can log
- *   in on.
+ *   in on. Where the return's mark says the sign-in had lapsed, `sentence` is the one sentence of
+ *   that (`SignInEndings.lapsed`).
  */
 export type ProviderSignInReturn =
   | { status: 'open' }
@@ -79,6 +80,14 @@ export type ProviderSignInInPlace =
  * then shows the plain page and asks nothing. So the door is asked once for a return, and a finish
  * that finds no mark on the browser's address asks nothing and says nothing. The door reads the
  * sign-in from cookies of its own, so the finish hands it nothing.
+ *
+ * A RETURN WHOSE SIGN-IN HAD LAPSED. Where the sign-in the browser came back from had lapsed with
+ * no answer taken, the mark carries one value (`PROVIDER_RETURN_LAPSED`) and there is nothing to
+ * finish. The mark comes off the address as every mark does, nothing is asked, and the finish
+ * answers one fixed sentence (`SignInEndings.lapsed`). It does so only where every mark on the
+ * address is exactly the key, `=` and that value. Where a mark with no value, with an empty one or
+ * with any other stands there, alone or beside it, the return is finished as every return is. The
+ * value is a constant and proves nothing, so that one sentence is all that follows from it.
  *
  * Neither half throws, and no words of an exception reach the person. What a half ended on is one
  * sentence: the door's own where it sent one (too many tries, an account that is deactivated or
@@ -217,9 +226,14 @@ export class ProviderSignInAttempt {
   async finish(page?: SignInPage): Promise<ProviderSignInReturn> {
     try {
       // The mark comes off the address before the door is asked. Where the address holds no mark this
-      // return was finished already, and the door is asked nothing.
-      if (!ProviderSignInAttempt.takeTheMarkOff()) {
+      // return was finished already, and the door is asked nothing. Where every mark says the sign-in
+      // had lapsed there is nothing to finish: nothing is asked, and the page says the one sentence of that.
+      const stood = ProviderSignInAttempt.takeTheMarkOff();
+      if (stood === 'none') {
         return { status: 'ended' };
+      }
+      if (stood === 'lapsed') {
+        return { status: 'ended', sentence: this.endings.lapsed() };
       }
       return this.cameTo(await this.api.finishProviderSignIn(), page);
     } catch (error: unknown) {
@@ -409,20 +423,23 @@ export class ProviderSignInAttempt {
   }
 
   /**
-   * Takes the mark off the address the browser holds, in place, and changes nothing else of it.
-   * Answers whether the mark stood there.
+   * Takes the mark off the address the browser holds, in place, and changes nothing else of it:
+   * every part of the query that is the mark comes off. Answers what stood there: `none` where no
+   * part is the mark, and nothing is changed; `lapsed` where every such part says the sign-in had
+   * lapsed (`saysLapsed`); and `returned` where a plain mark stood, alone or beside one that says so.
    */
-  private static takeTheMarkOff(): boolean {
+  private static takeTheMarkOff(): 'none' | 'returned' | 'lapsed' {
     const { pathname, search, hash } = window.location;
     const parts = ProviderSignInAttempt.partsOf(search);
-    const others = parts.filter((part) => !ProviderSignInAttempt.isTheMark(part));
-    if (others.length === parts.length) {
-      return false;
+    const marks = parts.filter((part) => ProviderSignInAttempt.isTheMark(part));
+    if (marks.length === 0) {
+      return 'none';
     }
 
+    const others = parts.filter((part) => !ProviderSignInAttempt.isTheMark(part));
     const query = others.length > 0 ? `?${others.join('&')}` : '';
     window.history.replaceState(window.history.state, '', `${pathname}${query}${hash}`);
-    return true;
+    return marks.every((mark) => ProviderSignInAttempt.saysLapsed(mark)) ? 'lapsed' : 'returned';
   }
 
   /** The parts of a query, each as it stands in the address. */
@@ -433,5 +450,13 @@ export class ProviderSignInAttempt {
   /** Whether a part of a query is the mark: the key alone, as the door writes it, or the key with a value. */
   private static isTheMark(part: string): boolean {
     return part === PROVIDER_RETURN_MARK || part.startsWith(`${PROVIDER_RETURN_MARK}=`);
+  }
+
+  /**
+   * Whether a part of a query is the mark saying the sign-in had lapsed: exactly the key, `=` and
+   * `PROVIDER_RETURN_LAPSED`. The key with no value, with an empty one or with any other is the plain mark.
+   */
+  private static saysLapsed(part: string): boolean {
+    return part === `${PROVIDER_RETURN_MARK}=${PROVIDER_RETURN_LAPSED}`;
   }
 }

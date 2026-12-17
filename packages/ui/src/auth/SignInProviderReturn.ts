@@ -79,7 +79,8 @@ export type ProviderReturnPlace = { inPlace: InPlaceHost } & (
  * as it arrives (`LoginLocationState`). Every other ending of a try that began here is said here.
  *
  * The door is asked once for a return: once by a page, whatever the page renders afterwards, and
- * not again by a page that is mounted anew once the mark is off the address the browser holds.
+ * not again by a page that is mounted anew once the mark is off the address the browser holds. A
+ * return whose mark says its sign-in had lapsed is finished with nothing asked.
  */
 export function useProviderReturn(host: {
   /**

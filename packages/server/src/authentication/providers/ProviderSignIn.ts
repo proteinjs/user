@@ -4,6 +4,7 @@ import { Logger } from '@proteinjs/logger';
 import { Session } from '@proteinjs/server-api';
 import {
   PROVIDER_APP_RETURN_MEMBER,
+  PROVIDER_RETURN_LAPSED,
   PROVIDER_RETURN_MARK,
   ProviderConfirmedAct,
   ProviderSignInBegun,
@@ -97,7 +98,11 @@ type FollowedProof = { provider: SignInProviderKey; proved: ProvenIdentity; arri
  * description alone (`IdTokenVerifier`). What the answer proved is kept in the row; an answer that
  * proved nothing is kept as the name the try ends under. The browser that carried the answer is
  * handed a second one-time value as a cookie, and is sent back to the page the try began on with
- * one mark in that page's query (`PROVIDER_RETURN_MARK`). The callback reads no session and opens
+ * one mark in that page's query (`PROVIDER_RETURN_MARK`). A try that lapsed with no answer taken
+ * is read and never taken (`AuthChallenges.landingOfLapsedTry`). The browser is then sent to the
+ * page that try began on, with the mark saying so (`PROVIDER_RETURN_LAPSED`), and is handed no
+ * cookie. A try that returns to the product's own app, and an answer for which no such row is
+ * read, go to the log-in page with the plain mark. The callback reads no session and opens
  * none, and it answers every request itself, a failure of its own included: always a 303 with no
  * body that is never stored, because a browser arrives here as a whole page and a person is never
  * left on a page with no words.
@@ -327,6 +332,7 @@ export class ProviderSignIn {
     notOn: 'the company is not on here',
     notASmallForm: 'the answer is not a small urlencoded form',
     noOpenTry: 'the answer finds no open try',
+    lapsed: 'the answer finds a try that has lapsed',
     otherForm: 'the answer came in the other form than its company answers in',
     otherIssuer: 'the answer names an issuer that is not its company',
     declined: 'the person declined at the company',
@@ -1222,8 +1228,15 @@ export class ProviderSignIn {
     // The first thing done with an answer, before the company is asked anything: a try takes one.
     const answered = await this.challenges.answerProviderTry(answer.carried);
     if (!answered) {
-      this.refused(ProviderSignIn.REFUSALS.noOpenTry);
-      return logInPage;
+      // A try that lapsed with no answer taken is read and never taken. The read comes before the line.
+      const beganOn = await this.challenges.landingOfLapsedTry(answer.carried);
+      if (beganOn === undefined) {
+        this.refused(ProviderSignIn.REFUSALS.noOpenTry);
+        return logInPage;
+      }
+
+      this.refused(ProviderSignIn.REFUSALS.lapsed);
+      return ProviderSignIn.marked(beganOn, PROVIDER_RETURN_LAPSED);
     }
 
     let kept: KeptOfAnAnswer = { ending: 'did-not-finish' };
@@ -1614,12 +1627,16 @@ export class ProviderSignIn {
     };
   }
 
-  /** `landing` with the mark of a return added to its query, and nothing else of it changed. */
-  private static marked(landing: string): string {
+  /**
+   * `landing` with the mark of a return added to its query, and nothing else of it changed. The
+   * mark is the key alone, or, with `says`, the key, `=` and that value.
+   */
+  private static marked(landing: string, says?: typeof PROVIDER_RETURN_LAPSED): string {
     const fragmentAt = landing.indexOf('#');
     const address = fragmentAt === -1 ? landing : landing.slice(0, fragmentAt);
     const fragment = fragmentAt === -1 ? '' : landing.slice(fragmentAt);
-    return `${address}${address.includes('?') ? '&' : '?'}${PROVIDER_RETURN_MARK}${fragment}`;
+    const mark = says === undefined ? PROVIDER_RETURN_MARK : `${PROVIDER_RETURN_MARK}=${says}`;
+    return `${address}${address.includes('?') ? '&' : '?'}${mark}${fragment}`;
   }
 
   /**

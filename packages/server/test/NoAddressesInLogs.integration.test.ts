@@ -19,6 +19,7 @@ import { WebAuthnVerifier } from '../src/authentication/passkeys/WebAuthnVerifie
 import { IdTokenVerifier } from '../src/authentication/providers/IdTokenVerifier';
 import { KeptForLogIn } from '../src/authentication/providers/KeptForLogIn';
 import { LinkedIdentities } from '../src/authentication/providers/LinkedIdentities';
+import { ProviderSignIn } from '../src/authentication/providers/ProviderSignIn';
 import { SignInAddedEmails } from '../src/emails/SignInAddedEmails';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { PasswordResetToken } from '../src/authentication/PasswordResetToken';
@@ -62,7 +63,8 @@ const testEnv = new UserServerTestEnvironment();
  * - the sign-in's passkey step: a refused second step;
  * - a log-in by a passkey alone: a refused try, before and after its answer verified;
  * - a sign-in at a company: a try that reached an account and was refused, one that reached none,
- *   a company's error, a start and an answer with no try, and a failure inside the callback;
+ *   a company's error, a start and an answer with no try, an answer that comes after its try
+ *   lapsed, and a failure inside the callback;
  * - a sign-in at a company that makes an account: one made at once, one made by the door's third
  *   body, a sign-up the product's check refuses or drops, a rule that rejects in words that name the
  *   address, and a third body with nothing kept;
@@ -545,7 +547,7 @@ describe('no e-mail address reaches the server log', () => {
     }
   });
 
-  it(`a sign-in at a company: each try that opened no session is one "Sign-in refused" line with a reason of the route's own, naming the company by its key once the try or the product has named it and the account by its digest only once the answer verified and reached an account; a failure inside the callback is one error line of the same kind; and no line carries an address, an id at the company, a value of the try, a code, or a word of the company's or of the request's that the route does not list`, async () => {
+  it(`a sign-in at a company: each try that opened no session is one "Sign-in refused" line with a reason of the route's own, naming the company by its key once the try or the product has named it and the account by its digest only once the answer verified and reached an account; an answer that comes after its try lapsed is one such line with a reason of its own, which names no company and no account and holds nothing of the try's landing; a failure inside the callback is one error line of the same kind; and no line carries an address, an id at the company, a value of the try, a code, or a word of the company's or of the request's that the route does not list`, async () => {
     const google = new PlayedSignInCompany('google');
     await PlayedSignInCompany.play(google);
     objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [PlayedSignInCompany.on(google)];
@@ -642,6 +644,19 @@ describe('no e-mail address reaches the server log', () => {
           error: expect.any(String),
         });
         await ask(providerCallbackByQuery, undefined, { state: 'a-value-no-try-has', code: 'a-code-of-no-try' });
+        // An answer that comes after its try lapsed. The try began on a landing that carries a word of
+        // its own, and its row's time is put a second into the past by one write, as system.
+        const known = (await getDbAsSystem().query(tables.AuthChallenge, {})).map((row) => row.id);
+        const lapsing = await ask(providerSignIn, { provider: 'google', landing: '/login?from=a-word-of-the-landing' });
+        const lapsed = await google.sendsBack(lapsing.address, google.person('logs-company-person-6'));
+        values.push(lapsed.state, lapsed.code, String(new URL(lapsing.address).searchParams.get('nonce')));
+        const [row, ...others] = (await getDbAsSystem().query(tables.AuthChallenge, {})).filter(
+          (made) => !known.includes(made.id)
+        );
+        expect(others).toEqual([]);
+        expect(row.payload).toMatchObject({ landing: '/login?from=a-word-of-the-landing' });
+        await getDbAsSystem().update(tables.AuthChallenge, { id: row.id, expiresAt: moment().subtract(1, 'second') });
+        await ask(providerCallbackByQuery, undefined, lapsed);
         // The callback fails inside, and what was raised names an address.
         const check = jest
           .spyOn(IdTokenVerifier.prototype, 'exchange')
@@ -655,11 +670,12 @@ describe('no e-mail address reaches the server log', () => {
       });
 
       const refusals = log.linesContaining('Sign-in refused').lines.map(plain);
-      expect(refusals).toHaveLength(6);
+      expect(refusals).toHaveLength(7);
       const digest = digests.account('logs-company-deactivated@field.example');
       expect(refusals[0]).toContain(digest);
       expect(refusals.slice(1).join('\n')).not.toContain('account:');
-      // The company's key stands on the four lines whose try named it, and on neither of the two that had no try.
+      // The company's key stands on the four lines whose try named it, and on none of the three whose
+      // answer or start took no try: the last of them is the answer that came after its try lapsed.
       expect(refusals.map((line) => line.includes("provider: 'google'"))).toEqual([
         true,
         true,
@@ -667,9 +683,15 @@ describe('no e-mail address reaches the server log', () => {
         true,
         false,
         false,
+        false,
       ]);
       expect(refusals.slice(4).join('\n')).not.toContain('provider:');
       expect(refusals.every((line) => /reason: '[^']+'/.test(line))).toBe(true);
+      // An answer that finds no try and one that comes after its try lapsed each carry a reason of their own.
+      expect(refusals.slice(5).map((line) => /reason: '([^']+)'/.exec(line)?.[1])).toEqual([
+        ProviderSignIn.REFUSALS.noOpenTry,
+        ProviderSignIn.REFUSALS.lapsed,
+      ]);
       expect(refusals[2]).toContain("companyError: 'server_error'");
       expect(refusals[3]).toContain("companyError: 'other'");
       const failures = log.linesContaining('Sign-in failed').lines.map(plain);
@@ -685,6 +707,7 @@ describe('no e-mail address reaches the server log', () => {
         'a-company-that-is-not-on',
         'a-value-no-try-has',
         'a-code-of-no-try',
+        'a-word-of-the-landing',
         'raised for',
       ];
       for (const never of said) {

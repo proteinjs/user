@@ -254,19 +254,24 @@ export type ClaimedSessionChallenge = SessionChallengeMemo & { challenge: string
  * code verifier and the nonce leave it. The claim (`claimProviderTry`) is THE claim, by the second
  * value, and it answers only where the try's token is presented with it: a claim without that
  * token, or with another try's, has spent the row and is answered nothing. None of the pairs above
- * answers a row of these two kinds, and these methods answer no row of theirs.
+ * answers a row of these two kinds, and these methods answer no row of theirs. A try that lapsed
+ * with no answer taken can still be read by the value the company carries back
+ * (`landingOfLapsedTry`): the read answers the landing its row holds and nothing else of the row.
+ * It writes nothing, so the row stays as it stood until the sweep removes it.
  *
  * A TRY THAT IS TO CONFIRM AN ACT of a signed-in person is such a try, begun by that person
  * (`mintProviderTry`, with who begins it): its row names the account in the row's own account
  * column, and remembers the act and the SHA-256 of the id of the session it was begun in. It
  * lives five minutes from its start, and nothing later moves that time. It is told from a try
  * that logs a person in by its row alone: every answer of these methods for such a row says who
- * began it (`confirming`), and for any other row says nothing of it.
+ * began it (`confirming`), and for any other row says nothing of it; the read of a lapsed try
+ * answers a landing alone, for such a row as for any other.
  *
  * A TRY THAT RETURNS TO THE PRODUCT'S OWN APP is such a try too, of either sort, begun with that
  * said (`mintProviderTry`): its row holds that it returns to an app, from its start to its end,
  * and nothing else of the row differs. Every answer of these methods for such a row says so
- * (`returnsToApp`), and for any other row says nothing of it.
+ * (`returnsToApp`), and for any other row says nothing of it; the read of a lapsed try answers a
+ * landing alone, and none for such a row.
  *
  * WHAT A COMPANY'S ANSWER PROVED OF A PERSON, KEPT FOR ONE LOG-IN (`mintKeptForLogIn`), is a row
  * that names no account, in a kind of its own. It holds the company, the company's id for the
@@ -528,6 +533,34 @@ export class AuthChallenges {
       ...(confirming ? { confirming } : {}),
       ...(payload.returnsToApp === true ? { returnsToApp: true } : {}),
     };
+  }
+
+  /**
+   * Read where a try that lapsed with no answer taken began: ONE query, which writes nothing, for
+   * the row `carried` names by its digest, in the kind of a try that has no answer yet, unclaimed,
+   * whose time has passed. Resolves to the landing that row holds and to nothing else of it; or
+   * undefined where no such row is found (a value that is not a token, refused before any lookup,
+   * an unknown one, a try still inside its time, or one that has had its answer), where the row
+   * says the try returns to the product's own app, and where its landing is no text. The row is
+   * left as it stood: its kind, its token column, its payload and its time.
+   */
+  async landingOfLapsedTry(carried: unknown): Promise<string | undefined> {
+    const presented = MailedTokenValue.parse(carried);
+    if (presented === undefined) {
+      return undefined;
+    }
+
+    const lapsed = this.open()
+      .condition({ field: 'tokenHash', operator: '=', value: MailedTokenValue.digest(presented) })
+      .condition({ field: 'kind', operator: '=', value: AuthChallenges.PROVIDER_TRY_BEGUN })
+      .condition({ field: 'expiresAt', operator: '<=', value: moment() });
+    const [row] = await getDbAsSystem().query(tables.AuthChallenge, lapsed);
+    const { landing, returnsToApp } = (row?.payload ?? {}) as Partial<ProviderTryPayload>;
+    if (returnsToApp === true || typeof landing !== 'string' || landing.length === 0) {
+      return undefined;
+    }
+
+    return landing;
   }
 
   /**
