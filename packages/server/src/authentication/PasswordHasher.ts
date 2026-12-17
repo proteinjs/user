@@ -60,23 +60,30 @@ export class PasswordHasher {
   }
 
   /**
-   * Format-discriminating verify, told whose row the value is from (`modeOf`). `storedHash` absent
-   * means the row has no credential yet (a machine row before its first mint) — no password matches
-   * it. A presented password that is no text at all (a JSON number, an object, nothing — whatever a
-   * request carried) matches nothing either: it is refused here, on every road that checks a
-   * credential, never handed to argon2 or the digest, which throw on it.
+   * Format-discriminating verify, told whose row the value is from (`modeOf`). A presented password
+   * that is no text at all (a JSON number, an object, nothing — whatever a request carried) matches
+   * nothing: it is refused here, on every road that checks a credential, never handed to argon2 or
+   * the digest, which throw on it.
+   *
+   * `storedHash` absent means the row holds no password (`isSet`), and no password matches it: a
+   * machine row before its first mint is refused at once, and a person's account that has set none
+   * is refused at what any human refusal spends (`verifyAgainstNothing`).
    *
    * The sha256 hex format is a machine's, and is compared for a machine's row alone. On a person's
    * row a value in neither KDF format matches no password, and that refusal spends what any human
-   * refusal spends (`verifyAgainstNothing`).
+   * refusal spends too. So on a person's row how long a refusal takes says nothing about the format
+   * the row is in, or whether it holds a password at all.
    */
   async verify(
     storedHash: string | null | undefined,
     password: unknown,
     mode: PasswordHashMode = 'human'
   ): Promise<boolean> {
-    if (!storedHash || typeof password !== 'string') {
+    if (typeof password !== 'string') {
       return false;
+    }
+    if (!this.isSet(storedHash)) {
+      return mode === 'machine' ? false : await this.verifyAgainstNothing(password);
     }
 
     if (storedHash.startsWith(PasswordHasher.ARGON2ID_PREFIX)) {
@@ -109,6 +116,18 @@ export class PasswordHasher {
     }
     await argon2.verify(await PasswordHasher.standIn, password);
     return false;
+  }
+
+  /**
+   * Whether a stored value is a password: THE ONE ANSWER to whether an account holds one. A row
+   * holds no password where its password cell is absent, the same reading `verify` gives a row with
+   * no credential: a declared machine account before its credential is minted, and a person's
+   * account that has set none. Whatever asks whether an account holds a password asks here and
+   * tests nothing itself: the log-in's judgment, the owner of a confirmation, the list a signed-in
+   * page is handed, the rule that keeps an account's last passkey, and the machine accounts' list.
+   */
+  isSet(storedHash: string | null | undefined): storedHash is string {
+    return Boolean(storedHash);
   }
 
   /**

@@ -97,7 +97,7 @@ describe('devLogin route', () => {
     // seeded test-user convention — interactive login with password 'test' works too), no roles.
     const created = await getUserRow('agent3@test.local');
     expect(created).toBeDefined();
-    expect(created!.password.startsWith('$argon2id$')).toBe(true);
+    expect(created!.password?.startsWith('$argon2id$')).toBe(true);
     expect(await new PasswordHasher().verify(created!.password, 'test')).toBe(true);
     expect(created!.roles).toEqual([]);
     expect(created!.name).toBeTruthy();

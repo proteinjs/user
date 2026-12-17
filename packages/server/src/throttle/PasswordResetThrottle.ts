@@ -59,6 +59,16 @@ export class PasswordResetThrottle {
     }
     return undefined;
   }
+
+  /**
+   * Count a request against the address ALONE, and answer whether its window refuses it: for a
+   * place that asks for the link of a signed-in session's own account and knows no client (as
+   * `SignInThrottle.admitAccount` is for a password handed inside a session). It is the window
+   * `admit` counts an address in, so an ask made there and an ask at the door are one count.
+   */
+  async admitAccount(account: string): Promise<boolean> {
+    return await this.accounts.hit(account);
+  }
 }
 
 /** The process-wide windows the reset door shares — they must span requests. */

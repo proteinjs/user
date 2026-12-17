@@ -8,6 +8,7 @@ import { AuthFormFields } from './AuthFormFields';
 import { AuthFieldErrors, AuthValidation } from './AuthValidation';
 import { SignInPageFacts } from './SignInPageFacts';
 import { SignInProviderButtons, SignInTries } from './SignInProviderButtons';
+import type { InPlaceHost } from './SignInProviderReturn';
 
 type LoginField = 'email' | 'password';
 
@@ -46,6 +47,16 @@ type LoginField = 'email' | 'password';
  * row, says so to its door with the request that logs the person in, and no other request says it. A
  * page that shows no such line says `false`. Every page that renders the form says which it is: the
  * property is not optional.
+ *
+ * `inPlace` is what a page that hosts the slot hands its rows for a try that is finished on the page
+ * itself, where the product's own app ran it and the browser never left: which page it is, and the one
+ * place that follows what such a try came to (`useProviderReturn`). The form hands it on to the slot as
+ * it is. A page that hosts no slot says so with `null`. Every page that renders the form says which it
+ * is: the property is not optional.
+ *
+ * `companiesAlone` is said by a page whose slot is the companies' rows alone, with no row that logs a
+ * person in with a passkey alone (`SignInProviderButtons`): the email confirmation's page, on the
+ * screen a mailed link opens. With none said the slot is the log-in page's.
  */
 export function LoginForm({
   destination,
@@ -53,12 +64,16 @@ export function LoginForm({
   onPasskeyPrompt,
   tries,
   keptForLogInShown,
+  inPlace,
+  companiesAlone,
 }: {
   destination: string;
   onSecondStep: (secondStep: SignInSecondStep, address: string) => Promise<void>;
   onPasskeyPrompt: ((begun: PasskeyAddStep) => void) | null;
   tries: SignInTries | null;
   keptForLogInShown: boolean;
+  inPlace: InPlaceHost | null;
+  companiesAlone?: boolean;
 }) {
   const [fieldErrors, setFieldErrors] = useState<AuthFieldErrors<LoginField>>({});
   const [error, setError] = useState<string | undefined>();
@@ -139,12 +154,14 @@ export function LoginForm({
       <AuthButton busy={busy} disabled={!!tries?.out}>
         Log in
       </AuthButton>
-      {tries && (
+      {tries && inPlace && (
         <SignInProviderButtons
           tries={tries}
           destination={destination}
           formOut={busy}
           keptForLogInShown={keptForLogInShown}
+          inPlace={inPlace}
+          companiesAlone={companiesAlone}
           onTry={() => {
             // A row's try takes away the form's own line and the lines under its two fields.
             setError(undefined);

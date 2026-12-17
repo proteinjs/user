@@ -91,12 +91,11 @@ export abstract class MachineAccount implements SourceRecordLoader<User> {
       // Source-owned on purpose: re-declaring a removed (auto-deactivated) account is what
       // reactivates it, via normal drift reversion.
       status: 'active',
-      // The one contained cast (the codebase's sanctioned pattern for required-column typing):
-      // `User.password` is a required column, but a machine declaration NEVER emits a password
-      // key — the credential is runtime-owned, minted and stored as a hash by the credential
-      // service. The loader only writes fields present on the record, so the column stays
-      // untouched on the account's row and NULL on fresh inserts (unloggable until minted).
-    } as unknown as SourceRecordLoader<User>['record'];
+      // A machine declaration NEVER emits a password key (the account's type lets it be absent):
+      // the credential is runtime-owned, minted and stored as a hash by the credential service.
+      // The loader only writes fields present on the record, so the column stays untouched on the
+      // account's row and NULL on fresh inserts (unloggable until minted).
+    };
   }
 
   /** Boot-time declaration validation — every violation fails the boot loudly by name. */

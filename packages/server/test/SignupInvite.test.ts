@@ -81,6 +81,7 @@ import { SIGN_IN_PAGE_FACTS_SCRIPT_KEY } from '@proteinjs/user';
 import { EnabledSignInProviders, SignInMethods } from '../src/authentication/EnabledSignInMethods';
 import { INVITE_TOKEN_TTL_DAYS, Signup } from '../src/services/Signup';
 import { SignInPageFactsScript } from '../src/scripts/SignInPageFactsScript';
+import { LogCapture } from './LogCapture';
 import { sha256Hex } from './sha256Hex';
 
 /** Thirty days: the invite link is the account's activation code (signing up through it verifies the address), bounded like one. */
@@ -317,13 +318,19 @@ describe('the fact written into the page for the sign-in pages', () => {
     expect(await factWritten()).toEqual({ signupOpen: true });
 
     // A development provider's addresses are taken only where each of the three is http or https on
-    // this machine; with any other among them, that company is not on.
+    // this machine, and the fourth where one is handed; with any other among them, that company
+    // is not on.
     const local = {
       authorization: 'http://localhost:4000/authorize',
       token: 'http://127.0.0.1:4000/token',
       keys: 'https://[::1]:4000/keys',
     };
     answers({ google: { ...google, addresses: local }, microsoft }, 'http://localhost:3000');
+    expect(await factWritten()).toEqual({ signupOpen: true, signInProviders: ['google', 'microsoft'] });
+    answers(
+      { google: { ...google, addresses: { ...local, revocation: 'http://localhost:4000/revoke' } }, microsoft },
+      'http://localhost:3000'
+    );
     expect(await factWritten()).toEqual({ signupOpen: true, signInProviders: ['google', 'microsoft'] });
     for (const elsewhere of [
       'https://provider.test/keys',
@@ -332,7 +339,7 @@ describe('the fact written into the page for the sign-in pages', () => {
       'ftp://localhost/keys',
       'not an address',
     ]) {
-      for (const which of ['authorization', 'token', 'keys'] as const) {
+      for (const which of ['authorization', 'token', 'keys', 'revocation'] as const) {
         const addresses = { ...local, [which]: elsewhere };
         answers({ google: { ...google, addresses }, microsoft }, 'http://localhost:3000');
         expect(await factWritten()).toEqual({ signupOpen: true, signInProviders: ['microsoft'] });
@@ -362,5 +369,87 @@ describe('the fact written into the page for the sign-in pages', () => {
     expect(await new SignInMethods().provider('microsoft')).toBeUndefined();
     answers({ google: { ...google, addresses: { ...local, token: 'https://provider.test/token' } } });
     expect(await new SignInMethods().provider('google')).toBeUndefined();
+  });
+
+  it('a company is on only where the product hands a kind of client that company takes: every company takes one that holds the secret the company gave it, and only a company whose secret may be signed takes one that holds a signing key; handed a kind it does not take the company is not on and the others are, said once for it on a line that holds its key alone', async () => {
+    const fixed = (company: string) => ({
+      clientId: `${company}-id-of-this-site`,
+      clientSecret: `${company}-secret-of-this-site`,
+    });
+    const signing = {
+      clientId: 'a-signing-id-of-this-site',
+      signingKey: { keyId: 'a-key-id-of-this-site', signerId: 'a-signer-of-this-site', key: 'a-key-of-this-site' },
+    };
+    const answers = (providers: EnabledSignInProviders['providers']) => {
+      mockRegisteredSignInMethods = { providers: async () => ({ siteAddress: 'https://site.test', providers }) };
+    };
+    const google = { client: fixed('google') };
+    const microsoft = { client: fixed('microsoft') };
+    const everyCompany = { signupOpen: true, signInProviders: ['apple', 'google', 'microsoft'] };
+
+    // A signing key for the company whose secret may be signed, and a fixed secret for the others:
+    // all three are on, and the page is told their keys and nothing of a client.
+    answers({ apple: { client: signing }, google, microsoft });
+    expect(await factWritten()).toEqual(everyCompany);
+    expect(await new SignInPageFactsScript().script()).not.toMatch(/of-this-site|clientId|signingKey/);
+    expect(await new SignInMethods().provider('apple')).toEqual({
+      key: 'apple',
+      client: signing,
+      siteOrigin: 'https://site.test',
+    });
+
+    // A fixed secret for that company too, as a development provider that answers in its place is
+    // handed one: it is on, and what a sign-in there is made with is the client as it was handed.
+    const local = {
+      authorization: 'http://localhost:4000/authorize',
+      token: 'http://127.0.0.1:4000/token',
+      keys: 'https://[::1]:4000/keys',
+    };
+    answers({ apple: { client: fixed('apple'), addresses: local }, google, microsoft });
+    expect(await factWritten()).toEqual(everyCompany);
+    expect(await new SignInMethods().provider('apple')).toEqual({
+      key: 'apple',
+      client: fixed('apple'),
+      addresses: local,
+      siteOrigin: 'https://site.test',
+    });
+    answers({ apple: { client: fixed('apple') }, google, microsoft });
+    expect(await factWritten()).toEqual(everyCompany);
+
+    // A signing key for a company that takes no signed secret: that company is not on, however
+    // often the answer is read, and the others are.
+    const said = await LogCapture.during(async () => {
+      answers({ apple: { client: signing }, google: { client: signing }, microsoft });
+      for (const read of [1, 2, 3]) {
+        expect([read, await factWritten()]).toEqual([
+          read,
+          { signupOpen: true, signInProviders: ['apple', 'microsoft'] },
+        ]);
+      }
+      expect(await new SignInMethods().provider('google')).toBeUndefined();
+    });
+    // The lines that name a company, as a reader sees them: without colour codes, each on one line.
+    // One is written, for that company: what it holds beside its words is the company's key and
+    // nothing else, and nothing of a client is in any line.
+    const colour = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g');
+    const namingACompany = (log: LogCapture) =>
+      log.lines
+        .map((line) => line.replace(colour, '').replace(/\s+/g, ' '))
+        .filter((line) => line.includes('provider:'));
+    const lines = namingACompany(said);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("{ provider: 'google' }");
+    expect(lines[0]).not.toMatch(/apple|microsoft/);
+    expect(said.text).not.toMatch(/of-this-site/);
+
+    // Handed a fixed secret again it is on again; and off once more, it is said once more.
+    answers({ google, microsoft });
+    expect(await factWritten()).toEqual({ signupOpen: true, signInProviders: ['google', 'microsoft'] });
+    const saidAgain = await LogCapture.during(async () => {
+      answers({ google: { client: signing }, microsoft });
+      expect(await factWritten()).toEqual({ signupOpen: true, signInProviders: ['microsoft'] });
+      expect(await factWritten()).toEqual({ signupOpen: true, signInProviders: ['microsoft'] });
+    });
+    expect(namingACompany(saidAgain)).toHaveLength(1);
   });
 });

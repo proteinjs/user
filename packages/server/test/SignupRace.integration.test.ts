@@ -3,12 +3,17 @@ import { getDbAsSystem } from '@proteinjs/db';
 import { MailSink, MailSinkRecord } from '@proteinjs/email-server';
 import { SourceRepository } from '@proteinjs/reflection';
 import { tables } from '@proteinjs/user';
+import { AccountAddresses } from '../src/authentication/AccountAddresses';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
+import { LinkedIdentities } from '../src/authentication/providers/LinkedIdentities';
+import { providerCallbackByQuery } from '../src/routes/providerCallback';
+import { providerSignIn } from '../src/routes/providerSignIn';
 import { signup } from '../src/routes/signup';
 import { Signup } from '../src/services/Signup';
 import { RequestDigests } from '../src/throttle/RequestDigests';
 import { LogCapture } from './LogCapture';
 import { createPassportRequest } from './passportSessionHarness';
+import { PlayedSignInCompany } from './PlayedSignInCompany';
 import { UserServerTestEnvironment } from './UserServerTestEnvironment';
 
 /**
@@ -23,6 +28,11 @@ import { UserServerTestEnvironment } from './UserServerTestEnvironment';
  * machinery, the real mail sink (`EMAIL_TRANSPORT=sink`), the log captured as the default writer
  * emits it. Each create's password hash is held until both creates have arrived, so both have
  * passed the existence check and both inserts race.
+ *
+ * A sign-up through a company a person signed in with meets the same race, at the door of such a
+ * sign-in: the one that loses the address makes no second account and is answered what the joining
+ * rules give for the account that won. And one id at a company never comes to be held by two
+ * accounts made at once: the row of the second is not written.
  */
 
 const testEnv = new UserServerTestEnvironment();
@@ -211,6 +221,107 @@ describe('two sign-ups for one address at once', () => {
     const rows = await getDbAsSystem().query(tables.User, { email: address });
     expect(rows).toHaveLength(1);
     expect(rows[0].name).toBe(outcomes[0] === 'created' ? 'First' : 'Second');
+  });
+
+  it('a sign-up through a company that loses its address to another sign-up between the joining rules and its own write makes no second account, and is answered what the joining rules give for the account that won, never in the words of the database; and one id at a company that two accounts are made from at once is held by one account, with no row written for the other', async () => {
+    const google = new PlayedSignInCompany('google');
+    await PlayedSignInCompany.play(google);
+    const cache = objectCache();
+    cache['@proteinjs/user-server/EnabledSignInMethods'] = [PlayedSignInCompany.on(google)];
+    const ties = new LinkedIdentities();
+    try {
+      const local = `race-${randomBytes(4).toString('hex')}`;
+      const address = `${local}@test.local`;
+      const identity = { provider: 'google', subject: `person-of-${local}` };
+      /** One request at the door of a sign-in with a company, from a browser whose cookies are `jar`. */
+      const jar: Record<string, string> = {};
+      const ask = async (route: typeof providerSignIn, body: unknown, query: Record<string, unknown> = {}) => {
+        const { request } = await createPassportRequest({
+          body,
+          query,
+          headers: {},
+          cookies: { ...jar },
+          socket: { remoteAddress: '198.18.30.1' },
+          app: { get: () => false },
+        });
+        let sent: any;
+        const response: any = {
+          status: () => response,
+          set: () => response,
+          end: () => undefined,
+          send: (answer: unknown) => {
+            sent = answer;
+          },
+          cookie: (name: string, value: string) => {
+            jar[name] = value;
+          },
+          clearCookie: (name: string) => {
+            delete jar[name];
+          },
+        };
+        await route.onRequest(request as never, response as never);
+        return { sent, loggedInAs: request.session.passport?.user as string | undefined };
+      };
+
+      // The person's try, begun on the sign-up page, is at its own write, having read that no
+      // account holds the address, when another sign-up of theirs for it wins.
+      const begun = await ask(providerSignIn, { provider: 'google', landing: '/signup' });
+      const answer = await google.sendsBack(
+        begun.sent.address,
+        google.person(identity.subject, { email: address, proven: true })
+      );
+      await ask(providerCallbackByQuery, undefined, answer);
+      const won: string[] = [];
+      const read = jest.spyOn(AccountAddresses.prototype, 'held').mockImplementationOnce(async () => {
+        won.push(
+          (await new Signup().createUser({ email: address, provider: { identity, emailProven: true } })).outcome
+        );
+        return false;
+      });
+      let finished: Awaited<ReturnType<typeof ask>> | undefined;
+      const log = await LogCapture.during(async () => {
+        finished = await ask(providerSignIn, {});
+      }).finally(() => read.mockRestore());
+      expect(won).toEqual(['created']);
+
+      // The joining rules reach the account that won by its tie: the person is signed in to it.
+      expect(finished?.sent).toEqual({});
+      expect(finished?.loggedInAs).toBe(address);
+      const rows = await getDbAsSystem().query(tables.User, { email: address });
+      expect(rows).toHaveLength(1);
+      expect(await ties.accountOf(identity)).toBe(rows[0].id);
+      // The winner's welcome, and the one notice to an address that someone tried again.
+      expect(
+        mailTo(address)
+          .map((record) => record.subject)
+          .sort()
+      ).toEqual([EXISTS_SUBJECT, WELCOME_SUBJECT].sort());
+      // No line names the address but the database driver's own line for the statement it refused.
+      const lines = log.lines.filter((line) => !line.includes('[SpannerDriver]'));
+      expect(lines.filter((line) => line.toLowerCase().includes(local))).toEqual([]);
+
+      // One id at a company, and two accounts made from it at once, each for an address of its own.
+      const twice = { provider: 'google', subject: `twice-of-${local}` };
+      const addresses = [`${local}-a@test.local`, `${local}-b@test.local`];
+      const made = await Promise.all(
+        addresses.map((email) =>
+          new Signup().createUser({ email, provider: { identity: twice, emailProven: true } }).then(
+            () => 'made',
+            () => 'not made'
+          )
+        )
+      );
+      expect(made.slice().sort()).toEqual(['made', 'not made']);
+      const written = [
+        ...(await getDbAsSystem().query(tables.User, { email: addresses[0] })),
+        ...(await getDbAsSystem().query(tables.User, { email: addresses[1] })),
+      ];
+      expect(written).toHaveLength(1);
+      expect(await ties.accountOf(twice)).toBe(written[0].id);
+    } finally {
+      PlayedSignInCompany.stop();
+      cache['@proteinjs/user-server/EnabledSignInMethods'] = [];
+    }
   });
 
   it('an insert the database refuses while the address has no account is a real failure: it throws, never "exists"', async () => {

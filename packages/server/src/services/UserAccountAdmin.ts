@@ -8,6 +8,7 @@ import { AccountAddresses } from '../authentication/AccountAddresses';
 import { AccountSessions } from '../authentication/AccountSessions';
 import { LinkedIdentities } from '../authentication/providers/LinkedIdentities';
 import { AdministrativeAccountGuard } from '../authorization/AdministrativeAccountGuard';
+import { EmailConfirmation } from './EmailConfirmation';
 
 /** The cells this service writes, each with its audit word. */
 type AccountCell = 'name' | 'email' | 'emailVerified';
@@ -21,12 +22,18 @@ type AccountCell = 'name' | 'email' | 'emailVerified';
  *
  * An address change is an identity change: the new address is unverified until its owner
  * confirms it through the account page's re-send (`SignupService.resendEmailVerification`, the
- * one mailed road — this service mails nothing), the outstanding verification token is cleared,
+ * one mailed road — this service mails nothing), the outstanding verification token is cleared
+ * and so is an outstanding reset token, which was mailed to the earlier address,
  * and every session of the account ends (a session is bound to the address it signed in with,
  * and would otherwise resolve to nobody on its next request); right after, every tie of the account
  * to a sign-in at a company is removed (`LinkedIdentities.removeAllOf`), and a removal that fails is
  * thrown. A machine account's address is its declaration's and is refused here. The door is the
  * `users` permission — the trust that reads these rows; the audit table opens to the same.
+ *
+ * What a write that takes an address's confirmation away holds (an address change; an address marked
+ * as not confirmed) is said by the confirmation's own class (`EmailConfirmation.unconfirmed`): the
+ * account is then no longer asked to confirm, so it is not held back by a product that asks for the
+ * email confirmation, and no sign-up at its address starts it over.
  *
  * Whoever holds an account's address holds the account (the reset link is mailed there), so the
  * address of an account that holds an administrative role is the `admin` role's to change, never
@@ -84,11 +91,17 @@ export class UserAccountAdmin implements UserAccountAdminService {
     }
 
     try {
-      // The address, un-verified: the person confirms the new one through the mailed road.
+      // The address, with its confirmation taken away: the person confirms the new one through the
+      // mailed road. A reset link was mailed to the earlier address, so its pair goes too.
       await this.write(
         user,
         'email',
-        { email: address, emailVerified: false, emailVerificationToken: null, emailVerificationTokenExpiration: null },
+        {
+          email: address,
+          ...new EmailConfirmation().unconfirmed(),
+          passwordResetToken: null,
+          passwordResetTokenExpiration: null,
+        },
         null
       );
     } catch (error: unknown) {
@@ -119,11 +132,14 @@ export class UserAccountAdmin implements UserAccountAdminService {
       return;
     }
 
-    // A confirmed address needs no pending link; an un-confirmed one gets a fresh link from the re-send.
+    // A confirmed address needs no pending link; an un-confirmed one gets a fresh link from the re-send,
+    // and what its write holds is said by the confirmation's own class.
     await this.write(
       user,
       'emailVerified',
-      { emailVerified: verified, emailVerificationToken: null, emailVerificationTokenExpiration: null },
+      verified
+        ? { emailVerified: true, emailVerificationToken: null, emailVerificationTokenExpiration: null }
+        : new EmailConfirmation().unconfirmed(),
       String(verified)
     );
   }

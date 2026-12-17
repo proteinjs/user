@@ -16,6 +16,33 @@ export const routes: { [name: string]: { path: string; method: 'get' | 'post' | 
    * sent the browser back, and answers `{}` once the session is open or `{ ending }` (a name from
    * a closed list, which the page puts into words). Either body may be answered `{ error }` (the
    * log-in's own sentence). It answers 404 where the product has turned no company on.
+   *
+   * A signed-in person's page may begin with a third member, `act`: the sign-in is then to confirm
+   * that act of the person (`ProviderConfirmedAct`) and logs nobody in. Its finish answers
+   * `{ confirmation, provider }`, a value the page hands on with the act itself, or `{ ending }`.
+   *
+   * A third body, `{ create: true }`, makes the account a finish said may be made (the ending
+   * `can-create-account`), on the person's word. Nothing else of it is read: what the sign-in
+   * proved is taken from a cookie the finish set. It is answered as a finish is.
+   *
+   * Where the company does not prove the email address it shared and the product asks for the
+   * email confirmation, a finish or a third body that went on as a sign-up at that address answers
+   * the ending `confirm-email` with the address a mail went to (`sentTo`), and the page shows the
+   * confirmation's screen for it (`uiRoutes.account.verifyEmail`).
+   *
+   * Where the product's own app raises a sheet of the device's own for a company, a start may carry
+   * one more member, `sheet: true`. It is answered `{ sheet: { nonce, clientId? } }`, what that sheet
+   * is asked with (`ProviderSheetAsk`), in place of an address, and the browser goes nowhere. A
+   * fourth body, `{ sheetAnswer, name? }`, hands on the sheet's signed answer and, where the device
+   * gave one, the two parts of the person's name (`{ first, last }`). It is answered as a finish is.
+   * A start that names an act begins no such sign-in. Where the product hands no sheet for the
+   * company, both are answered 404.
+   *
+   * A page that runs inside the product's own app, which opens the company's address in a window of
+   * the device's own, may begin with one more member, `app: true`, with an act or without. Once the
+   * company has answered, that window is sent to `routes.providerAppReturn` in place of the page,
+   * and the page finishes with `{ handed }` in place of the empty body: the value the app took from
+   * that window's own result. Where the product hands no return to an app, both are answered 404.
    */
   providerSignIn: { path: '/user/provider-sign-in', method: 'post' },
   /**
@@ -23,11 +50,24 @@ export const routes: { [name: string]: { path: string; method: 'get' | 'post' | 
    * src/routes/providerCallback.ts): by POST for a company that answers with a posted form, and by
    * GET at the same path (`providerCallbackByQuery`) for one that answers in the address. It opens
    * no session and answers with no page of its own: the browser is sent on, to the page the
-   * sign-in began on with `PROVIDER_RETURN_MARK` in its query, or to the log-in page.
+   * sign-in began on with `PROVIDER_RETURN_MARK` in its query, or to the log-in page; or, for a
+   * sign-in that began inside the product's own app, to `providerAppReturn`. Where the sign-in had
+   * lapsed with no answer taken, the mark carries the one value `PROVIDER_RETURN_LAPSED`: there is
+   * then nothing to finish, and the page takes the mark off its address, asks nothing and says one
+   * sentence.
    */
   providerCallback: { path: '/user/provider-callback', method: 'post' },
   /** `providerCallback`, for a company that answers in the address: the same path, by GET. */
   providerCallbackByQuery: { path: '/user/provider-callback', method: 'get' },
+  /**
+   * The one address a sign-in that began inside the product's own app returns to (user-server
+   * src/routes/providerCallback.ts). `providerCallback` sends the window the app opened here, at
+   * this site's declared origin, with the sign-in's second one-time value as the one member of the
+   * query (`PROVIDER_APP_RETURN_MEMBER`), and the device hands that load to the app. A browser
+   * that loads the address as a page is answered one fixed thing, whatever the address carries and
+   * whatever is on: it is sent on to the log-in page, and nothing of the request is read.
+   */
+  providerAppReturn: { path: '/user/provider-app-return', method: 'get' },
   signup: { path: '/user/signup', method: 'post' },
   initiatePasswordReset: { path: '/user/initiate-password-reset', method: 'post' },
   executePasswordReset: { path: '/user/execute-password-reset', method: 'post' },
@@ -35,7 +75,8 @@ export const routes: { [name: string]: { path: string; method: 'get' | 'post' | 
   /**
    * Confirms an account's email address from the token in its mailed link (`?token=`), answering
    * `{ state: VerifyEmailState }` as JSON for the page that calls it (user-server
-   * src/routes/verifyEmail.ts). The answer never names an address.
+   * src/routes/verifyEmail.ts). The answer never names an address. A request that carries no token
+   * and the member `VERIFY_EMAIL_KEPT` is answered for the link the route keeps for that browser.
    */
   verifyEmail: { path: '/user/verify-email', method: 'get' },
   /**
@@ -60,12 +101,38 @@ export const routes: { [name: string]: { path: string; method: 'get' | 'post' | 
 export type VerifyEmailState = 'confirmed' | 'logInFirst' | 'expired' | 'invalid';
 
 /**
- * The mark of a return from a company: one key of the query, with no value, that
- * `routes.providerCallback` adds to the address of the page it sends a browser back to. It tells
- * that page there is a sign-in to finish (`routes.providerSignIn`, the empty body), and holds
- * nothing. The page takes it off its address before it finishes.
+ * The one member, beside the token, a request to `routes.verifyEmail` may carry in its query. A
+ * request that carries it and no token asks the route to answer for the link it keeps for that
+ * browser: a link that was opened where a log-in came first, kept for the one log-in that follows.
+ * The member holds nothing of the link. The page whose address is to ask so carries the same word
+ * as the value of `link` in its own query (`link=kept`), and nothing of the link either.
+ */
+export const VERIFY_EMAIL_KEPT = 'kept';
+
+/**
+ * The mark of a return from a company: one key of the query that `routes.providerCallback` adds to
+ * the address of the page it sends a browser back to. The key stands with no value, or with the
+ * one value below (`PROVIDER_RETURN_LAPSED`). With no value it tells that page there is a sign-in
+ * to finish (`routes.providerSignIn`, the empty body), and holds nothing. The page takes it off its
+ * address before it finishes.
  */
 export const PROVIDER_RETURN_MARK = 'provider-return';
+
+/**
+ * The one value the mark of a return may carry. `routes.providerCallback` writes the mark with this
+ * value where the sign-in the browser came back from had lapsed with no answer taken. There is then
+ * nothing to finish: the page takes the mark off its address, asks nothing and says one sentence.
+ * The value is a constant and proves nothing.
+ */
+export const PROVIDER_RETURN_LAPSED = 'lapsed';
+
+/**
+ * The one member of the address a sign-in returns to the product's own app by
+ * (`routes.providerAppReturn`): the key of the query that carries the sign-in's second one-time
+ * value. The app takes the value from the result of the window it opened and hands it to the
+ * page, which posts it as the finish's one member, `handed`. No page reads it from an address.
+ */
+export const PROVIDER_APP_RETURN_MEMBER = 'return_token';
 
 /**
  * Avatar-photo URL contract (server route: user-server src/routes/avatar.ts): the path is stable

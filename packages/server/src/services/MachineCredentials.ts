@@ -66,7 +66,7 @@ export class MachineCredentials implements MachineCredentialsService {
               ? 'deactivated'
               : 'active',
         ...(refusal ? { refusal } : {}),
-        hasCredential: !!row && !refusal && !!row.password,
+        hasCredential: !!row && !refusal && new PasswordHasher().isSet(row.password),
       });
     }
 

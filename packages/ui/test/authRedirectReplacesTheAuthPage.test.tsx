@@ -44,6 +44,21 @@
  * session lands where a log-in lands. One that reached no account, and that a log-in can follow,
  * leaves a line above the fields that names the company, and a log-in made at that line says so to
  * its door. The door is a stand-in here too: no company's page is opened.
+ *
+ * THE SAME ROW, DRAWN BY A PRODUCT'S OWN PAGE for a signed-in person with an act to confirm, asks
+ * the door with that act, and what the browser comes back with is read by the same class: the
+ * confirmation the door answered, or how the sign-in ended.
+ *
+ * WHERE THE PRODUCT'S OWN APP RUNS A SIGN-IN, a row's try stays on the page it began on: the app opens the
+ * company's page in a window of the system's own, or raises a sheet of the device's own, and the page hands
+ * the door what came of it and follows the door's answer as it follows a return. The app is a stand-in here.
+ *
+ * THE EMAIL CONFIRMATION'S PAGE takes part in a sign-in with a company twice. Where the door answers
+ * that the email is to be confirmed, that page takes the place of the page that finished the
+ * sign-in and shows the waiting screen for the address the door answered. And the screen a mailed
+ * link opens for a log-in hosts the companies' rows: a sign-in that began there comes back there.
+ * The route keeps the link meanwhile; the page writes nothing into the tab, and its address carries
+ * one mark that says the route is to be asked.
  */
 import React from 'react';
 import { createRoot, Root } from 'react-dom/client';
@@ -58,12 +73,19 @@ import {
   SIGN_IN_PROVIDER_NAMES,
   uiRoutes,
   UserAuth,
+  VERIFY_EMAIL_KEPT,
 } from '@proteinjs/user';
-import type { EmailConfirmationStateResponse, InitializeSignupResponse } from '@proteinjs/user';
+import type {
+  EmailConfirmationStateResponse,
+  InitializeSignupResponse,
+  ResendEmailVerificationResponse,
+} from '@proteinjs/user';
 import { AuthenticatedPageContainer } from '../src/AuthenticatedPageContainer';
 import { AuthApi } from '../src/auth/AuthApi';
+import { ProviderSignInAttempt } from '../src/auth/ProviderSignInAttempt';
 import { ReturnTo } from '../src/auth/ReturnTo';
 import { SignInEndings } from '../src/auth/SignInEndings';
+import { SignInProviderRow } from '../src/auth/SignInProviderButtons';
 import { CONFIRM_EMAIL_WORDS, confirmEmailPage } from '../src/pages/ConfirmEmail';
 import { loginPage } from '../src/pages/Login';
 import { signupPage } from '../src/pages/Signup';
@@ -76,6 +98,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const initializeSignup = jest.fn<Promise<InitializeSignupResponse>, [string | undefined]>();
 const emailConfirmationState = jest.fn<Promise<EmailConfirmationStateResponse>, []>();
+const resendEmailVerification = jest.fn<Promise<ResendEmailVerificationResponse>, []>();
 
 /**
  * The device's passkey sheet, as the page reaches it: what each ceremony came to is set per case. It
@@ -100,7 +123,7 @@ const passkeys = {
 
 jest.mock('@proteinjs/user', () => ({
   ...jest.requireActual('@proteinjs/user'),
-  getSignupService: () => ({ initializeSignup, emailConfirmationState }),
+  getSignupService: () => ({ initializeSignup, emailConfirmationState, resendEmailVerification }),
   getPasskeysService: () => passkeys,
   PasskeyCeremonies: function PasskeyCeremonies() {
     return sheet;
@@ -142,6 +165,7 @@ beforeEach(() => {
   realLocation = window.location;
   initializeSignup.mockReset();
   emailConfirmationState.mockReset();
+  resendEmailVerification.mockReset();
   Object.values(sheet).forEach((ceremony) => ceremony.mockReset());
   Object.values(passkeys).forEach((call) => call.mockReset());
   sheet.supported.mockResolvedValue(true);
@@ -1286,7 +1310,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         expect((await startEndsOn({ body: { address: 7 } })).seat).toBe(DID_NOT_FINISH);
       });
 
-      it('a page a company sent the browser back to takes the mark off its address before it asks the door, asks it once with nothing in the body, and shows its title and none of its form until the door has answered; an open session lands where the page’s address names, replacing the page; a reload shows the plain page and asks the door nothing, and so does a page mounted anew once the mark is off; and a signed-in person is sent on with nothing asked', async () => {
+      it('a page a company sent the browser back to takes the mark off its address before it asks the door, asks it once with nothing in the body, and draws no heading and none of its form until the door has answered; an open session lands where the page’s address names, replacing the page, with no heading drawn at any moment; where the sign-in ends on the page, the title, the sentence and the form arrive together; a reload shows the plain page and asks the door nothing, and so does a page mounted anew once the mark is off; and a signed-in person is sent on with nothing asked', async () => {
         companiesAreOn({ passkeys: true });
         const requests: Request[] = [];
         const held: Array<(answer: object) => void> = [];
@@ -1302,12 +1326,12 @@ describe('signing in with a passkey step: the page changes in place, and lands i
             return { status: 200, statusText: 'OK', json: async () => answer };
           }
         );
-        // Whatever of a form, a row or a message place is painted, however briefly, is seen.
+        // Whatever of a heading, a form, a row or a message place is painted, however briefly, is seen.
         const painted: string[] = [];
         const see = (records: MutationRecord[]) =>
           records.forEach((record) =>
             record.addedNodes.forEach((node) => {
-              const SEEN = 'form, input, button, [data-signin-slot], [role="status"]';
+              const SEEN = 'h1, h2, form, input, button, [data-signin-slot], [role="status"]';
               if (node instanceof Element && (node.matches(SEEN) || node.querySelector(SEEN))) {
                 painted.push(node.tagName);
               }
@@ -1325,16 +1349,16 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         expect(requests).toEqual([
           { path: routes.providerSignIn.path, body: {}, saysWhatWasKeptWasShown: false, from: LOG_IN },
         ]);
-        // Until the door answers: the page's title, and no form, no field, no row and no word above them.
+        // Until the door answers: no heading, no form, no field, no row and no word.
         see(watcher.takeRecords());
         expect(painted).toEqual([]);
-        expect(container.querySelector('h1')).not.toBeNull();
-        expect(container.querySelectorAll('form, input, button, a, [data-signin-slot], [role="status"]')).toHaveLength(
-          0
-        );
+        expect(
+          container.querySelectorAll('h1, h2, form, input, button, a, [data-signin-slot], [role="status"]')
+        ).toHaveLength(0);
+        expect(container.textContent).toBe('');
 
         // The session is open: the landing the page's address names is loaded anew, replacing the page, and
-        // the page still shows none of its form.
+        // the page still shows no heading and none of its form.
         held[0]({});
         await settle();
         expect(locationSpy.replace.mock.calls).toEqual([[RETURN_TO]]);
@@ -1343,6 +1367,26 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         watcher.disconnect();
         expect(painted).toEqual([]);
         expect(requests).toHaveLength(1);
+
+        // WHERE THE SIGN-IN ENDS ON THE PAGE, the page arrives whole: at no moment does its title stand with no
+        // field under it, and once the door has answered the title, the sentence and the form stand together.
+        await aFreshPage();
+        held.length = 0;
+        const titleStoodAlone: boolean[] = [];
+        const wholeOrNothing = new MutationObserver(() =>
+          titleStoodAlone.push(container.querySelector('h1') !== null && container.querySelector('input') === null)
+        );
+        wholeOrNothing.observe(container, { childList: true, subtree: true });
+        await renderPage(loginPage.component, BACK_FROM_A_COMPANY);
+        await settle();
+        expect(container.querySelectorAll('h1, input')).toHaveLength(0);
+        held[0]({ ending: 'did-not-finish' });
+        await settle();
+        wholeOrNothing.disconnect();
+        expect(titleStoodAlone).not.toContain(true);
+        expect(container.querySelector('h1')).not.toBeNull();
+        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: DID_NOT_FINISH, line: null });
+        expect(rows()).toEqual(['google', 'microsoft', 'passkey']);
 
         // A reload, which opens the address as the browser now holds it: the plain page, and the door is asked nothing.
         const reloaded = theAddress();
@@ -1381,7 +1425,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         expect(container.querySelector('form')).toBeNull();
       });
 
-      it('what a return ended on stands in the place above the fields with the form and every row under it: where a log-in can follow, a line that names the company, with the email address the company shared where the door carried one, which stays through a log-in that is refused and goes when the person begins another try at a company; at any other ending that ending’s own sentence, in the product’s words where it handed them, which goes at the next try; and nothing where the person declined. A log-in made while the line stands says so to its door, by the form’s button or by the passkey row, and no other request does', async () => {
+      it('what a return ended on stands in the place above the fields with the form and every row under it: where a log-in can follow, a line that names the company, with the email address the company shared where the door carried one, which stays through a log-in that is refused and goes when the person begins another try at a company; at any other ending that ending’s own sentence, in the product’s words where it handed them, which goes at the next try; and nothing where the person declined. A log-in made while the line stands says so to its door, by the form’s button or by the passkey row, and no other request does. And a return whose mark says the sign-in had lapsed asks the door nothing: the library’s one sentence for it stands there, and the mark is off the address', async () => {
         const THE_PRODUCTS = (ending: string, company?: string) =>
           ending === 'no-email'
             ? `The product’s own sentence for a company that shared no address: ${company}.`
@@ -1512,6 +1556,34 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         expect(page()).toMatchObject({ fields: ['email', 'password'], seat: null, line: null });
         expect(rows()).toEqual(['google', 'microsoft', 'passkey']);
         expect(waiting()).toEqual([false, false, false, false]);
+
+        // A RETURN WHOSE MARK SAYS THE SIGN-IN HAD LAPSED: the page, loaded at its own address with that mark,
+        // asks the door nothing. The place above the fields says the library's one sentence for it, which is
+        // not what a try that did not finish says, with the form and every row under it. The product that
+        // words endings here was asked for none, and the address the browser holds has lost the mark and
+        // kept its query and its fragment.
+        const tookTooLong = new SignInEndings().lapsed();
+        expect(tookTooLong).not.toBe(DID_NOT_FINISH);
+        await aFreshPage();
+        const wordsEndings = jest.fn(THE_PRODUCTS);
+        companiesAreOn({ passkeys: true, endingSentence: wordsEndings });
+        const askedAfterItLapsed = door({ body: {} });
+        await renderPage(
+          loginPage.component,
+          `/login?from=a-mail&provider-return=lapsed#${ReturnTo.PARAM}=${encodeURIComponent(RETURN_TO)}`
+        );
+        await settle();
+        expect(askedAfterItLapsed).toEqual([]);
+        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: tookTooLong, line: null });
+        const itsPlace = container.querySelector('[role="status"]')!;
+        expect(
+          [field('Email'), logInButton(), companysRow('google')!, companysRow('microsoft')!, row()!].map(
+            (element) => (itsPlace.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+          )
+        ).toEqual([true, true, true, true, true]);
+        expect(waiting()).toEqual([false, false, false, false]);
+        expect(wordsEndings).not.toHaveBeenCalled();
+        expect(theAddress()).toBe(LOG_IN);
       });
 
       it('a finish the door does not answer shows the form with every row and what a try that did not finish says; so does an answer that is no JSON; and the limit in front of the door shows the throttle’s words', async () => {
@@ -1564,6 +1636,665 @@ describe('signing in with a passkey step: the page changes in place, and lands i
           { provider: 'google', landing: LOG_IN },
           { provider: 'microsoft', landing: LOG_IN },
         ]);
+      });
+
+      it('a company’s row that a product’s own page draws for a signed-in person, with an act to confirm: it stands only where the product handed the company’s mark; its tap asks the door with the company’s key, the address of the page and the act, the row waits meanwhile, and the browser goes to the address the door answered; a page the browser brings back as it stood has the row free again; a start that ends on the page hands the page that drew the row its one sentence, and the row is free; and what the browser came back with is read by the same class, with the mark off the address before the door is asked: the confirmation the door answered, and a return as another account of the company as a sentence of its own that names the company; and a return whose mark says the sign-in had lapsed is read with the door asked nothing, only where every mark on the address carries exactly that value', async () => {
+        const THE_STEP = '/account?section=delete';
+        const BACK_AT_THE_STEP = '/account?section=delete&provider-return';
+        const came: unknown[] = [];
+        const TheStep = () => (
+          <div>
+            <SignInProviderRow provider='apple' act='delete' onCame={(start) => came.push(start)} />
+            <SignInProviderRow provider='google' act='delete' onCame={(start) => came.push(start)} />
+          </div>
+        );
+        product = {
+          signInProviderMark: (company: string) => (company === 'apple' ? () => <svg data-a-mark='' /> : undefined),
+        };
+        const held = doorHoldingItsAnswers();
+        await renderPage(TheStep, THE_STEP);
+
+        // Only the company whose mark the product handed has a row, and the load asked the door nothing.
+        expect(rows()).toEqual(['apple']);
+        expect(held.sent).toEqual([]);
+
+        // The tap: the company's key, the page's address as the browser holds it, and the act.
+        await tapTheCompanysRow('apple');
+        expect(held.sent).toEqual([{ provider: 'apple', landing: THE_STEP, act: 'delete' }]);
+        expect(companysRow('apple')!.disabled).toBe(true);
+        held.answer(0, { address: COMPANYS_PAGE });
+        await settle();
+        expect([...locationSpy.assign.mock.calls.map(([address]) => address), ...locationSpy.hrefSets]).toEqual([
+          COMPANYS_PAGE,
+        ]);
+        expect(companysRow('apple')!.disabled).toBe(true);
+        expect(came).toEqual([]);
+        // The browser brings the page back from the company's page as it stood: the row is free again.
+        await act(async () => {
+          window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
+        });
+        expect(companysRow('apple')!.disabled).toBe(false);
+
+        // A start that ends on the page: the page that drew the row is handed its one sentence.
+        await aFreshPage();
+        door({ body: { ending: 'did-not-finish' } });
+        await renderPage(TheStep, THE_STEP);
+        await tapTheCompanysRow('apple');
+        expect(came).toEqual([{ status: 'ended', sentence: DID_NOT_FINISH }]);
+        expect(companysRow('apple')!.disabled).toBe(false);
+
+        // What the browser came back with, read once the mark is off the address the browser holds.
+        const cameBackWith = async (answer: Answer) => {
+          window.history.replaceState({}, '', BACK_AT_THE_STEP);
+          const requests = door(answer);
+          const read = await new ProviderSignInAttempt().finish();
+          expect(requests.map((request) => [request.path, request.body, request.from])).toEqual([
+            [routes.providerSignIn.path, {}, THE_STEP],
+          ]);
+          return read;
+        };
+        expect(await cameBackWith({ body: { confirmation: 'the-value-the-door-handed', provider: 'apple' } })).toEqual({
+          status: 'confirmed',
+          provider: 'apple',
+          confirmation: 'the-value-the-door-handed',
+        });
+        const asAnotherAccount = await cameBackWith({ body: { ending: 'other-account', provider: 'apple' } });
+        expect(asAnotherAccount).toEqual({ status: 'ended', sentence: expect.any(String) });
+        const itsSentence = (asAnotherAccount as { sentence: string }).sentence;
+        expect(itsSentence).toContain(SIGN_IN_PROVIDER_NAMES.apple);
+        expect(itsSentence).not.toBe(DID_NOT_FINISH);
+
+        // A RETURN WHOSE MARK SAYS THE SIGN-IN HAD LAPSED is read by the same class, with the door asked
+        // nothing: the library's one sentence for it, and the mark off the address, whose query and fragment
+        // stay as they were. A second read finds no mark and says nothing.
+        const STEP_AND_FRAGMENT = '/account?section=delete#the-step';
+        const tookTooLong = new SignInEndings().lapsed();
+        const afterItLapsed = door({ body: { ending: 'did-not-finish' } });
+        window.history.replaceState({}, '', '/account?section=delete&provider-return=lapsed#the-step');
+        expect(await new ProviderSignInAttempt().finish()).toEqual({ status: 'ended', sentence: tookTooLong });
+        expect(theAddress()).toBe(STEP_AND_FRAGMENT);
+        expect(await new ProviderSignInAttempt().finish()).toEqual({ status: 'ended' });
+        expect(afterItLapsed).toEqual([]);
+
+        // The mark says so by that one value alone, and only where every mark on the address says so. With
+        // an empty value or any other it is the plain mark; and so it is where a plain mark stands beside
+        // the value, before it or after it. For each the door is asked once, with every mark off the address.
+        const plainMarks = [
+          'provider-return=',
+          'provider-return=another-value',
+          'provider-return=lapsed-and-more',
+          'provider-return=lapsed&provider-return',
+          'provider-return&provider-return=lapsed',
+        ];
+        for (const marks of plainMarks) {
+          const asked = door({ body: { ending: 'did-not-finish' } });
+          window.history.replaceState({}, '', `/account?section=delete&${marks}#the-step`);
+          expect([marks, await new ProviderSignInAttempt().finish()]).toEqual([
+            marks,
+            { status: 'ended', sentence: DID_NOT_FINISH },
+          ]);
+          expect(asked.map((request) => [request.path, request.body, request.from])).toEqual([
+            [routes.providerSignIn.path, {}, STEP_AND_FRAGMENT],
+          ]);
+        }
+      });
+
+      it('a company’s row that its page hands the address its sign-in returns to begins its try with that address, and writes nothing into the address the browser holds; a row handed none begins with the address of the page', async () => {
+        const THE_STEP = '/account?section=profile';
+        /** The address the page names for its row's try: this page's path and query, with a fragment of the page's own. */
+        const NAMED = '/account?section=profile#what-the-page-reads-when-it-comes-back';
+        const TheStep = () => (
+          <div>
+            <SignInProviderRow provider='apple' act='add' landing={NAMED} onCame={() => undefined} />
+            <SignInProviderRow provider='google' act='add' onCame={() => undefined} />
+          </div>
+        );
+        product = { signInProviderMark: () => () => <svg data-a-mark='' /> };
+        const held = doorHoldingItsAnswers();
+        await renderPage(TheStep, THE_STEP);
+        expect(rows()).toEqual(['apple', 'google']);
+
+        // The row its page handed an address: the door is handed that address as the landing, as it was named.
+        await tapTheCompanysRow('apple');
+        // The row handed none: the address of the page, as the browser holds it.
+        await tapTheCompanysRow('google');
+        expect(held.sent).toEqual([
+          { provider: 'apple', landing: NAMED, act: 'add' },
+          { provider: 'google', landing: THE_STEP, act: 'add' },
+        ]);
+        // Nothing was written into the address the browser holds, before the door answered or after.
+        expect(theAddress()).toBe(THE_STEP);
+        held.answer(0, { address: COMPANYS_PAGE });
+        await settle();
+        expect(theAddress()).toBe(THE_STEP);
+        expect([...locationSpy.assign.mock.calls.map(([address]) => address), ...locationSpy.hrefSets]).toEqual([
+          COMPANYS_PAGE,
+        ]);
+      });
+
+      it('where the door ends a return on the name that says an account may be made, the log-in page asks first: under a title of its own a line that names the company, Create account and Log in another way, with none of the form, and the door is asked nothing more; Create account asks the door once, with the one member that says so and nothing else, and waits with no other act standing until the door’s own empty answer loads the landing anew, replacing the page; Log in another way brings the form back with every row under the line of what was kept, and a log-in made at it says so to its door', async () => {
+        companiesAreOn({ passkeys: true });
+        const MAY_BE_MADE = { ending: 'can-create-account', provider: 'google', sharedEmail: SHARED };
+        const CREATE = '[data-signin-act="create-account"] button';
+        const createAccount = () => container.querySelector(CREATE) as HTMLButtonElement | null;
+        /** Each request by where it went, what it carried and whether it said that what was kept was shown. */
+        const asked = (requests: Request[]) =>
+          requests.map((request) => [request.path, request.body, request.saysWhatWasKeptWasShown]);
+
+        // A door that answers the finish at once, and holds every later answer until the case lets it go.
+        const requests: Request[] = [];
+        const held: Array<(answer: object) => void> = [];
+        (global as any).fetch = jest.fn(
+          async (path: string, init: { body: string; headers: Record<string, string> }) => {
+            requests.push({
+              path,
+              body: JSON.parse(init.body),
+              saysWhatWasKeptWasShown: KEPT_FOR_LOG_IN_SHOWN_HEADER in init.headers,
+              from: theAddress(),
+            });
+            const answer =
+              requests.length === 1 ? MAY_BE_MADE : await new Promise<object>((resolve) => held.push(resolve));
+            return { status: 200, statusText: 'OK', json: async () => answer };
+          }
+        );
+        await renderPage(loginPage.component, BACK_FROM_A_COMPANY);
+        await settle();
+
+        // THE QUESTION, in the form's place: a title, a line under it that names the company, its two
+        // acts by their names, and nothing of the form. Nothing is made, and the door is asked nothing
+        // more, before a tap.
+        const questionsTitle = container.querySelector('h1')?.textContent;
+        expect(page().address).toContain(SIGN_IN_PROVIDER_NAMES.google);
+        expect([prompt().acts, prompt().quiet]).toEqual([['create-account'], ['log-in-another-way']]);
+        expect(container.querySelectorAll('form, input, [data-signin-slot], [role="status"]')).toHaveLength(0);
+        expect(createAccount()!.disabled).toBe(false);
+        expect(asked(requests)).toEqual([[routes.providerSignIn.path, {}, false]]);
+
+        // CREATE ACCOUNT asks the door once: its button waits, a second tap begins nothing, and no other
+        // act stands meanwhile.
+        await tap(CREATE);
+        await tap(CREATE);
+        expect(asked(requests).slice(1)).toEqual([[routes.providerSignIn.path, { create: true }, false]]);
+        expect(createAccount()!.disabled).toBe(true);
+        expect(prompt().quiet).toEqual([]);
+        expect(locationSpy.replace).not.toHaveBeenCalled();
+
+        // The door's own empty answer: the landing the page's address names is loaded anew, replacing the page.
+        held[0]({});
+        await settle();
+        expect(locationSpy.replace.mock.calls).toEqual([[RETURN_TO]]);
+        expect([...locationSpy.assign.mock.calls, ...locationSpy.hrefSets]).toEqual([]);
+        expect(requests).toHaveLength(2);
+
+        // LOG IN ANOTHER WAY, on a page of its own: the form is back under the page's own title, with
+        // every row free under the line of what was kept, which names the company and the company
+        // account. Nothing was asked of the door for it, and a log-in made at that line says so.
+        const another = await backFromACompany(
+          { body: MAY_BE_MADE },
+          { status: 401, body: { error: 'the door’s refusal' } }
+        );
+        await tap('[data-signin-link="log-in-another-way"]');
+        expect(page()).toMatchObject({ fields: ['email', 'password'], line: null });
+        expect(container.querySelector('h1')?.textContent).not.toBe(questionsTitle);
+        expect(page().seat).toContain(SIGN_IN_PROVIDER_NAMES.google);
+        expect(page().seat).toContain(SHARED);
+        expect(rows()).toEqual(['google', 'microsoft', 'passkey']);
+        expect(waiting()).toEqual([false, false, false, false]);
+        await logIn();
+        expect(asked(another)).toEqual([
+          [routes.providerSignIn.path, {}, false],
+          [routes.login.path, { email: EMAIL, password: PASSWORD }, true],
+        ]);
+      });
+
+      it('a page a company sent the browser back to, where the try began on the sign-up page: it asks the door once and draws no heading and none of its form until the door has answered; an open session loads Home anew, replacing the page; an ending that asks for no log-in says its sentence above the fields, with the form and every row under it; and what asks for a log-in is said on the log-in page, which takes the page’s place: the line of what was kept, at which a log-in says so to its door, and the sentence of an account that logs in the way it usually does, at which a log-in says nothing of it; and a return whose mark says the sign-in had lapsed says the library’s one sentence for it above the form that makes an account, with the door asked nothing', async () => {
+        companiesAreOn();
+        const BACK_AT_SIGN_UP = '/signup?provider-return';
+        /** Whether the form that makes an account stands: its password is a new one. */
+        const signUpsForm = () => container.querySelector('input[autocomplete="new-password"]') !== null;
+        /** How the router came to the log-in page, once it has. */
+        let cameToLogIn: string | undefined;
+        const LogInArrival = () => {
+          cameToLogIn = useNavigationType();
+          return null;
+        };
+        /**
+         * Sign up as a company's return finds it, on a page of its own, in a router that holds Log in too:
+         * at the address the door's plain mark stands in, unless the case hands another.
+         */
+        async function backAtSignUp(address: string = BACK_AT_SIGN_UP) {
+          await aFreshPage();
+          cameToLogIn = undefined;
+          window.history.replaceState({}, '', address);
+          const Signup = signupPage.component;
+          const Login = loginPage.component;
+          await act(async () => {
+            root.render(
+              <MemoryRouter initialEntries={[address]}>
+                <Routes>
+                  <Route path={`/${uiRoutes.auth.signup}`} element={<Signup urlParams={{}} />} />
+                  <Route
+                    path={`/${uiRoutes.auth.login}`}
+                    element={
+                      <>
+                        <LogInArrival />
+                        <Login urlParams={{}} />
+                      </>
+                    }
+                  />
+                </Routes>
+              </MemoryRouter>
+            );
+          });
+          await settle();
+        }
+        /** The requests that logged a person in or tried to, each by its path and whether it said what was kept was shown. */
+        const logIns = (requests: Request[]) =>
+          requests
+            .filter((request) => request.path !== routes.providerSignIn.path)
+            .map((request) => [request.path, request.saysWhatWasKeptWasShown]);
+        const REFUSAL: Answer = { status: 401, body: { error: 'the door’s refusal' } };
+
+        // UNTIL THE DOOR HAS ANSWERED: no heading, no form, no field, no row and no word, however briefly.
+        // The door was asked once, with nothing in the body and the mark off the address.
+        const requests: Request[] = [];
+        const held: Array<(answer: object) => void> = [];
+        (global as any).fetch = jest.fn(
+          async (path: string, init: { body: string; headers: Record<string, string> }) => {
+            requests.push({
+              path,
+              body: JSON.parse(init.body),
+              saysWhatWasKeptWasShown: KEPT_FOR_LOG_IN_SHOWN_HEADER in init.headers,
+              from: theAddress(),
+            });
+            const answer = await new Promise<object>((resolve) => held.push(resolve));
+            return { status: 200, statusText: 'OK', json: async () => answer };
+          }
+        );
+        const painted: string[] = [];
+        const SEEN = 'h1, h2, form, input, button, [data-signin-slot], [role="status"]';
+        const see = (records: MutationRecord[]) =>
+          records.forEach((record) =>
+            record.addedNodes.forEach((node) => {
+              if (node instanceof Element && (node.matches(SEEN) || node.querySelector(SEEN))) {
+                painted.push(node.tagName);
+              }
+            })
+          );
+        const watcher = new MutationObserver(see);
+        watcher.observe(container, { childList: true, subtree: true });
+        await backAtSignUp();
+        expect(requests).toEqual([
+          {
+            path: routes.providerSignIn.path,
+            body: {},
+            saysWhatWasKeptWasShown: false,
+            from: `/${uiRoutes.auth.signup}`,
+          },
+        ]);
+        see(watcher.takeRecords());
+        expect(painted).toEqual([]);
+        expect(container.querySelector('h1')).toBeNull();
+        expect(container.textContent).toBe('');
+
+        // The session is open: Home is loaded anew, replacing the page, which still shows no heading and none of its form.
+        held[0]({});
+        await settle();
+        expect(locationSpy.replace.mock.calls).toEqual([['/']]);
+        expect([...locationSpy.assign.mock.calls, ...locationSpy.hrefSets]).toEqual([]);
+        see(watcher.takeRecords());
+        watcher.disconnect();
+        expect(painted).toEqual([]);
+
+        // AN ENDING THAT ASKS FOR NO LOG-IN is said here: a sentence that names the company, above the
+        // fields, with the form and every row under it. It is not the line the log-in page says at the
+        // same ending, and the page is not left.
+        door({ body: { ending: 'email-not-proven', provider: 'microsoft' } });
+        await backAtSignUp();
+        const said = page().seat!;
+        expect(said).toContain(SIGN_IN_PROVIDER_NAMES.microsoft);
+        expect([DID_NOT_FINISH, new SignInEndings().keptForLogIn('microsoft')]).not.toContain(said);
+        expect([signUpsForm(), cameToLogIn]).toEqual([true, undefined]);
+        expect(rows()).toEqual(['google', 'microsoft']);
+        const seat = container.querySelector('[role="status"]')!;
+        const under = (element: Element) =>
+          (seat.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+        expect([field('Email'), logInButton(), companysRow('google')!, companysRow('microsoft')!].map(under)).toEqual([
+          true,
+          true,
+          true,
+          true,
+        ]);
+        expect(waiting()).toEqual([false, false, false]);
+
+        // WHAT ASKS FOR A LOG-IN is said where a person can log in. The address has an account that is
+        // not joined to the sign-in: the log-in page takes this page's place, with the line of what
+        // was kept above its fields, and a log-in made at it says so to its door.
+        let asked = door({ body: { ending: 'not-joined', provider: 'google', sharedEmail: SHARED } }, REFUSAL);
+        await backAtSignUp();
+        expect([signUpsForm(), cameToLogIn]).toEqual([false, 'REPLACE']);
+        expect(page()).toMatchObject({ fields: ['email', 'password'], line: null });
+        expect(page().seat).toContain(SIGN_IN_PROVIDER_NAMES.google);
+        expect(page().seat).toContain(SHARED);
+        await logIn();
+        expect(logIns(asked)).toEqual([[routes.login.path, true]]);
+
+        // The account logs in the way it usually does: the log-in page takes this page's place with that
+        // ending's sentence, which names the company, and a log-in made at it says nothing of a kept line.
+        asked = door({ body: { ending: 'password-first', provider: 'google' } }, REFUSAL);
+        await backAtSignUp();
+        expect([signUpsForm(), cameToLogIn]).toEqual([false, 'REPLACE']);
+        expect(page().seat).toContain(SIGN_IN_PROVIDER_NAMES.google);
+        expect(page().seat).not.toBe(DID_NOT_FINISH);
+        await logIn();
+        expect(logIns(asked)).toEqual([[routes.login.path, false]]);
+
+        // BACK AT SIGN UP WITH THE MARK SAYING THE SIGN-IN HAD LAPSED: the door is asked nothing, and the
+        // form that makes an account stands with the library's one sentence for it above its fields. The
+        // page is not left.
+        asked = door({ body: {} });
+        await backAtSignUp('/signup?provider-return=lapsed');
+        expect(asked).toEqual([]);
+        expect(page().seat).toBe(new SignInEndings().lapsed());
+        expect([signUpsForm(), cameToLogIn]).toEqual([true, undefined]);
+        const itsPlace = container.querySelector('[role="status"]')!;
+        expect(itsPlace.compareDocumentPosition(field('Email')) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+        expect(rows()).toEqual(['google', 'microsoft']);
+      });
+
+      /**
+       * What the product's own app does for one sign-in, as a case plays it: a window of the system's own that
+       * it opens, or a sheet of the device's own that it raises. It keeps what it was asked with, and comes
+       * to nothing until the case says what it came to.
+       */
+      function playedByTheApp() {
+        const askedWith: unknown[] = [];
+        const out: Array<{ resolve: (came: unknown) => void; reject: (failure: Error) => void }> = [];
+        return {
+          askedWith,
+          run: (asked: unknown) => {
+            askedWith.push(asked);
+            return new Promise<unknown>((resolve, reject) => out.push({ resolve, reject }));
+          },
+          /** The one that is out is gone, and came to `came`; or, handed a failure, its own call failed with it. */
+          cameTo: async (came: unknown) => {
+            const latest = out[out.length - 1];
+            await act(async () => (came instanceof Error ? latest?.reject(came) : latest?.resolve(came)));
+            await settle();
+          },
+        };
+      }
+      /** Every way the browser was moved: to a company's page, or to a landing loaded anew. */
+      const moved = () => [
+        ...locationSpy.assign.mock.calls,
+        ...locationSpy.hrefSets,
+        ...locationSpy.replace.mock.calls,
+      ];
+
+      it('where the product’s own app opens a company’s page in a window of the system’s own, a tap on a company’s row asks the door to begin a sign-in that returns to the app, hands that window the address the door answered and never moves the page; nothing more is asked of the door while the window stands, and the value the window handed is then the finish’s one member, as it was handed: an open session loads the landing anew, an ending says its sentence above the fields or asks the question, as a return does and as the page the try began on says it; a window the person closed says nothing, and a window that failed says what a try that did not finish says, each with nothing more asked of the door and every row free again; and the window is the one the row was handed while the page first rendered', async () => {
+        const HANDED = { status: 'handed', value: 'the-value-the-window-handed' };
+        let theWindow = playedByTheApp();
+        /** The page says both companies are on, and the product hands a mark for each and the window its own app opens. */
+        const theAppOpensAWindow = () => {
+          companiesAreOn();
+          theWindow = playedByTheApp();
+          const { run } = theWindow;
+          product = { ...(product as object), signInProviderWindow: () => run };
+        };
+
+        theAppOpensAWindow();
+        const held = doorHoldingItsAnswers();
+        await renderPage(loginPage.component, LOG_IN);
+        await settle();
+        // The window is the one each row was handed while the page first rendered: a product that hands none
+        // any more changes nothing of a row that stands.
+        product = { ...(product as object), signInProviderWindow: undefined };
+
+        // THE START is the start with one member more, which says that the sign-in returns to the product's own
+        // app. Nothing is opened before the door has answered.
+        await tapTheCompanysRow('microsoft');
+        expect(held.sent).toEqual([{ provider: 'microsoft', landing: LOG_IN, app: true }]);
+        expect(theWindow.askedWith).toEqual([]);
+
+        // The window is handed the address as the door answered it. The page is not moved and its address is as
+        // it was; every row and Log in wait; and nothing more is asked of the door while the window stands.
+        held.answer(0, { address: COMPANYS_PAGE });
+        await settle();
+        expect(theWindow.askedWith).toEqual([COMPANYS_PAGE]);
+        expect([moved(), theAddress()]).toEqual([[], LOG_IN]);
+        expect(waiting()).toEqual([true, true, true]);
+        expect(held.sent).toHaveLength(1);
+
+        // THE FINISH, on the same page: the value the window handed is its one member, as it was handed. On the
+        // door's own empty answer the landing the page's address names is loaded anew, replacing the page.
+        await theWindow.cameTo(HANDED);
+        expect(held.sent.slice(1)).toEqual([{ handed: HANDED.value }]);
+        expect(moved()).toEqual([]);
+        held.answer(1, {});
+        await settle();
+        expect(moved()).toEqual([[RETURN_TO]]);
+
+        /**
+         * One try through the window, on a page of its own: the door answers the start an address, the window
+         * comes to `came`, and the door answers what it is asked next with `finish`. Resolves to what the door
+         * was asked after the start.
+         */
+        const aTry = async (came: unknown, finish?: Answer, on: Page = loginPage) => {
+          await aFreshPage();
+          theAppOpensAWindow();
+          const requests = door({ body: { address: COMPANYS_PAGE } }, ...(finish ? [finish] : []));
+          await renderPage(on.component, on === loginPage ? LOG_IN : `/${on.path}`);
+          await tapTheCompanysRow('google');
+          await theWindow.cameTo(came);
+          return requests.slice(1).map((request) => request.body);
+        };
+
+        // AN ENDING is said as a return says it: its own sentence above the fields, with every row free again
+        // and the keyboard's focus on the row that was tapped.
+        expect(await aTry(HANDED, { body: { ending: 'password-first', provider: 'google' } })).toEqual([
+          { handed: HANDED.value },
+        ]);
+        expect(page().seat).toContain(SIGN_IN_PROVIDER_NAMES.google);
+        expect(page().seat).not.toBe(DID_NOT_FINISH);
+        expect([page().fields, waiting()]).toEqual([
+          ['email', 'password'],
+          [false, false, false],
+        ]);
+        expect(document.activeElement).toBe(companysRow('google'));
+        // Where a log-in can follow: the line that names the company account, with every row free again.
+        await aTry(HANDED, { body: { ending: 'no-account', provider: 'google', sharedEmail: SHARED } });
+        expect(page().seat).toContain(SHARED);
+        expect(waiting()).toEqual([false, false, false]);
+        // Where an account may be made: the question, in the form's place. Log in another way brings the form
+        // back with every row free under the line of what was kept.
+        await aTry(HANDED, { body: { ending: 'can-create-account', provider: 'google', sharedEmail: SHARED } });
+        expect([prompt().acts, prompt().quiet]).toEqual([['create-account'], ['log-in-another-way']]);
+        await tap('[data-signin-link="log-in-another-way"]');
+        expect(page().seat).toContain(SHARED);
+        expect(waiting()).toEqual([false, false, false]);
+        // On the sign-up page the try is finished as that page's: an ending says the sentence it has for a
+        // person who is making an account, and not the line the log-in page says at the same ending.
+        await aTry(HANDED, { body: { ending: 'email-not-proven', provider: 'google' } }, signupPage);
+        expect(page().seat).toContain(SIGN_IN_PROVIDER_NAMES.google);
+        expect([DID_NOT_FINISH, new SignInEndings().keptForLogIn('google')]).not.toContain(page().seat);
+
+        // A WINDOW THE PERSON CLOSED says nothing: the door is asked nothing more, and every row is free again.
+        expect(await aTry({ status: 'closed' })).toEqual([]);
+        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: null, line: null });
+        expect(waiting()).toEqual([false, false, false]);
+
+        // A WINDOW THAT FAILED says what a try that did not finish says, with the door asked nothing more and
+        // every row free again: where the product says it failed, where its opening failed, and where it came
+        // to nothing the product answers.
+        for (const failed of [{ status: 'failed' }, new Error('the window did not open'), { status: 'handed' }]) {
+          expect([failed, await aTry(failed)]).toEqual([failed, []]);
+          expect(page()).toMatchObject({ fields: ['email', 'password'], seat: DID_NOT_FINISH, line: null });
+          expect(waiting()).toEqual([false, false, false]);
+        }
+        expect([...locationSpy.assign.mock.calls, ...locationSpy.hrefSets]).toEqual([]);
+      });
+
+      it('where the product’s own app raises a sheet of the device’s own for a company, a tap on that company’s row asks the door to begin a sign-in through a sheet and never moves the page; the sheet is raised only once the door has answered, with what the door answered, and what the sheet answered is handed to the door as its signed answer, with the two parts of the person’s name where the device gave them and with no name where it gave none; what the door then answers is followed as a finish is; a sheet the person closed says nothing, and a sheet that failed says what a try that did not finish says, each with nothing more asked of the door and every row free again; a start the door answers no sheet’s asking for raises no sheet; and a company the product hands no sheet for takes the window where the product’s app opens one', async () => {
+        const ASK = { nonce: 'a-nonce-the-door-made', clientId: 'this-sites-client-at-the-company' };
+        const SIGNED = 'the-signed-answer-of-the-sheet';
+        const NAME = { first: 'Dana', last: 'Example' };
+        let theSheet = playedByTheApp();
+        let theWindow = playedByTheApp();
+        /** The page says both companies are on, and the product hands a mark for each, the sheet its own app raises for one of them and, where asked, the window that app opens. */
+        const theAppRaisesASheet = (also: { window?: boolean } = {}) => {
+          companiesAreOn();
+          [theSheet, theWindow] = [playedByTheApp(), playedByTheApp()];
+          const [raise, open] = [theSheet.run, theWindow.run];
+          product = {
+            ...(product as object),
+            signInProviderSheet: (company: string) => (company === 'google' ? raise : undefined),
+            signInProviderWindow: () => (also.window ? open : undefined),
+          };
+        };
+
+        theAppRaisesASheet();
+        const held = doorHoldingItsAnswers();
+        await renderPage(loginPage.component, LOG_IN);
+        await settle();
+
+        // THE START is the start with one member more, which asks for a sheet. No sheet is raised before the
+        // door has answered.
+        await tapTheCompanysRow('google');
+        expect(held.sent).toEqual([{ provider: 'google', landing: LOG_IN, sheet: true }]);
+        expect(theSheet.askedWith).toEqual([]);
+
+        // The sheet is raised with what the door answered it is asked with. The page is not moved and its
+        // address is as it was; every row and Log in wait; and nothing more is asked of the door meanwhile.
+        held.answer(0, { sheet: ASK });
+        await settle();
+        expect(theSheet.askedWith).toEqual([ASK]);
+        expect([moved(), theAddress()]).toEqual([[], LOG_IN]);
+        expect(waiting()).toEqual([true, true, true]);
+        expect(held.sent).toHaveLength(1);
+
+        // THE SHEET'S ANSWER is handed to the door: its signed answer, and the two parts of the name the device
+        // gave. On the door's own empty answer the landing is loaded anew, replacing the page.
+        await theSheet.cameTo({ status: 'answered', signedAnswer: SIGNED, name: NAME });
+        expect(held.sent.slice(1)).toEqual([{ sheetAnswer: SIGNED, name: NAME }]);
+        held.answer(1, {});
+        await settle();
+        expect(moved()).toEqual([[RETURN_TO]]);
+
+        /**
+         * One try through the sheet, on a page of its own: the door answers the start with `start`, the sheet,
+         * where it was raised, comes to `came`, and the door answers what it is asked next with `finish`.
+         * Resolves to what the door was asked after the start.
+         */
+        const aTry = async (came: unknown, finish?: Answer, start: Answer = { body: { sheet: ASK } }) => {
+          await aFreshPage();
+          theAppRaisesASheet();
+          const requests = door(start, ...(finish ? [finish] : []));
+          await renderPage(loginPage.component, LOG_IN);
+          await tapTheCompanysRow('google');
+          if (theSheet.askedWith.length > 0) {
+            await theSheet.cameTo(came);
+          }
+          return requests.slice(1).map((request) => request.body);
+        };
+
+        // A sheet that gave no name: its signed answer alone. What the door answers is followed as a finish
+        // is: here the question, in the form's place.
+        expect(
+          await aTry(
+            { status: 'answered', signedAnswer: SIGNED },
+            { body: { ending: 'can-create-account', provider: 'google' } }
+          )
+        ).toEqual([{ sheetAnswer: SIGNED }]);
+        expect([prompt().acts, prompt().quiet]).toEqual([['create-account'], ['log-in-another-way']]);
+
+        // A SHEET THE PERSON CLOSED says nothing: the door is asked nothing more, and every row is free again.
+        expect(await aTry({ status: 'closed' })).toEqual([]);
+        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: null, line: null });
+        expect(waiting()).toEqual([false, false, false]);
+        // A SHEET THAT FAILED says what a try that did not finish says, with the door asked nothing more.
+        expect(await aTry({ status: 'failed' })).toEqual([]);
+        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: DID_NOT_FINISH, line: null });
+        expect(waiting()).toEqual([false, false, false]);
+
+        // A START THE DOOR ANSWERS NO SHEET'S ASKING FOR raises no sheet. Where the door answers as a path that
+        // does not exist, the page says what a try that did not finish says and every row is free again; on
+        // the door's own empty answer the landing is loaded anew.
+        expect(await aTry(undefined, undefined, { status: 404 })).toEqual([]);
+        expect(theSheet.askedWith).toEqual([]);
+        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: DID_NOT_FINISH, line: null });
+        expect(waiting()).toEqual([false, false, false]);
+        expect(await aTry(undefined, undefined, { body: {} })).toEqual([]);
+        expect([theSheet.askedWith, locationSpy.replace.mock.calls]).toEqual([[], [[RETURN_TO]]]);
+
+        // A COMPANY THE PRODUCT HANDS NO SHEET FOR takes the window where the product's app opens one, and the
+        // company that has a sheet takes its sheet all the same.
+        await aFreshPage();
+        theAppRaisesASheet({ window: true });
+        const requests = door({ body: { address: COMPANYS_PAGE } }, { body: { sheet: ASK } });
+        await renderPage(loginPage.component, LOG_IN);
+        await tapTheCompanysRow('microsoft');
+        await theWindow.cameTo({ status: 'closed' });
+        await tapTheCompanysRow('google');
+        expect(requests.map((request) => request.body)).toEqual([
+          { provider: 'microsoft', landing: LOG_IN, app: true },
+          { provider: 'google', landing: LOG_IN, sheet: true },
+        ]);
+        expect([theWindow.askedWith, theSheet.askedWith]).toEqual([[COMPANYS_PAGE], [ASK]]);
+        await theSheet.cameTo({ status: 'closed' });
+        expect([...locationSpy.assign.mock.calls, ...locationSpy.hrefSets]).toEqual([]);
+      });
+
+      it('a company’s row that a product’s own page draws with an act to confirm takes the window where the product’s own app opens one, also for a company the device has a sheet of its own for: its tap asks the door with the company’s key, the address of the page, the act and the member that says the sign-in returns to the app, raises no sheet and never moves the page, and the row waits; the value the window handed is the finish’s one member, and what the door answered it is handed to the page that drew the row, which is free again: the confirmation the door answered; and a start that ends on the page is handed to that page as its one sentence, with no window opened', async () => {
+        const THE_STEP = '/account?section=delete';
+        const theSheet = playedByTheApp();
+        const theWindow = playedByTheApp();
+        const came: unknown[] = [];
+        const finished: unknown[] = [];
+        const TheStep = () => (
+          <SignInProviderRow
+            provider='apple'
+            act='delete'
+            onCame={(start) => came.push(start)}
+            onFinished={(end) => finished.push(end)}
+          />
+        );
+        product = {
+          signInProviderMark: () => () => <svg data-a-mark='' />,
+          signInProviderSheet: () => theSheet.run,
+          signInProviderWindow: () => theWindow.run,
+        };
+        const requests = door(
+          { body: { address: COMPANYS_PAGE } },
+          { body: { confirmation: 'the-value-the-door-handed', provider: 'apple' } },
+          { body: { ending: 'did-not-finish' } }
+        );
+        await renderPage(TheStep, THE_STEP);
+
+        // The tap: the company's key, the page's address, the act, and the member that says the sign-in returns
+        // to the app. No sheet is raised for an act; the window is handed the address the door answered; the
+        // page is not moved, and the row waits.
+        await tapTheCompanysRow('apple');
+        expect(requests.map((request) => request.body)).toEqual([
+          { provider: 'apple', landing: THE_STEP, act: 'delete', app: true },
+        ]);
+        expect([theSheet.askedWith, theWindow.askedWith, moved()]).toEqual([[], [COMPANYS_PAGE], []]);
+        expect(companysRow('apple')!.disabled).toBe(true);
+
+        // The value the window handed is the finish's one member, and what the door answered it goes to the
+        // page that drew the row: here the confirmation. The row is free again.
+        await theWindow.cameTo({ status: 'handed', value: 'the-value-the-window-handed' });
+        expect(requests.slice(1).map((request) => request.body)).toEqual([{ handed: 'the-value-the-window-handed' }]);
+        expect([came, finished]).toEqual([
+          [],
+          [{ status: 'confirmed', provider: 'apple', confirmation: 'the-value-the-door-handed' }],
+        ]);
+        expect(companysRow('apple')!.disabled).toBe(false);
+
+        // A start that ends on the page: the page that drew the row is handed its one sentence, as before, and
+        // no window is opened for it.
+        await tapTheCompanysRow('apple');
+        expect(came).toEqual([{ status: 'ended', sentence: DID_NOT_FINISH }]);
+        expect([theWindow.askedWith, finished.length, moved()]).toEqual([[COMPANYS_PAGE], 1, []]);
       });
     });
   });
@@ -1637,6 +2368,143 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       expect(passkeys.list).not.toHaveBeenCalled();
       expect(passkeys.beginAdd).not.toHaveBeenCalled();
       expect(locationSpy.replace.mock.calls).toEqual([[LINK]]);
+    });
+
+    it('where companies are on, that screen shows a row for each company and no other row; a tap on one writes nothing into the tab and leaves the browser holding the page’s path with the one mark that the route keeps the link, so the link’s value is in no address from there on; the page the company sends the browser back to, in a tab that keeps nothing, draws no heading and none of its form, and asks the route nothing, until the door has answered: where the door answers that an account may be made the question stands in the form’s place with its two acts, and an open session loads the page’s path with the mark; that load asks the route with no value and follows its answer, the mark is off the address once the route has answered, and where the route keeps nothing the page goes on as with no link and says nothing', async () => {
+      const VALUE = LINK.split('token=')[1];
+      const PATH = `/${uiRoutes.account.verifyEmail}`;
+      const MARKED = `${PATH}?link=${VERIFY_EMAIL_KEPT}`;
+      const BACK_FROM_A_COMPANY = `${PATH}?provider-return`;
+      const COMPANYS_PAGE = 'https://accounts.a-company.example/authorize?client_id=this-site&state=a-carried-value';
+      /** Every value the tab's own storage keeps. */
+      const theTabKeeps = () =>
+        Array.from({ length: window.sessionStorage.length }, (_, index) =>
+          window.sessionStorage.getItem(window.sessionStorage.key(index) as string)
+        );
+      /** The address as the browser holds it. */
+      const theAddress = () => `${realLocation.pathname}${realLocation.search}${realLocation.hash}`;
+      const rows = () =>
+        Array.from(container.querySelectorAll('[data-signin-way]')).map((way) => way.getAttribute('data-signin-way'));
+      /** What one request was: where it went, and what it carried where it carried a body. */
+      type Asked = { path: string; body?: unknown };
+      /**
+       * The server: the link's route answers `route`, or refuses a request that carries no link where
+       * it keeps none (`nothing kept`); and the door of a sign-in with a company answers each of
+       * `door` in turn, or holds its answer until the case lets it go (`held`) where it is given none.
+       * Every request is kept.
+       */
+      const held: Array<(answer: object) => void> = [];
+      function theServer(route: string, ...door: object[]) {
+        const asked: Asked[] = [];
+        let atTheDoor = 0;
+        (global as any).fetch = jest.fn(async (path: string, init: { body?: string }) => {
+          if (path.startsWith(routes.verifyEmail.path)) {
+            asked.push({ path });
+            return route === 'nothing kept'
+              ? { status: 400, statusText: 'Bad Request', json: async () => ({ state: 'invalid' }) }
+              : { status: 200, statusText: 'OK', json: async () => ({ state: route }) };
+          }
+          asked.push({ path, body: JSON.parse(init.body ?? '{}') });
+          const answer =
+            door.length > 0
+              ? door[Math.min(atTheDoor++, door.length - 1)]
+              : await new Promise<object>((resolve) => held.push(resolve));
+          return { status: 200, statusText: 'OK', json: async () => answer };
+        });
+        return asked;
+      }
+      // The stand-in for the browser's address answers its parts as the browser holds them; both
+      // companies and passkeys for everyone are on, and a product hands a mark for each company.
+      for (const part of ['pathname', 'search', 'hash'] as const) {
+        Object.defineProperty(locationSpy, part, { configurable: true, get: () => realLocation[part] });
+      }
+      (globalThis as any).proteinjs = {
+        [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: {
+          signupOpen: true,
+          signInProviders: ['google', 'microsoft'],
+          passkeysForEveryone: true,
+        },
+      };
+      sheet.canStartHere.mockReturnValue(true);
+      product = { signInProviderMark: () => () => <svg data-a-mark='' /> };
+      window.sessionStorage.clear();
+      try {
+        // THE SCREEN THE MAILED LINK OPENS, where the route asks for a log-in first: the companies' rows alone.
+        let asked = theServer('logInFirst', { address: COMPANYS_PAGE });
+        await renderPage(confirmEmailPage.component, LINK);
+        await settle();
+        expect(title()).toBe(CONFIRM_EMAIL_WORDS.logInFirstTitle);
+        expect(rows()).toEqual(['google', 'microsoft']);
+        expect(theTabKeeps()).toEqual([]);
+
+        // A TAP ON A COMPANY'S ROW: nothing is written into the tab. The address the browser holds is
+        // the page's path with the mark, and the door is handed that address: the link's value is in
+        // neither.
+        await tap('[data-signin-way="google"] button');
+        expect(asked.slice(1)).toEqual([
+          { path: routes.providerSignIn.path, body: { provider: 'google', landing: MARKED } },
+        ]);
+        expect(theTabKeeps()).toEqual([]);
+        expect(theAddress()).toBe(MARKED);
+        expect(MARKED).not.toContain(VALUE);
+        expect(locationSpy.assign.mock.calls).toEqual([[COMPANYS_PAGE]]);
+
+        // THE PAGE THE COMPANY SENDS THE BROWSER BACK TO, IN A TAB THAT KEEPS NOTHING, until the door
+        // has answered: no heading, no form and no word. The door was asked once, with nothing in the
+        // body, and the route nothing.
+        await aFreshPage();
+        asked = theServer('confirmed');
+        await renderPage(confirmEmailPage.component, BACK_FROM_A_COMPANY);
+        await settle();
+        expect(container.querySelectorAll('h1, h2, form, input, button, [data-signin-slot]')).toHaveLength(0);
+        expect(container.textContent).toBe('');
+        expect(asked).toEqual([{ path: routes.providerSignIn.path, body: {} }]);
+
+        // Where the door answers that an account may be made: the question, in the form's place.
+        held[0]({ ending: 'can-create-account', provider: 'google', sharedEmail: EMAIL });
+        await settle();
+        expect([prompt().acts, prompt().quiet]).toEqual([['create-account'], ['log-in-another-way']]);
+        expect(container.querySelectorAll('form, input, [data-signin-slot]')).toHaveLength(0);
+        expect(asked).toHaveLength(1);
+
+        // An open session, on a page of its own: the page's path is loaded with the mark.
+        await aFreshPage();
+        theServer('confirmed', {});
+        await renderPage(confirmEmailPage.component, BACK_FROM_A_COMPANY);
+        await settle();
+        expect(locationSpy.replace.mock.calls).toEqual([[MARKED]]);
+        expect(theTabKeeps()).toEqual([]);
+
+        // THAT LOAD asks the route with no value, for the link the route keeps. The link confirms, the
+        // root is loaded anew, and the mark is off the address.
+        await aFreshPage();
+        asked = theServer('confirmed');
+        await renderPage(confirmEmailPage.component, MARKED);
+        await settle();
+        expect(asked).toEqual([{ path: `${routes.verifyEmail.path}?${VERIFY_EMAIL_KEPT}=1` }]);
+        expect(locationSpy.replace.mock.calls).toEqual([['/']]);
+        expect(theAddress()).toBe(PATH);
+        expect(theTabKeeps()).toEqual([]);
+
+        // WHERE THE ROUTE KEEPS NOTHING (its ten minutes passed), the same load goes on as with no
+        // link: a session that waits meets its waiting screen, with nothing said under its button,
+        // and nothing is loaded.
+        await aFreshPage();
+        (globalThis as any).proteinjs = {
+          [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: { signupOpen: true, awaitingEmailConfirmation: { sentTo: EMAIL } },
+        };
+        asked = theServer('nothing kept');
+        await renderPage(confirmEmailPage.component, MARKED);
+        await settle();
+        expect(asked).toEqual([{ path: `${routes.verifyEmail.path}?${VERIFY_EMAIL_KEPT}=1` }]);
+        expect(title()).toBe(CONFIRM_EMAIL_WORDS.title);
+        expect(container.querySelector('[role="status"], [role="alert"]')?.textContent).toBe('');
+        expect(locationSpy.replace).not.toHaveBeenCalled();
+        expect(theAddress()).toBe(PATH);
+        expect(theTabKeeps()).toEqual([]);
+      } finally {
+        window.sessionStorage.clear();
+      }
     });
   });
 });
@@ -1814,6 +2682,134 @@ describe('a session that waits for its email confirmation', () => {
     emailConfirmationState.mockResolvedValueOnce({ state: 'confirmed' });
     await broughtToTheFront();
     expect(emailConfirmationState).toHaveBeenCalledTimes(2);
+    expect(locationSpy.replace.mock.calls).toEqual([['/']]);
+  });
+
+  it('where the door of a sign-in with a company answers that the email is to be confirmed, the confirmation’s page takes the place of the log-in page and of the sign-up page, inside its own container, and shows the waiting screen for the address the door answered, whatever the page says of the session; on that screen Resend shows one same line whatever the re-send answered, and the screen leaves only for a session that answers as its account: brought back to the front it stays where the session waits and where nobody is signed in, and loads the app anew once the address is confirmed', async () => {
+    const SENT_TO = 'dana@a-company.example';
+    const settle = async () => {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+    // The stand-in for the browser's address answers its parts as the browser holds them, and the
+    // door answers every finish that the email is to be confirmed.
+    for (const part of ['pathname', 'search', 'hash'] as const) {
+      Object.defineProperty(locationSpy, part, { configurable: true, get: () => realLocation[part] });
+    }
+    (global as any).fetch = jest.fn(async () => ({
+      status: 200,
+      statusText: 'OK',
+      json: async () => ({ ending: 'confirm-email', provider: 'microsoft', sentTo: SENT_TO }),
+    }));
+    /** How the router came to the confirmation's page, and what it carried there. */
+    let arrived: { how: string; state: unknown } | undefined;
+    const ArrivalProbe = () => {
+      arrived = { how: useNavigationType(), state: useLocation().state };
+      return null;
+    };
+    /** A page a company sent the browser back to, in a router that holds the confirmation's page inside the package's container. */
+    async function backFromACompanyAt(page: Page, address: string) {
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      arrived = undefined;
+      window.history.replaceState({}, '', address);
+      const Began = page.component;
+      await act(async () => {
+        root.render(
+          <MemoryRouter key={address} initialEntries={[address]}>
+            <Routes>
+              <Route path={`/${page.path}`} element={<Began urlParams={{}} />} />
+              <Route
+                path={CONFIRMATION}
+                element={
+                  <>
+                    <ArrivalProbe />
+                    <AuthenticatedPageContainer page={confirmEmailPage} />
+                  </>
+                }
+              />
+            </Routes>
+          </MemoryRouter>
+        );
+      });
+      await settle();
+    }
+
+    // FROM EACH PAGE: the confirmation's page replaces it, carrying the address the door answered,
+    // and shows the waiting screen for that address. Nobody is signed in and the page says nothing
+    // of a session that waits.
+    for (const [page, address] of [
+      [loginPage, '/login?provider-return'],
+      [signupPage, '/signup?provider-return'],
+    ] as const) {
+      await backFromACompanyAt(page, address);
+      expect(arrived).toEqual({ how: 'REPLACE', state: { sentTo: SENT_TO } });
+      expect(container.querySelector('h1')?.textContent).toBe(WORDS.title);
+      expect(container.textContent).toContain(SENT_TO);
+      expect(container.querySelectorAll('form, input')).toHaveLength(0);
+    }
+
+    // WHATEVER THE PAGE SAYS OF THE SESSION: where it says a session waits for another address, the
+    // screen still names the address the arrival carried.
+    pageSaysTheSessionWaits();
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={[{ pathname: CONFIRMATION, state: { sentTo: SENT_TO } }]}>
+          <Routes>
+            <Route path={CONFIRMATION} element={<AuthenticatedPageContainer page={confirmEmailPage} />} />
+          </Routes>
+        </MemoryRouter>
+      );
+    });
+    expect(container.querySelector('h1')?.textContent).toBe(WORDS.title);
+    expect(container.textContent).toContain(SENT_TO);
+    expect(container.textContent).not.toContain(EMAIL);
+
+    // RESEND shows one same line whatever the re-send answered: sent, sent a moment ago, not sent,
+    // and a visitor's refusal. It asks nothing more before it shows it, and the screen stays.
+    const answerLine = () => container.querySelector('[role="status"], [role="alert"]')?.textContent ?? null;
+    const tapResend = async () => {
+      const resend = Array.from(container.querySelectorAll('button')).find(
+        (button) => button.textContent === WORDS.resend
+      );
+      await act(async () => {
+        (resend as HTMLButtonElement).click();
+      });
+    };
+    const shown: (string | null)[] = [];
+    resendEmailVerification
+      .mockResolvedValueOnce({ sent: true })
+      .mockResolvedValueOnce({ sent: false, whyNot: 'tooSoon' })
+      .mockResolvedValueOnce({ sent: false, whyNot: 'notSent' })
+      .mockRejectedValueOnce(new Error('User not authorized'));
+    for (let tapped = 0; tapped < 4; tapped++) {
+      await tapResend();
+      shown.push(answerLine());
+    }
+    expect(resendEmailVerification).toHaveBeenCalledTimes(4);
+    expect(shown).toEqual(Array(4).fill(WORDS.answers.tooSoon.words));
+    expect(emailConfirmationState).not.toHaveBeenCalled();
+    expect(locationSpy.replace).not.toHaveBeenCalled();
+
+    // BROUGHT BACK TO THE FRONT it stays where the session waits and where nobody is signed in, and
+    // loads the app anew for a session that answers as its account.
+    const broughtToTheFront = async () => {
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new Event('focus'));
+      });
+    };
+    emailConfirmationState.mockResolvedValueOnce({ state: 'waiting' });
+    await broughtToTheFront();
+    emailConfirmationState.mockResolvedValueOnce({ state: 'nobody' });
+    await broughtToTheFront();
+    expect(emailConfirmationState).toHaveBeenCalledTimes(2);
+    expect(locationSpy.replace).not.toHaveBeenCalled();
+    emailConfirmationState.mockResolvedValueOnce({ state: 'confirmed' });
+    await broughtToTheFront();
     expect(locationSpy.replace.mock.calls).toEqual([['/']]);
   });
 });

@@ -1,17 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Box, Typography } from '@mui/material';
 import { Page } from '@proteinjs/ui';
-import { getSignupService, uiRoutes, UserAuth } from '@proteinjs/user';
+import { getSignupService, uiRoutes, UserAuth, VERIFY_EMAIL_KEPT } from '@proteinjs/user';
 import { Helmet } from 'react-helmet';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
+import { AuthGround } from '../auth/AuthGround';
 import { AuthLayout } from '../auth/AuthLayout';
 import { AuthButton } from '../auth/AuthButton';
 import { AuthMessageLine } from '../auth/AuthMessageLine';
 import { AuthQuietLink } from '../auth/AuthQuietLink';
 import { AuthApi } from '../auth/AuthApi';
+import { CreateAccountQuestion } from '../auth/CreateAccountQuestion';
 import { LoginForm } from '../auth/LoginForm';
+import { ProviderSignInAttempt } from '../auth/ProviderSignInAttempt';
 import { SignInPageFacts } from '../auth/SignInPageFacts';
 import { SignInPasskeyStep, usePasskeyStep } from '../auth/SignInPasskeyStep';
+import { SignInTries, useSignInTries } from '../auth/SignInProviderButtons';
+import { useProviderReturn } from '../auth/SignInProviderReturn';
 import type { LoginLocationState } from './Login';
 
 const RESEND = 'Resend';
@@ -43,19 +48,117 @@ type Answer = keyof typeof WORDS.answers;
 /** What became of the mail's link: still asked about, or what the page shows once it is answered. */
 type LinkOutcome = 'awaited' | 'logInFirst' | 'linkGone' | 'unanswered';
 
-function tokenFromUrl(): string {
-  if (typeof window === 'undefined') {
-    return '';
+/**
+ * What a move to this page inside the page may carry in the router's location state: the address a
+ * mail went to (`sentTo`), where a sign-in with a company went on as a sign-up at an address the
+ * company does not prove. The door of that sign-in answered the address, and the page that finished
+ * the sign-in carries it here (`useProviderReturn`). Anything that is not a non-empty string is no
+ * address.
+ */
+export type ConfirmEmailLocationState = { sentTo?: string };
+
+/** The address an arrival carried, when it carried one. */
+function arrivalAddress(state: unknown): string | undefined {
+  const sentTo = (state as ConfirmEmailLocationState | null | undefined)?.sentTo;
+  return typeof sentTo === 'string' && sentTo.length > 0 ? sentTo : undefined;
+}
+
+/**
+ * WHAT THIS PAGE'S OWN ADDRESS SAYS OF A MAILED LINK. The page puts nothing of a link into any store
+ * of the browser: it reads its address, and one of three things there makes it the link's landing.
+ *
+ * - THE LINK'S VALUE (`token`), as the mail's link carries it.
+ * - THE MARK THAT THE ROUTE KEEPS THE LINK (`link=kept`, `keptByTheRoute`). Where the route answers
+ *   that a log-in comes first, it keeps the link's value itself for the one log-in that follows, for
+ *   ten minutes, where no page can read it. A person who then taps a company's row leaves this site,
+ *   and the company sends the browser back to this page's path alone. So the page's address carries
+ *   this one constant in the link's place: at the row's tap (`markedPath`), so that the browser's own
+ *   Back from the company's page leads to an address that asks the route; and at the load after such
+ *   a log-in. A load at a marked address asks the route with no value, and the route answers for the
+ *   link it keeps. The mark holds nothing of the link, and comes off the address once the route has
+ *   answered (`takeTheMarkOff`).
+ * - THE MARK OF A RETURN FROM A COMPANY (`ProviderSignInAttempt.cameBackTo`): the sign-in that began
+ *   on the link's screen is finished first, on that same screen.
+ */
+class LinkInTheAddress {
+  /** The mark, as it stands in an address: the key `link` and, under it, the one word of the route's own member. */
+  private static readonly MARK = `link=${VERIFY_EMAIL_KEPT}`;
+
+  /** The link's value the address carries, or none. */
+  static token(): string {
+    return new URLSearchParams(LinkInTheAddress.query()).get('token') || '';
   }
 
-  return new URLSearchParams(window.location.search).get('token') || '';
+  /** Whether the address says the route keeps the link. */
+  static keptByTheRoute(): boolean {
+    return LinkInTheAddress.parts().includes(LinkInTheAddress.MARK);
+  }
+
+  /** Whether the address makes this page a link's landing: by the link's value, by the mark, or by a company's return. */
+  static stands(): boolean {
+    return (
+      LinkInTheAddress.token().length > 0 ||
+      LinkInTheAddress.keptByTheRoute() ||
+      ProviderSignInAttempt.cameBackTo(LinkInTheAddress.query())
+    );
+  }
+
+  /** This page's path with the mark and nothing else: the address that asks the route for the link it keeps. */
+  static markedPath(): string {
+    return `${window.location.pathname}?${LinkInTheAddress.MARK}`;
+  }
+
+  /**
+   * The address loaded anew once a log-in on the link's screen has opened a session: the address
+   * the browser holds, link and all, where it carries the link's value; and otherwise this page's
+   * path with the mark, for the link the route keeps.
+   */
+  static afterALogIn(): string {
+    return LinkInTheAddress.token()
+      ? `${window.location.pathname}${window.location.search}`
+      : LinkInTheAddress.markedPath();
+  }
+
+  /** Takes the mark off the address the browser holds, in place, and changes nothing else of it. */
+  static takeTheMarkOff(): void {
+    const parts = LinkInTheAddress.parts();
+    const others = parts.filter((part) => part !== LinkInTheAddress.MARK);
+    if (others.length === parts.length) {
+      return;
+    }
+
+    const { pathname, hash } = window.location;
+    const query = others.length > 0 ? `?${others.join('&')}` : '';
+    window.history.replaceState(window.history.state, '', `${pathname}${query}${hash}`);
+  }
+
+  /** The parts of the query of the address the browser holds, each as it stands there. */
+  private static parts(): string[] {
+    return LinkInTheAddress.query()
+      .replace(/^\?/, '')
+      .split('&')
+      .filter((part) => part.length > 0);
+  }
+
+  /** The query of the address the browser holds; empty where there is none. */
+  private static query(): string {
+    return (typeof window === 'undefined' ? '' : window.location.search) || '';
+  }
 }
 
 /**
  * THE EMAIL CONFIRMATION'S PAGE, at the address the mail's link carries (`uiRoutes.account.verifyEmail`),
- * open to everyone. With a token it is the link's landing; without one it is the one screen of a
- * session whose account waits for its address to be confirmed (`AuthenticatedPageContainer` sends such
- * a session here from every other address).
+ * open to everyone. Where its address says so it is the link's landing (`LinkInTheAddress`); otherwise
+ * it is the one screen of a session whose account waits for its address to be confirmed
+ * (`AuthenticatedPageContainer` sends such a session here from every other address).
+ *
+ * AN ARRIVAL THAT CARRIES AN ADDRESS (`ConfirmEmailLocationState`), with nobody signed in, is shown the
+ * waiting screen for that address, whatever the page says of the session and whatever its address says
+ * of a link: a sign-in with a company went on as a sign-up at that address, and a mail went to it. The
+ * address the screen names is the one that sign-in's door answered, and nothing else.
+ *
+ * What the address says of a link is read once, as the page first renders: the page takes its marks
+ * off the address while it stands. The page keeps the link's value nowhere but in that one read.
  *
  * EVERY ACT HERE THAT CHANGES WHO THE SESSION IS LOADS ITS DESTINATION ANEW (`window.location.replace`):
  * a confirmation loads the root, Log out loads Log in, Use a different email loads Sign up. The page's
@@ -63,27 +166,67 @@ function tokenFromUrl(): string {
  * container would send a visitor straight back here.
  */
 const ConfirmEmailComponent: React.FC = () => {
-  const [token] = useState(tokenFromUrl);
-  return token ? <LinkLanding token={token} /> : <WithoutALink linkGone={false} />;
+  const [link] = useState(() => ({ stands: LinkInTheAddress.stands(), token: LinkInTheAddress.token() }));
+  // Read on a line of its own, on every render, and chosen between afterwards: a hook is never
+  // called on one side of a choice.
+  const arrival = arrivalAddress(useLocation().state);
+  if (arrival && !UserAuth.isLoggedIn()) {
+    return <WaitingScreen sentTo={arrival} linkGone={false} arrived />;
+  }
+
+  return link.stands ? <LinkLanding token={link.token} /> : <WithoutALink linkGone={false} />;
 };
 
 /**
- * The mail's link was opened. The route is asked once, and nothing but the bare ground paints until it
- * has answered (no screen shows and then goes):
+ * The page's address says a mailed link is to be followed (`LinkInTheAddress`). `token` is the link's
+ * value where the address carried it, and empty where the route keeps the link. The route is asked
+ * once, with that value or with none, and nothing but the bare ground paints until it has answered (no
+ * screen shows and then goes):
  * - confirmed: the root is loaded anew, and nothing is said;
- * - log in first (nobody signed in, or another account): the log-in form under its own title, and the
- *   same address is loaded anew after the log-in, so the link is asked again in that session. For an
- *   account that must use a passkey the form hands its step to this page, which draws it in the form's
- *   place under the same title (`SignInPasskeyStep`), and the address is loaded anew once it passes;
+ * - log in first (nobody signed in, or another account): the log-in form under its own title. After the
+ *   log-in the address the browser holds is loaded anew where it carries the link, so the link is asked
+ *   again in that session; where it does not, this page's path is loaded with the mark that the route
+ *   keeps the link (`LinkInTheAddress.afterALogIn`). For an account that must use a passkey the form
+ *   hands its step to this page, which draws it in the form's place under the same title
+ *   (`SignInPasskeyStep`), and the same address is loaded once it passes;
  * - a link that no longer works (used, lapsed, or replaced by a newer one): the page goes on as with no
  *   link, saying so. Where the page says this session waits it first asks once whether it still does:
- *   the fact can be older than a confirmation made a moment ago by the person's own other tap.
- * A call that cannot be made goes on as with no link, and says nothing.
+ *   the fact can be older than a confirmation made a moment ago by the person's own other tap;
+ * - nothing kept (asked with no value, and the route keeps no link for this browser: its ten minutes
+ *   have passed, or the browser takes no cookie): the page goes on as with no link, and says nothing.
+ * A call that cannot be made goes on as with no link, and says nothing. Once the route has answered,
+ * whatever it answered, the mark that it keeps the link is off the address.
+ *
+ * THE LOG-IN FIRST SCREEN HOSTS A SIGN-IN WITH A COMPANY, as the log-in page does: under its form's
+ * button stands a row for each company a person can sign in with here, and no other row. The route
+ * keeps the link from the moment it answered log in first, so a try that begins there keeps nothing.
+ * A company's row rewrites the address the browser holds to this page's path with the mark, and then
+ * begins: the link's value is in no address the company or its return ever holds, and the browser's
+ * own Back from the company's page leads to an address that asks the route. The page that the browser
+ * comes back to finishes the sign-in before it asks the route anything (`useProviderReturn`), drawing
+ * its plain ground alone until the door has answered:
+ * - a session that is open loads this page's path with the mark, and that load asks the route with no
+ *   value: the link the route keeps confirms, or no longer works, as above;
+ * - where an account may be made, the question takes the form's place (`CreateAccountQuestion`), with
+ *   its two acts, as on the log-in page;
+ * - every other ending is said above the fields, and the line of what was kept for one log-in stands
+ *   there while the person logs in.
  */
 const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
-  const [outcome, setOutcome] = useState<LinkOutcome>('awaited');
-  const asked = useRef(false);
   const passkey = usePasskeyStep();
+  // The one owner of what this screen last said, as on the log-in page: the line a passkey step ended
+  // on and what a return from a company ended on are each written into it.
+  const tries = useSignInTries({ arrival: undefined, stepLine: passkey.returnedWith, emptyStepLine: passkey.leave });
+  // The address loaded anew under the session a log-in on this screen makes, by the form, by the
+  // device's own step or by a company: read from the address the browser holds as this render runs.
+  const destination = LinkInTheAddress.afterALogIn();
+  // A person logs in on this screen, so it hosts the return as the log-in page does.
+  const returning = useProviderReturn({ page: 'log-in', tries, destination });
+  // A browser that came back from a company finishes that sign-in first: the route is asked nothing
+  // by this load, and the screen it comes back to is the one the try began on.
+  const [cameBack] = useState(returning.shows === 'ground');
+  const [outcome, setOutcome] = useState<LinkOutcome>(cameBack ? 'logInFirst' : 'awaited');
+  const asked = useRef(cameBack);
 
   useEffect(() => {
     if (asked.current) {
@@ -92,7 +235,14 @@ const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
     asked.current = true;
 
     const follow = async (): Promise<LinkOutcome | undefined> => {
-      const state = await new AuthApi().confirmEmail(token);
+      // With the link's value where the address carried it, and with none for the link the route keeps.
+      const state = await new AuthApi().confirmEmail(token || undefined);
+      // The route has answered: the mark that it keeps the link comes off the address.
+      LinkInTheAddress.takeTheMarkOff();
+      if (state === 'nothingKept') {
+        // The route keeps no link for this browser: on as with no link, and nothing is said.
+        return 'unanswered';
+      }
       if (state === 'confirmed') {
         window.location.replace('/');
         return undefined;
@@ -111,12 +261,43 @@ const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
       .then((followed) => followed && setOutcome(followed));
   }, [token]);
 
+  if (returning.shows === 'ground') {
+    // Until the door has answered: the page's plain ground, and nothing on it.
+    return (
+      <>
+        <Helmet>
+          <title>{WORDS.logInFirstTitle}</title>
+        </Helmet>
+        <AuthGround />
+      </>
+    );
+  }
   if (outcome === 'awaited') {
-    return <Box sx={{ flex: 1, alignSelf: 'stretch', backgroundColor: 'background.default' }} />;
+    return <AuthGround />;
   }
   if (outcome === 'logInFirst') {
-    // This same address, link and all, loaded anew under the session the log-in made.
-    const destination = `${window.location.pathname}${window.location.search}`;
+    if (returning.shows === 'question') {
+      // No account uses the company's sign-in, and one may be made: the question, in the form's place.
+      return (
+        <>
+          <Helmet>
+            <title>{WORDS.logInFirstTitle}</title>
+          </Helmet>
+          <CreateAccountQuestion question={returning.question} />
+        </>
+      );
+    }
+
+    const hosted: SignInTries = {
+      ...tries,
+      rowBegins: (row: string) => {
+        // A company's row was tapped. Before the door is asked, the address the browser holds becomes
+        // this page's path with the mark that the route keeps the link: the link's value is in no
+        // address from here on, and Back from the company's page leads to an address that asks the route.
+        window.history.replaceState(window.history.state, '', LinkInTheAddress.markedPath());
+        tries.rowBegins(row);
+      },
+    };
     return (
       <>
         <Helmet>
@@ -133,16 +314,19 @@ const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
           </AuthLayout>
         ) : (
           <AuthLayout title={WORDS.logInFirstTitle}>
-            <AuthMessageLine message={passkey.returnedWith} />
-            {/* This page shows no passkey prompt: the person came to confirm an address. */}
-            {/* And its form hosts no slot of other ways to log in: no company's row stands here, so the
-                page shows no line of what a sign-in with a company kept for one log-in. */}
+            <AuthMessageLine message={tries.said} />
+            {/* This page shows no passkey prompt: the person came to confirm an address. Its form hosts
+                the companies' rows alone, says whether the place above the fields draws the line of
+                what a sign-in with a company kept for one log-in, and hands the rows what a try that is
+                finished on this screen needs of it. */}
             <LoginForm
               destination={destination}
               onSecondStep={passkey.open}
               onPasskeyPrompt={null}
-              tries={null}
-              keptForLogInShown={false}
+              tries={hosted}
+              keptForLogInShown={tries.keptForLogInShown}
+              inPlace={returning.inPlace}
+              companiesAlone
             />
           </AuthLayout>
         )}
@@ -177,8 +361,22 @@ const WithoutALink: React.FC<{ linkGone: boolean }> = ({ linkGone }) => {
  * asks once each time it comes back to the front, and before it says that a re-send did not go
  * through, and leaves when the session no longer waits (the app once confirmed; Log in once the
  * session has ended somewhere else). No timer.
+ *
+ * AT AN ARRIVAL (`arrived`: the screen of a mail that was sent, drawn for the address a sign-in's door
+ * answered) the screen is the same screen, and two things of it answer one fixed way, so that nothing
+ * on it tells what the address held:
+ * - Resend asks the re-send as ever, and shows one line whatever came back, a refusal and a call that
+ *   could not be made included. One answer stays as it is: an account that is confirmed, which only
+ *   the session's own account can be answered, loads the app;
+ * - the screen leaves only for a session that answers as its account, where the app is loaded anew.
+ *   It stays in every other case, and asks nothing before it shows Resend's line.
+ * Its two quiet ways out are as ever.
  */
-const WaitingScreen: React.FC<{ sentTo: string; linkGone: boolean }> = ({ sentTo, linkGone }) => {
+const WaitingScreen: React.FC<{ sentTo: string; linkGone: boolean; arrived?: boolean }> = ({
+  sentTo,
+  linkGone,
+  arrived = false,
+}) => {
   const [answer, setAnswer] = useState<Answer | undefined>(linkGone ? 'linkGone' : undefined);
   const [busy, setBusy] = useState(false);
   const leaving = useRef(false);
@@ -191,7 +389,7 @@ const WaitingScreen: React.FC<{ sentTo: string; linkGone: boolean }> = ({ sentTo
       }
       asking = true;
       try {
-        await leftIfNoLongerWaiting();
+        await leftIfNoLongerWaiting(arrived);
       } catch (error) {
         // Not answered: the screen stays as it is, and asks again the next time it comes back.
       }
@@ -203,7 +401,7 @@ const WaitingScreen: React.FC<{ sentTo: string; linkGone: boolean }> = ({ sentTo
       document.removeEventListener('visibilitychange', askOnComingBack);
       window.removeEventListener('focus', askOnComingBack);
     };
-  }, []);
+  }, [arrived]);
 
   // The answer that is there stays while the button shows its spinner, and the new one takes its
   // place in the same paint: an answer is replaced, never removed and put back.
@@ -223,6 +421,10 @@ const WaitingScreen: React.FC<{ sentTo: string; linkGone: boolean }> = ({ sentTo
       }
     } catch (error) {
       next = 'notSent';
+    }
+    if (arrived) {
+      // At an arrival the one line, whatever came back.
+      next = 'tooSoon';
     }
     // A re-send that did not go through: this session may have ended somewhere else since the screen
     // was painted (a visitor is refused the re-send), or its account may be gone. Asked once before
@@ -337,11 +539,12 @@ const AnswerLine: React.FC<{ answer: Answer | undefined }> = ({ answer }) => {
 /**
  * Asks whether this session's account still waits, and leaves when it does not: confirmed, the root is
  * loaded anew; nobody (the account is gone or deactivated, or the session has ended somewhere else),
- * Log in is. Resolves true when it left.
+ * Log in is. Resolves true when it left. With `onlyForItsAccount`, the screen of an arrival's: it leaves
+ * only where the session answers as its account, and stays where nobody does.
  */
-async function leftIfNoLongerWaiting(): Promise<boolean> {
+async function leftIfNoLongerWaiting(onlyForItsAccount = false): Promise<boolean> {
   const { state } = await getSignupService().emailConfirmationState();
-  if (state === 'waiting') {
+  if (state === 'waiting' || (onlyForItsAccount && state !== 'confirmed')) {
     return false;
   }
 

@@ -17,7 +17,7 @@ import {
   SIGNUP_CLOSED_SENTENCE,
   uiRoutes,
 } from '@proteinjs/user';
-import type { SignInProviderKey } from '@proteinjs/user';
+import type { InitializeSignupResponse, SignInProviderKey } from '@proteinjs/user';
 import { AuthLayout } from '../src/auth/AuthLayout';
 import type { AuthPageProduct } from '../src/auth/AuthPageProduct';
 import { PasskeyPrompt } from '../src/auth/PasskeyPrompt';
@@ -26,6 +26,14 @@ import { loginPage } from '../src/pages/Login';
 import { forgotPasswordPage } from '../src/pages/ForgotPassword';
 import { passwordResetPage } from '../src/pages/PasswordReset';
 import { signupPage } from '../src/pages/Signup';
+
+/** The sign-up service's answer to an invite's check, as the sign-up page reaches it: set by the case that opens an invite's form. */
+const initializeSignup = jest.fn<Promise<InitializeSignupResponse>, [string | undefined]>();
+
+jest.mock('@proteinjs/user', () => ({
+  ...jest.requireActual('@proteinjs/user'),
+  getSignupService: () => ({ initializeSignup }),
+}));
 
 function render(node: React.ReactElement) {
   return renderToStaticMarkup(<MemoryRouter>{node}</MemoryRouter>);
@@ -359,7 +367,7 @@ describe('auth pages', () => {
     expect(page.underTitle).toContain('this device');
   });
 
-  it("the log-in page shows the row that logs a person in with a passkey alone at its first paint, where the page says passkeys are on for every account, the browser has passkeys and the product's word is not no; the row carries the mark a product registered, and its words alone where none did; where a product hands words of its own for the row the row carries them; where the product's word is no, or the page says off, no row, no divider and nothing of the slot stands", () => {
+  it("the log-in page shows the row that logs a person in with a passkey alone at its first paint, where the page says passkeys are on for every account, the browser has passkeys and the product's word is not no; the row carries the mark a product registered, and its words alone where none did; where a product hands words of its own for the row the row carries them beside the mark it handed with them, or its passkey mark where it handed none; where the product's word is no, or the page says off, no row, no divider and nothing of the slot stands", () => {
     const Login = loginPage.component;
     /** What the server wrote into the page at load, with or without the fact that passkeys are on for every account. */
     const pageSaysPasskeys = (on: boolean) => {
@@ -408,8 +416,33 @@ describe('auth pages', () => {
           named: { title: 'Words the product handed for the title', logIn: 'Words the product handed for the row' },
         }),
       };
-      const row = render(<Login urlParams={{}} />).match(/data-signin-way="passkey"[^>]*>([\s\S]*?)<\/button>/)?.[1];
-      expect(row?.replace(/<[^>]+>/g, '')).toContain('Words the product handed for the row');
+      /** The passkey row as the page first paints it. */
+      const passkeyRow = () =>
+        render(<Login urlParams={{}} />).match(/data-signin-way="passkey"[^>]*>([\s\S]*?)<\/button>/)?.[1] ?? '';
+      let row = passkeyRow();
+      expect(row.replace(/<[^>]+>/g, '')).toContain('Words the product handed for the row');
+      // With no mark handed beside those words, the row keeps the product's passkey mark.
+      expect(slot()).toEqual({ stands: true, rows: 1, mark: true, words: true, submits: 1 });
+
+      // The product hands a mark with its words: the row draws that mark before them, in place of the passkey mark.
+      registered = {
+        ...registered,
+        deviceUnlock: () => ({
+          marks: [],
+          device: 'this tablet',
+          unlockAnswers: true,
+          named: {
+            title: 'Words the product handed for the title',
+            logIn: 'Words the product handed for the row',
+            logInMark: () => <svg data-product-named-mark='' />,
+          },
+        }),
+      };
+      row = passkeyRow();
+      expect([row.includes('data-product-named-mark'), row.includes('data-product-key')]).toEqual([true, false]);
+      expect(row.slice(row.indexOf('data-product-named-mark')).replace(/<[^>]+>/g, '')).toContain(
+        'Words the product handed for the row'
+      );
 
       // The product's word is no, where the page says on and the browser itself has passkeys: nothing of the slot.
       passkeyWord = { canStartHere: () => false };
@@ -506,6 +539,129 @@ describe('auth pages', () => {
     for (const named of [undefined, [], 'google', { google: true }]) {
       pageSaysCompanies(named);
       expect([named, slot()]).toEqual([named, NOTHING]);
+    }
+  });
+
+  it("where the page's fact names every company and the product handed a mark for each, the rows stand at the first paint in the library's order, Apple first, then Google, then Microsoft, whatever order the fact names them in, each with its own mark before words that name its company", () => {
+    const Login = loginPage.component;
+    (globalThis as any).proteinjs = {
+      [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: { signupOpen: true, signInProviders: ['microsoft', 'google', 'apple'] },
+    };
+    // A mark of the test's own making for whichever company is asked for.
+    registered = { ...PRODUCT, signInProviderMark: (company) => () => <svg data-company-mark={company} /> };
+
+    const html = render(<Login urlParams={{}} />);
+    const rows: { way: string; mark: string | undefined; words: string }[] = [];
+    const row = /data-signin-way="([^"]*)"[^>]*>([\s\S]*?)<\/button>/g;
+    for (let match = row.exec(html); match; match = row.exec(html)) {
+      const wordsAt = match[2].indexOf('data-auth-button-words');
+      rows.push({
+        way: match[1],
+        // The mark the row carries before its own words.
+        mark: match[2].slice(0, wordsAt).match(/data-company-mark="([^"]*)"/)?.[1],
+        words: match[2].slice(wordsAt).match(/>([^<]*)</)?.[1] ?? '',
+      });
+    }
+
+    expect(rows.map(({ way, mark }) => [way, mark])).toEqual([
+      ['apple', 'apple'],
+      ['google', 'google'],
+      ['microsoft', 'microsoft'],
+    ]);
+    for (const { way, words } of rows) {
+      expect(words).toContain(SIGN_IN_PROVIDER_NAMES[way as SignInProviderKey]);
+    }
+  });
+
+  it("the sign-up page without an invite shows a row for a company at its first paint only where the page's fact names the company and the product handed its mark for it, under its own button in the library's order, and no row that logs a person in with a passkey stands with them; no row stands on the closed panel, and none on an invite's form", async () => {
+    window.history.replaceState({}, '', '/signup');
+    const Signup = signupPage.component;
+    /** What the server wrote into the page at load: whether sign-up is open, the companies a person can sign in with here, and that passkeys are on for every account. */
+    const pageSaysCompanies = (signupOpen: boolean, signInProviders: unknown) => {
+      (globalThis as any).proteinjs = {
+        [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: { signupOpen, signInProviders, passkeysForEveryone: true },
+      };
+    };
+    /** A product that hands a mark of the test's own making for each company named, and for no other. */
+    const productHandsMarksFor = (...companies: string[]): AuthPageProduct => ({
+      ...PRODUCT,
+      signInProviderMark: (company) =>
+        companies.includes(company) ? () => <svg data-company-mark={company} /> : undefined,
+    });
+    /** The rows as the page first paints them, by their names in the order they stand, and whether they stand under the form's own button. */
+    const slot = () => {
+      const html = render(<Signup urlParams={{}} />);
+      const rows: string[] = [];
+      const row = /data-signin-way="([^"]*)"/g;
+      for (let match = row.exec(html); match; match = row.exec(html)) {
+        rows.push(match[1]);
+      }
+      const button = html.indexOf('type="submit"');
+      return {
+        rows,
+        underTheButton: button > -1 && html.indexOf('data-signin-slot') > button,
+        // Enter in a field submits the form's own button, never a row.
+        submits: (html.match(/type="submit"/g) ?? []).length,
+      };
+    };
+
+    // The browser has passkeys and the page says they are on for every account: where a person logs in,
+    // the passkey's row would stand under the companies'.
+    const browser = globalThis as { PublicKeyCredential?: unknown };
+    const had = browser.PublicKeyCredential;
+    browser.PublicKeyCredential = function PublicKeyCredential() {};
+    try {
+      // Both named, in another order than the library's, and a mark handed for each: both rows, in the
+      // library's order, under the form's own button, and no passkey's row with them.
+      pageSaysCompanies(true, ['microsoft', 'google']);
+      registered = productHandsMarksFor('google', 'microsoft');
+      expect(slot()).toEqual({ rows: ['google', 'microsoft'], underTheButton: true, submits: 1 });
+
+      // The fact names one of the two; a mark was handed for one of the two; no mark was handed: that
+      // row alone, and with none nothing of the slot.
+      pageSaysCompanies(true, ['microsoft']);
+      expect(slot().rows).toEqual(['microsoft']);
+      pageSaysCompanies(true, ['google', 'microsoft']);
+      registered = productHandsMarksFor('google');
+      expect(slot().rows).toEqual(['google']);
+      registered = productHandsMarksFor();
+      expect(slot()).toEqual({ rows: [], underTheButton: false, submits: 1 });
+
+      // The closed panel: no row, and no form.
+      registered = productHandsMarksFor('google', 'microsoft');
+      pageSaysCompanies(false, ['google', 'microsoft']);
+      const closed = render(<Signup urlParams={{}} />);
+      expect([closed.includes('data-signin-way'), closed.includes('type="submit"')]).toEqual([false, false]);
+
+      // An invite's form, once its invite was checked: its fields and its one button, and no row.
+      pageSaysCompanies(true, ['google', 'microsoft']);
+      window.history.replaceState({}, '', '/signup?token=invite-token-1');
+      initializeSignup.mockResolvedValue({
+        isReady: true,
+        isInviteOnly: true,
+        invite: { email: 'ada@example.com' } as InitializeSignupResponse['invite'],
+      });
+      const container = document.createElement('div');
+      const root = createRoot(container);
+      (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+      try {
+        await act(async () => {
+          root.render(
+            <MemoryRouter>
+              <Signup urlParams={{}} />
+            </MemoryRouter>
+          );
+        });
+        expect(container.querySelector('button[type="submit"]')).not.toBeNull();
+        expect(container.querySelectorAll('[data-signin-way], [data-signin-slot]')).toHaveLength(0);
+      } finally {
+        await act(async () => root.unmount());
+        delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
+      }
+    } finally {
+      browser.PublicKeyCredential = had;
+      initializeSignup.mockReset();
+      window.history.replaceState({}, '', '/');
     }
   });
 });

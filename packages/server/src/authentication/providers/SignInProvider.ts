@@ -1,6 +1,10 @@
 import { createHash } from 'crypto';
+import type { SignInProviderClient, SignInProviderSigningKey } from '../EnabledSignInMethods';
 
-/** The three addresses a sign-in with a company runs on. */
+/**
+ * The addresses a sign-in with a company runs on: three for every company, and a fourth for a
+ * company that takes its tokens back.
+ */
 export type SignInProviderEndpoints = {
   /** Where a person's browser is sent, to prove who they are to the company. */
   authorization: string;
@@ -8,6 +12,12 @@ export type SignInProviderEndpoints = {
   token: string;
   /** Where the company publishes the keys it signs its answers with. */
   keys: string;
+  /**
+   * Where the company takes its tokens back, so that it can be told that an account joined to it
+   * is going. None for a company whose description names no such address: it is then called at
+   * none.
+   */
+  revocation?: string;
 };
 
 /** What a start hands a description for the company's address: this site's client there, and the try's own values. */
@@ -20,8 +30,17 @@ export type SignInTry = {
   carriedValue: string;
   /** The value the company's signed answer must repeat. */
   nonce: string;
-  /** The try's code verifier. The address carries its S256 challenge, never the verifier. */
+  /**
+   * The try's code verifier. Where the company's address carries a code challenge, it is the S256
+   * challenge of this verifier and never the verifier.
+   */
   codeVerifier: string;
+  /**
+   * Present, and true, only for a try that is to confirm an act of a signed-in person: the
+   * company's address then carries what its description asks of such a try
+   * (`SignInProvider.confirmingAsk`), in the place of the ask for its account chooser.
+   */
+  confirmsAnAct?: true;
 };
 
 /** The claims of a company's signed answer, by the names the company gives them. */
@@ -38,6 +57,24 @@ export type ProvenIdentity = {
   email?: string;
   /** Whether the company proves that the email is the person's own, by the company's own rule. */
   emailProven: boolean;
+  /**
+   * The person's name, where the company sent one beside its answer
+   * (`SignInProvider.nameBesideAnswer`). No signed answer says it: it proves nothing and decides
+   * nothing, and is only what an account that this sign-in makes is named.
+   */
+  name?: string;
+};
+
+/**
+ * Where a company's answer to a try carries the person's name, for a company that sends the name
+ * beside its code and not inside its signed answer: the field of the answer that holds it, and
+ * where each of the name's two parts stands in that field's data.
+ */
+export type NameBesideAnswer = {
+  /** The field of the answer that carries the name. What it holds is a text that is read as data. */
+  field: string;
+  /** For each of the name's two parts, in the order they are said: the members of the data that lead to it. */
+  parts: readonly [first: readonly string[], second: readonly string[]];
 };
 
 /**
@@ -45,21 +82,57 @@ export type ProvenIdentity = {
  * signed answer is read. A description is data and rules and makes no call. Everything two
  * companies differ in stands in their descriptions and nowhere else, so what runs a sign-in holds
  * no company's name:
- * - its key, its three addresses, and the form its answer to a try comes back in;
+ * - its key, its three addresses, the address where it takes its tokens back if it has one, and
+ *   the form its answer to a try comes back in;
+ * - what its address for a try asks: its scopes, whether it carries a code challenge, the ask for
+ *   its account chooser, and what it asks in that ask's place of a try that is to confirm an act;
+ * - whether this site's client may prove itself to it with a secret signed at each use, and for
+ *   which audience;
  * - the issuer its signed answers name, and whether one of its keys may sign for that issuer;
- * - how it names a person for good, and when it proves an email is the person's own.
+ * - how it names a person for good, and when it proves an email is the person's own;
+ * - whether the person's name may come beside its answer to a try, and where it then stands.
  *
  * A company's addresses are constants of its description, read from the company's own published
  * document on the day they were written; none is looked up while a sign-in runs. A product may
  * hand other addresses for a company (`at`), for a development provider that answers in the
  * company's place: the description at those addresses is the same company's, with every rule kept.
+ * It has exactly the addresses handed: where no fourth was handed it names none, whatever the
+ * company's own description names.
  */
 export abstract class SignInProvider {
   /** An email address is at most 254 characters long. */
   private static readonly EMAIL_MAX_LENGTH = 254;
 
-  /** What every company is asked for: that the person signed in, their email and their name. */
+  /**
+   * What the company is asked for. Unless its description says otherwise: that the person signed
+   * in, their email and their name.
+   */
   readonly scopes: readonly string[] = ['openid', 'email', 'profile'];
+  /**
+   * Whether the company's address for a try carries the S256 challenge of the try's code verifier.
+   * It does unless the company's description says otherwise. The exchange hands the company the
+   * verifier only where its address carried the challenge.
+   */
+  readonly carriesCodeChallenge: boolean = true;
+  /**
+   * The ask for the company's account chooser, as its address for a try carries it; none for a
+   * company whose address carries no such ask. Unless the description says otherwise the chooser
+   * is asked for: the person picks, on the company's own page, the account they come back with,
+   * also when they are signed in to only one account there.
+   */
+  readonly accountChooserAsk: string | undefined = 'select_account';
+  /**
+   * For a company where this site's client may prove itself with a secret signed at each use: the
+   * audience such a secret names. None for a company that takes no signed secret, which is every
+   * company whose description names none.
+   */
+  readonly signedSecretAudience: string | undefined = undefined;
+  /**
+   * Where the person's name may come beside the company's answer to a try. None for a company whose
+   * description names none, which is every company unless its description says otherwise: nothing
+   * beside such a company's answer is read for a name.
+   */
+  readonly nameBesideAnswer: NameBesideAnswer | undefined = undefined;
 
   /** The company's key: the one word that names it in a request, a row and a log line. */
   abstract readonly key: string;
@@ -67,6 +140,15 @@ export abstract class SignInProvider {
   abstract readonly answerForm: 'query' | 'form_post';
   /** The word the company's answer carries when the person declined on the company's own page. */
   abstract readonly cancelWord: string;
+  /**
+   * What the company's address carries for a try that is to confirm an act of a signed-in person,
+   * in the place of the ask for its account chooser: the ask for a fresh sign-in where the
+   * company's own page names one, and otherwise the ask that has the company show a page of its
+   * own, on which the person acts. None for a company whose page names neither: its address for
+   * such a try then carries no ask. Every description says which it is, from the company's own
+   * page.
+   */
+  abstract readonly confirmingAsk: string | undefined;
 
   protected constructor(readonly endpoints: SignInProviderEndpoints) {}
 
@@ -85,11 +167,12 @@ export abstract class SignInProvider {
 
   /**
    * The company's address for a try, whole: the code flow alone, this site's client, the one
-   * return address, the scopes, the carried value, the nonce, the S256 challenge of the try's
-   * code verifier, the form the answer is to come back in, and the ask for the company's account
-   * chooser. The chooser is asked for at every try, of every company: the person picks, on the
-   * company's own page, the account they come back with, also when they are signed in to only
-   * one account there. It is a fixed part of the address, and no caller chooses it for one try.
+   * return address, the scopes, the carried value, the nonce, the form the answer is to come back
+   * in, and, each where the description has it, the S256 challenge of the try's code verifier and
+   * the ask for the company's account chooser; for a try that is to confirm an act, what the
+   * description asks of such a try stands in that ask's place (`confirmingAsk`). Each is a fixed
+   * part of the company's address: the description says what it carries for each of the two
+   * kinds of try, and no caller chooses any of it for one try.
    */
   authorizationAddress(attempt: SignInTry): string {
     const address = new URL(this.endpoints.authorization);
@@ -100,11 +183,18 @@ export abstract class SignInProvider {
       ['scope', this.scopes.join(' ')],
       ['state', attempt.carriedValue],
       ['nonce', attempt.nonce],
-      ['code_challenge', SignInProvider.challengeOf(attempt.codeVerifier)],
-      ['code_challenge_method', 'S256'],
-      ['response_mode', this.answerForm],
-      ['prompt', 'select_account'],
     ];
+    if (this.carriesCodeChallenge) {
+      asked.push(
+        ['code_challenge', SignInProvider.challengeOf(attempt.codeVerifier)],
+        ['code_challenge_method', 'S256']
+      );
+    }
+    asked.push(['response_mode', this.answerForm]);
+    const ask = attempt.confirmsAnAct === true ? this.confirmingAsk : this.accountChooserAsk;
+    if (ask !== undefined) {
+      asked.push(['prompt', ask]);
+    }
     for (const [name, value] of asked) {
       address.searchParams.set(name, value);
     }
@@ -118,6 +208,16 @@ export abstract class SignInProvider {
    */
   keySignsFor(_entry: SigningKeyEntry | undefined, _claims: SignedAnswerClaims): boolean {
     return true;
+  }
+
+  /**
+   * Whether `client` is of a kind this company takes. Every company takes a client that holds the
+   * secret the company gave it, which is sent as it is: so a development provider that answers in
+   * a company's place needs no key. A client that holds a signing key is taken only by a company
+   * that names the audience of a signed secret.
+   */
+  takes(client: SignInProviderClient): boolean {
+    return SignInProvider.signingKeyOf(client) === undefined || this.signedSecretAudience !== undefined;
   }
 
   /**
@@ -135,6 +235,17 @@ export abstract class SignInProvider {
     return email
       ? { personKey, email, emailProven: this.provesEmail(claims, email) }
       : { personKey, emailProven: false };
+  }
+
+  /**
+   * The signing key `client` holds, as the product handed it, or undefined for a client that holds
+   * none: the ONE reader of which of its two kinds a client is. Nothing of the key is judged here.
+   */
+  static signingKeyOf(client: SignInProviderClient): Partial<SignInProviderSigningKey> | undefined {
+    const handed: unknown = client;
+    const signingKey =
+      typeof handed === 'object' && handed !== null && 'signingKey' in handed ? handed.signingKey : undefined;
+    return typeof signingKey === 'object' && signingKey !== null ? signingKey : undefined;
   }
 
   /** How the company names a person for good, from a checked answer; undefined when the answer names nobody. */

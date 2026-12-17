@@ -7,8 +7,9 @@ import { SignedAnswerClaims, SigningKeyEntry, SignInProvider, SignInProviderEndp
  *   document (https://login.microsoftonline.com/common/v2.0/.well-known/openid-configuration);
  * - that it posts its answer to a try as a form when asked to, and the word of a person who
  *   declined (https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow);
- * - that `prompt=select_account`, which every description's address carries, has Microsoft show
- *   its account selection in place of signing the one signed-in account straight in
+ * - that `prompt=select_account`, which its address carries as a description's does unless it says
+ *   otherwise, has Microsoft show its account selection in place of signing the one signed-in
+ *   account straight in
  *   (https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow);
  * - how an answer of any tenant is held to its issuer, and a key to the issuer its keys document
  *   names for it (https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens);
@@ -18,6 +19,11 @@ import { SignedAnswerClaims, SigningKeyEntry, SignInProvider, SignInProviderEndp
  * - `xms_edov`, its own word on an email, and `acct`, which says whether the person is a member
  *   of the tenant (0) or a guest in it (1)
  *   (https://learn.microsoft.com/en-us/entra/identity-platform/optional-claims-reference).
+ *
+ * And, from its page as it stood on 2026-12-16:
+ * - that `prompt=login` has Microsoft ask the person to enter their credentials on that request,
+ *   whatever session they hold there
+ *   (https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow).
  */
 export class MicrosoftSignInProvider extends SignInProvider {
   private static readonly ENDPOINTS: SignInProviderEndpoints = {
@@ -39,6 +45,8 @@ export class MicrosoftSignInProvider extends SignInProvider {
   readonly key = 'microsoft';
   readonly answerForm = 'form_post';
   readonly cancelWord = 'access_denied';
+  /** A try that is to confirm an act asks Microsoft for a fresh sign-in: the person signs in on Microsoft's own page. */
+  readonly confirmingAsk = 'login';
 
   constructor(endpoints: SignInProviderEndpoints = MicrosoftSignInProvider.ENDPOINTS) {
     super(endpoints);

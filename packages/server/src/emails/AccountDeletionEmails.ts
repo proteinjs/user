@@ -13,9 +13,14 @@ import {
  * config via EmailSender.
  */
 export class AccountDeletionEmails {
-  async sendDeletionRequested(to: string, purgeAfter: Moment): Promise<void> {
+  /**
+   * @param companiesNotTold the companies the account is tied to that take their tokens back and
+   *   were not told of this deletion, each by its name as a sentence says it; none where there
+   *   is no such company
+   */
+  async sendDeletionRequested(to: string, purgeAfter: Moment, companiesNotTold: string[] = []): Promise<void> {
     const config = getDefaultAccountDeletionRequestedEmailConfigFactory().getConfig();
-    const { text, html } = config.getEmailContent(purgeAfter);
+    const { text, html } = config.getEmailContent(purgeAfter, companiesNotTold);
     await new EmailSender().sendEmail({
       to,
       subject: 'Your account is scheduled for deletion',

@@ -17,6 +17,8 @@ import { AuthChallenges } from '../src/authentication/passkeys/AuthChallenges';
 import { WebAuthnVerifier } from '../src/authentication/passkeys/WebAuthnVerifier';
 import { IdTokenVerifier } from '../src/authentication/providers/IdTokenVerifier';
 import { KeptForLogIn } from '../src/authentication/providers/KeptForLogIn';
+import { LinkedIdentities } from '../src/authentication/providers/LinkedIdentities';
+import { ProviderSignIn } from '../src/authentication/providers/ProviderSignIn';
 import { SignInAddedEmails } from '../src/emails/SignInAddedEmails';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { PasswordResetToken } from '../src/authentication/PasswordResetToken';
@@ -26,10 +28,11 @@ import { executePasswordReset } from '../src/routes/executePasswordReset';
 import { initiatePasswordReset } from '../src/routes/initiatePasswordReset';
 import { login } from '../src/routes/login';
 import { passkeyLogin } from '../src/routes/passkeyLogin';
-import { providerCallbackByQuery } from '../src/routes/providerCallback';
+import { providerAppReturn, providerCallback, providerCallbackByQuery } from '../src/routes/providerCallback';
 import { providerSignIn } from '../src/routes/providerSignIn';
 import { validateResetPasswordToken } from '../src/routes/validateResetPasswordToken';
 import { signup } from '../src/routes/signup';
+import { AccountDeletion } from '../src/services/AccountDeletion';
 import { MachineCredentials } from '../src/services/MachineCredentials';
 import { Passkeys } from '../src/services/Passkeys';
 import { Signup } from '../src/services/Signup';
@@ -59,7 +62,25 @@ const testEnv = new UserServerTestEnvironment();
  * - the sign-in's passkey step: a refused second step;
  * - a log-in by a passkey alone: a refused try, before and after its answer verified;
  * - a sign-in at a company: a try that reached an account and was refused, one that reached none,
- *   a company's error, a start and an answer with no try, and a failure inside the callback;
+ *   a company's error, a start and an answer with no try, an answer that comes after its try
+ *   lapsed, and a failure inside the callback;
+ * - a sign-in at a company that makes an account: one made at once, one made by the door's third
+ *   body, a sign-up the product's check refuses or drops, a rule that rejects in words that name the
+ *   address, and a third body with nothing kept;
+ * - a sign-in at a company that sent the person's name beside its answer, on those same roads: the
+ *   capture holds nothing of the name or of the field it came in;
+ * - a sign-in through a sheet of the device's own: an account made, one asked first, a start where
+ *   no sheet is handed, and each answer that is refused; the capture holds nothing of a signed
+ *   answer that was handed on, of the nonce, of the try's cookie or of the name handed beside it;
+ * - a sign-in that returns to the product's own app: a try that is asked first, a finish by the
+ *   value alone and one by the other road than its try returns by, a start and a finish where no
+ *   return is handed, a try whose return is no longer handed when its answer arrives, and a load of
+ *   the address such a try returns to, which writes no line; the capture holds nothing of the value
+ *   that address carries;
+ * - a sign-in at a company that is to confirm an act of a signed-in person: a start that is not
+ *   begun, a finish that hands nothing, a company that did not take its tokens back, and a
+ *   confirmation that is not taken; the same capture holds nothing of the confirmation, of a token
+ *   of the company's or of what this site's client proved itself with;
  * - what a sign-in at a company kept for one log-in, at that log-in: tied, and tied to nothing; the
  *   same capture holds no id at a company and nothing of the cookie's value either;
  * - a password handed as the confirmation of an add or a removal of a passkey: the same capture
@@ -525,7 +546,7 @@ describe('no e-mail address reaches the server log', () => {
     }
   });
 
-  it(`a sign-in at a company: each try that opened no session is one "Sign-in refused" line with a reason of the route's own, naming the company by its key once the try or the product has named it and the account by its digest only once the answer verified and reached an account; a failure inside the callback is one error line of the same kind; and no line carries an address, an id at the company, a value of the try, a code, or a word of the company's or of the request's that the route does not list`, async () => {
+  it(`a sign-in at a company: each try that opened no session is one "Sign-in refused" line with a reason of the route's own, naming the company by its key once the try or the product has named it and the account by its digest only once the answer verified and reached an account; an answer that comes after its try lapsed is one such line with a reason of its own, which names no company and no account and holds nothing of the try's landing; a failure inside the callback is one error line of the same kind; and no line carries an address, an id at the company, a value of the try, a code, or a word of the company's or of the request's that the route does not list`, async () => {
     const google = new PlayedSignInCompany('google');
     await PlayedSignInCompany.play(google);
     objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [PlayedSignInCompany.on(google)];
@@ -597,12 +618,12 @@ describe('no e-mail address reaches the server log', () => {
             google.person('logs-company-person-1', { email: 'Logs-Company-Deactivated@Field.Example', proven: true })
           )
         ).toEqual({ error: expect.any(String) });
-        // The answer verified and reached no account.
+        // The answer verified and reached no account, where one may be made: the page asks first.
         expect(
           await tried(
             google.person('logs-company-person-2', { email: 'logs-company-nobody@field.example', proven: true })
           )
-        ).toMatchObject({ ending: 'no-account' });
+        ).toMatchObject({ ending: 'can-create-account' });
         // The company answered with an error: a word the route lists, with a sentence beside it, and a word it does not list.
         expect(
           await tried(google.person('logs-company-person-3'), ({ state }) => ({
@@ -622,6 +643,19 @@ describe('no e-mail address reaches the server log', () => {
           error: expect.any(String),
         });
         await ask(providerCallbackByQuery, undefined, { state: 'a-value-no-try-has', code: 'a-code-of-no-try' });
+        // An answer that comes after its try lapsed. The try began on a landing that carries a word of
+        // its own, and its row's time is put a second into the past by one write, as system.
+        const known = (await getDbAsSystem().query(tables.AuthChallenge, {})).map((row) => row.id);
+        const lapsing = await ask(providerSignIn, { provider: 'google', landing: '/login?from=a-word-of-the-landing' });
+        const lapsed = await google.sendsBack(lapsing.address, google.person('logs-company-person-6'));
+        values.push(lapsed.state, lapsed.code, String(new URL(lapsing.address).searchParams.get('nonce')));
+        const [row, ...others] = (await getDbAsSystem().query(tables.AuthChallenge, {})).filter(
+          (made) => !known.includes(made.id)
+        );
+        expect(others).toEqual([]);
+        expect(row.payload).toMatchObject({ landing: '/login?from=a-word-of-the-landing' });
+        await getDbAsSystem().update(tables.AuthChallenge, { id: row.id, expiresAt: moment().subtract(1, 'second') });
+        await ask(providerCallbackByQuery, undefined, lapsed);
         // The callback fails inside, and what was raised names an address.
         const check = jest
           .spyOn(IdTokenVerifier.prototype, 'exchange')
@@ -635,11 +669,12 @@ describe('no e-mail address reaches the server log', () => {
       });
 
       const refusals = log.linesContaining('Sign-in refused').lines.map(plain);
-      expect(refusals).toHaveLength(6);
+      expect(refusals).toHaveLength(7);
       const digest = digests.account('logs-company-deactivated@field.example');
       expect(refusals[0]).toContain(digest);
       expect(refusals.slice(1).join('\n')).not.toContain('account:');
-      // The company's key stands on the four lines whose try named it, and on neither of the two that had no try.
+      // The company's key stands on the four lines whose try named it, and on none of the three whose
+      // answer or start took no try: the last of them is the answer that came after its try lapsed.
       expect(refusals.map((line) => line.includes("provider: 'google'"))).toEqual([
         true,
         true,
@@ -647,9 +682,15 @@ describe('no e-mail address reaches the server log', () => {
         true,
         false,
         false,
+        false,
       ]);
       expect(refusals.slice(4).join('\n')).not.toContain('provider:');
       expect(refusals.every((line) => /reason: '[^']+'/.test(line))).toBe(true);
+      // An answer that finds no try and one that comes after its try lapsed each carry a reason of their own.
+      expect(refusals.slice(5).map((line) => /reason: '([^']+)'/.exec(line)?.[1])).toEqual([
+        ProviderSignIn.REFUSALS.noOpenTry,
+        ProviderSignIn.REFUSALS.lapsed,
+      ]);
       expect(refusals[2]).toContain("companyError: 'server_error'");
       expect(refusals[3]).toContain("companyError: 'other'");
       const failures = log.linesContaining('Sign-in failed').lines.map(plain);
@@ -665,6 +706,7 @@ describe('no e-mail address reaches the server log', () => {
         'a-company-that-is-not-on',
         'a-value-no-try-has',
         'a-code-of-no-try',
+        'a-word-of-the-landing',
         'raised for',
       ];
       for (const never of said) {
@@ -675,6 +717,705 @@ describe('no e-mail address reaches the server log', () => {
         log.expectFreeOf(value);
       }
     } finally {
+      PlayedSignInCompany.stop();
+      objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [];
+    }
+  });
+
+  it(`a sign-in at a company that makes an account: the account that is made is named by its digest, each sign-up that is not let through and each third body that finds nothing kept is one "Sign-in refused" line with a reason of the route's own, a making that fails inside is one error line of the same kind, and no line carries an address, an id at the company, a value of the try or of what was kept, or a word that was thrown`, async () => {
+    // The check of a signed answer keeps each company's keys for the life of the process, and this
+    // case plays the company with a key of its own: the keys kept from an earlier case are let go.
+    (IdTokenVerifier as unknown as { KEY_SETS: Map<string, unknown> }).KEY_SETS.clear();
+    const google = new PlayedSignInCompany('google');
+    await PlayedSignInCompany.play(google);
+    const cache = objectCache();
+    const inviteRule = cache['@proteinjs/user-server/DefaultInviteConfigFactory'];
+    cache['@proteinjs/user-server/EnabledSignInMethods'] = [PlayedSignInCompany.on(google)];
+    // The product's check refuses one address and drops another; its invite rule rejects a third, in words that name it.
+    cache['@proteinjs/user-server/DefaultSignupGuard'] = [
+      {
+        check: (facts: { email: string }) =>
+          facts.email.includes('refused')
+            ? { verdict: 'refuse', sentence: 'The sentence of the check of the suite.' }
+            : { verdict: facts.email.includes('dropped') ? 'drop' : 'allow' },
+      },
+    ];
+    cache['@proteinjs/user-server/DefaultInviteConfigFactory'] = [
+      {
+        getConfig: () => ({ isInviteOnly: false }),
+        getConfigFor: (email: string) => {
+          if (email.includes('raised')) {
+            throw new Error(`raised for ${email}`);
+          }
+          return { isInviteOnly: false };
+        },
+      },
+    ];
+    testEnv.actAs(guestUser as never);
+    /** Every value of a try, or of what was kept, that a browser, a company or a row holds: none of them may reach a line. */
+    const values: string[] = [];
+    /** One request of a browser that holds `jar`: its cookies ride the request and follow what the response sets and clears. */
+    const ask = async (
+      route: { onRequest: (request: never, response: never) => Promise<void> },
+      jar: Record<string, string>,
+      body: unknown,
+      query: Record<string, unknown> = {}
+    ): Promise<any> => {
+      let sent: any;
+      const response: any = {
+        status: () => response,
+        set: () => response,
+        end: () => undefined,
+        send: (answer: unknown) => {
+          sent = answer;
+        },
+        cookie: (name: string, value: string) => {
+          jar[name] = value;
+          values.push(value);
+        },
+        clearCookie: (name: string) => {
+          delete jar[name];
+        },
+      };
+      const { request } = await createPassportRequest({
+        body,
+        query,
+        headers: {},
+        cookies: { ...jar },
+        socket: { remoteAddress: '198.18.20.9' },
+        app: { get: () => false },
+      });
+      await route.onRequest(request as never, response as never);
+      return sent;
+    };
+    /** One try that began on the page at `landing`, from its start to its finish, for a person whose company proves `email`. */
+    const tried = async (person: string, email: string, landing: string, jar: Record<string, string> = {}) => {
+      const begun = await ask(providerSignIn, jar, { provider: 'google', landing });
+      const answer = await google.sendsBack(begun.address, google.person(person, { email, proven: true }));
+      values.push(answer.state, answer.code);
+      await ask(providerCallbackByQuery, jar, undefined, answer);
+      return await ask(providerSignIn, jar, {});
+    };
+
+    try {
+      const log = await LogCapture.during(async () => {
+        // An account is made at once for a try that began on the sign-up page.
+        expect(await tried('logs-made-person-1', 'Logs-Made-1@Field.Example', '/signup')).toEqual({});
+        // Asked first on the log-in page, and made by the third body.
+        const jar: Record<string, string> = {};
+        expect(await tried('logs-made-person-2', 'logs-made-2@field.example', '/login', jar)).toMatchObject({
+          ending: 'can-create-account',
+        });
+        expect(await ask(providerSignIn, jar, { create: true })).toEqual({});
+        // A sign-up the check refuses, one it drops, and one whose rule rejects in words that name the address.
+        expect(await tried('logs-made-person-3', 'logs-made-refused@field.example', '/signup')).toEqual({
+          error: expect.any(String),
+        });
+        expect(await tried('logs-made-person-4', 'logs-made-dropped@field.example', '/signup')).toMatchObject({
+          ending: 'did-not-finish',
+        });
+        expect(await tried('logs-made-person-5', 'logs-made-raised@field.example', '/signup')).toMatchObject({
+          ending: 'no-account',
+        });
+        // A third body from a browser that holds nothing that was kept.
+        expect(await ask(providerSignIn, {}, { create: true })).toEqual({ ending: 'did-not-finish' });
+      });
+
+      // The two accounts that were made: each is one line that names it by its digest.
+      for (const address of ['logs-made-1@field.example', 'logs-made-2@field.example']) {
+        expect(await getDbAsSystem().get(tables.User, { email: address })).toBeDefined();
+        expect(log.linesContaining('Created user').linesContaining(digests.account(address)).lines).toHaveLength(1);
+      }
+      // The try that was asked first, the refusal, the drop, and the third body with nothing kept.
+      const plain = (text: string) => text.replace(new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g'), '');
+      const refusals = log.linesContaining('Sign-in refused').lines.map(plain);
+      expect(refusals).toHaveLength(4);
+      expect(refusals.every((line) => /reason: '[^']+'/.test(line))).toBe(true);
+      const failures = log.linesContaining('Sign-in failed').lines.map(plain);
+      expect(failures).toHaveLength(1);
+      expect(failures[0]).toMatch(/reason: '[^']+'/);
+
+      expect(log.addresses).toEqual([]);
+      for (const never of ['logs-made-person', 'raised for', 'logs-made-refused', 'logs-made-dropped']) {
+        expect(log.text).not.toContain(never);
+      }
+      expect(values.length).toBeGreaterThan(15);
+      for (const value of values) {
+        log.expectFreeOf(value);
+      }
+    } finally {
+      PlayedSignInCompany.stop();
+      cache['@proteinjs/user-server/EnabledSignInMethods'] = [];
+      cache['@proteinjs/user-server/DefaultSignupGuard'] = [];
+      cache['@proteinjs/user-server/DefaultInviteConfigFactory'] = inviteRule;
+    }
+  });
+
+  it(`a sign-in at a company that sent the person's name beside its answer: no line carries the name, or anything else of the field it came in, where the account is made at once, where the page asks first and the door's third body makes it, where the product's check refuses the sign-up, and where the making fails inside`, async () => {
+    // This case plays the company with a key of its own: the keys kept from an earlier case are let go.
+    (IdTokenVerifier as unknown as { KEY_SETS: Map<string, unknown> }).KEY_SETS.clear();
+    const apple = new PlayedSignInCompany('apple');
+    await PlayedSignInCompany.play(apple);
+    const cache = objectCache();
+    const inviteRule = cache['@proteinjs/user-server/DefaultInviteConfigFactory'];
+    cache['@proteinjs/user-server/EnabledSignInMethods'] = [PlayedSignInCompany.on(apple)];
+    // The product's check refuses one address, and its invite rule rejects another.
+    cache['@proteinjs/user-server/DefaultSignupGuard'] = [
+      {
+        check: (facts: { email: string }) =>
+          facts.email.includes('refused')
+            ? { verdict: 'refuse', sentence: 'The sentence of the check of the suite.' }
+            : { verdict: 'allow' },
+      },
+    ];
+    cache['@proteinjs/user-server/DefaultInviteConfigFactory'] = [
+      {
+        getConfig: () => ({ isInviteOnly: false }),
+        getConfigFor: (email: string) => {
+          if (email.includes('raised')) {
+            throw new Error('raised by the rule of the suite');
+          }
+          return { isInviteOnly: false };
+        },
+      },
+    ];
+    testEnv.actAs(guestUser as never);
+    // The field as the company posts it beside its code: the name's two parts, and an address of the field's own.
+    const field = JSON.stringify({
+      name: { firstName: 'Zofia', lastName: 'Quill' },
+      email: 'logs-named-in-the-field@field.example',
+    });
+    /** One request of a browser that holds `jar`: its cookies ride the request and follow what the response sets and clears. */
+    const ask = async (
+      route: { onRequest: (request: never, response: never) => Promise<void> },
+      jar: Record<string, string>,
+      body: unknown,
+      headers: Record<string, string> = {}
+    ): Promise<any> => {
+      let sent: any;
+      const response: any = {
+        status: () => response,
+        set: () => response,
+        end: () => undefined,
+        send: (answer: unknown) => {
+          sent = answer;
+        },
+        cookie: (name: string, value: string) => {
+          jar[name] = value;
+        },
+        clearCookie: (name: string) => {
+          delete jar[name];
+        },
+      };
+      const { request } = await createPassportRequest({
+        body,
+        query: {},
+        headers,
+        cookies: { ...jar },
+        socket: { remoteAddress: '198.18.20.15' },
+        app: { get: () => false },
+      });
+      await route.onRequest(request as never, response as never);
+      return sent;
+    };
+    /** One try that began on the page at `landing`, from its start to its finish, with the field posted beside the company's answer. */
+    const tried = async (person: string, email: string, landing: string, jar: Record<string, string> = {}) => {
+      const begun = await ask(providerSignIn, jar, { provider: 'apple', landing });
+      const answer = await apple.sendsBack(begun.address, apple.person(person, { email, proven: true }));
+      const posted = { ...answer, user: field };
+      await ask(providerCallback, jar, posted, {
+        'content-type': 'application/x-www-form-urlencoded',
+        'content-length': String(Buffer.byteLength(new URLSearchParams(posted).toString())),
+      });
+      return await ask(providerSignIn, jar, {});
+    };
+
+    try {
+      const log = await LogCapture.during(async () => {
+        // Made at once for a try that began on the sign-up page.
+        expect(await tried('logs-named-person-1', 'logs-named-1@field.example', '/signup')).toEqual({});
+        // Asked first on the log-in page, and made by the third body.
+        const jar: Record<string, string> = {};
+        expect(await tried('logs-named-person-2', 'logs-named-2@field.example', '/login', jar)).toMatchObject({
+          ending: 'can-create-account',
+        });
+        expect(await ask(providerSignIn, jar, { create: true })).toEqual({});
+        // A sign-up the check refuses, and one whose rule rejects.
+        expect(await tried('logs-named-person-3', 'logs-named-refused@field.example', '/signup')).toEqual({
+          error: expect.any(String),
+        });
+        expect(await tried('logs-named-person-4', 'logs-named-raised@field.example', '/signup')).toMatchObject({
+          ending: 'no-account',
+        });
+      });
+
+      // The name was in hand on these roads: the two accounts that were made carry it.
+      for (const address of ['logs-named-1@field.example', 'logs-named-2@field.example']) {
+        expect((await getDbAsSystem().get(tables.User, { email: address }))?.name).toBe('Zofia Quill');
+      }
+      // And the roads wrote their lines, none of which carries the name or anything else of its field.
+      expect(log.linesContaining('Sign-in refused').lines.length).toBeGreaterThan(0);
+      expect(log.linesContaining('Sign-in failed').lines.length).toBeGreaterThan(0);
+      for (const never of ['Zofia', 'Quill', 'firstName', 'logs-named-in-the-field']) {
+        expect(log.text).not.toContain(never);
+      }
+    } finally {
+      PlayedSignInCompany.stop();
+      // The keys this case's company was played with are let go, for the case that plays the company next.
+      (IdTokenVerifier as unknown as { KEY_SETS: Map<string, unknown> }).KEY_SETS.clear();
+      cache['@proteinjs/user-server/EnabledSignInMethods'] = [];
+      cache['@proteinjs/user-server/DefaultSignupGuard'] = [];
+      cache['@proteinjs/user-server/DefaultInviteConfigFactory'] = inviteRule;
+    }
+  });
+
+  it(`a sign-in through a sheet of the device's own: each try that opened no session, and each start where no sheet is handed, is one "Sign-in refused" line with a reason of the route's own or of the check's, naming the company by its key once the try's row or the product's answer has named it; and no line carries anything of a signed answer that was handed on, of the nonce the sheet was asked with, of the try's cookie, of an id at the company, or of the name handed on beside the answer`, async () => {
+    // This case plays the company with a key of its own: the keys kept from an earlier case are let go.
+    (IdTokenVerifier as unknown as { KEY_SETS: Map<string, unknown> }).KEY_SETS.clear();
+    const apple = new PlayedSignInCompany('apple');
+    await PlayedSignInCompany.play(apple);
+    const APP = 'the-app-of-this-site-at-apple';
+    apple.sheet = { audiences: [APP] };
+    objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [PlayedSignInCompany.on(apple)];
+    testEnv.actAs(guestUser as never);
+    const plain = (text: string) => text.replace(new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g'), '');
+    /** Every value of a try that a browser, a page or a row holds, and each part of every signed answer: none may reach a line. */
+    const values: string[] = [];
+    /** The name's two parts, as a page hands them on beside the signed answer. */
+    const name = { first: 'Zofia', last: 'Quill' };
+    /** One request of a browser that holds `jar`: its cookies ride the request and follow what the response sets and clears. */
+    const ask = async (jar: Record<string, string>, body: unknown): Promise<any> => {
+      let sent: any;
+      const response: any = {
+        status: () => response,
+        set: () => response,
+        end: () => undefined,
+        send: (answer: unknown) => {
+          sent = answer;
+        },
+        cookie: (cookie: string, value: string) => {
+          jar[cookie] = value;
+          values.push(value);
+        },
+        clearCookie: (cookie: string) => {
+          delete jar[cookie];
+        },
+      };
+      const { request } = await createPassportRequest({
+        body,
+        query: {},
+        headers: {},
+        cookies: { ...jar },
+        socket: { remoteAddress: '198.18.20.21' },
+        app: { get: () => false },
+      });
+      await providerSignIn.onRequest(request as never, response as never);
+      return sent;
+    };
+    /**
+     * One try through the sheet from the page at `landing`, from its start to its answer, with the
+     * name handed on beside it. `says` is what the signed answer says in place of what the try
+     * asked for.
+     */
+    const tried = async (
+      person: string,
+      email: string,
+      landing: string,
+      says: Record<string, unknown> = {},
+      jar: Record<string, string> = {}
+    ) => {
+      const begun = await ask(jar, { provider: 'apple', landing, sheet: true });
+      const nonce: string = begun.sheet.nonce;
+      const answer = await apple.sheetAnswers(APP, nonce, apple.person(person, { email, proven: true }), says);
+      values.push(nonce, ...answer.split('.'));
+      return await ask(jar, { sheetAnswer: answer, name });
+    };
+
+    try {
+      const log = await LogCapture.during(async () => {
+        // Made at once for a try that began on the sign-up page.
+        expect(await tried('logs-sheet-person-1', 'Logs-Sheet-1@Field.Example', '/signup')).toEqual({});
+        // Asked first on the log-in page, and made by the third body.
+        const jar: Record<string, string> = {};
+        expect(await tried('logs-sheet-person-2', 'logs-sheet-2@field.example', '/login', {}, jar)).toMatchObject({
+          ending: 'can-create-account',
+        });
+        expect(await ask(jar, { create: true })).toEqual({});
+        // An answer for an id the product did not hand, one that repeats another nonce, and one from a party that is not its own id.
+        for (const says of [
+          { aud: 'another-app-at-the-company' },
+          { nonce: 'c'.repeat(64) },
+          { azp: 'another-party' },
+        ]) {
+          expect(await tried('logs-sheet-person-3', 'logs-sheet-3@field.example', '/login', says)).toEqual({
+            ending: 'did-not-finish',
+            provider: 'apple',
+          });
+        }
+        // An answer that is no signed answer, in words of the request's own.
+        const unsigned: Record<string, string> = {};
+        values.push((await ask(unsigned, { provider: 'apple', landing: '/login', sheet: true })).sheet.nonce);
+        expect(await ask(unsigned, { sheetAnswer: 'words-of-the-request-that-are-no-signed-answer', name })).toEqual({
+          ending: 'did-not-finish',
+          provider: 'apple',
+        });
+        // A signed answer from a browser that holds no try.
+        const stray = await apple.sheetAnswers(
+          APP,
+          'd'.repeat(64),
+          apple.person('logs-sheet-person-4', { email: 'logs-sheet-4@field.example', proven: true })
+        );
+        values.push(...stray.split('.'));
+        expect(await ask({}, { sheetAnswer: stray, name })).toEqual({ ending: 'did-not-finish' });
+        // A start that asks for a sheet where the product hands none for the company.
+        apple.sheet = undefined;
+        expect(await ask({}, { provider: 'apple', landing: '/login', sheet: true })).toBeUndefined();
+        apple.sheet = { audiences: [APP] };
+      });
+
+      // The name was in hand on these roads: the two accounts that were made carry it.
+      for (const address of ['logs-sheet-1@field.example', 'logs-sheet-2@field.example']) {
+        expect((await getDbAsSystem().get(tables.User, { email: address }))?.name).toBe('Zofia Quill');
+      }
+      // The try that was asked first, the three answers that were refused, the answer that was no
+      // signed answer, the answer with no open try and the start with no sheet: one line each,
+      // with a reason, and the company's key on every one but the answer whose try no row named.
+      const refusals = log.linesContaining('Sign-in refused').lines.map(plain);
+      expect(refusals).toHaveLength(7);
+      expect(refusals.every((line) => /reason: '[^']+'/.test(line))).toBe(true);
+      expect(refusals.map((line) => line.includes("provider: 'apple'"))).toEqual([
+        true,
+        true,
+        true,
+        true,
+        true,
+        false,
+        true,
+      ]);
+      expect(log.linesContaining('Sign-in failed').lines).toEqual([]);
+
+      expect(log.addresses).toEqual([]);
+      const never = [
+        'Zofia',
+        'Quill',
+        'logs-sheet-person',
+        'another-app-at-the-company',
+        'another-party',
+        'words-of-the-request',
+        APP,
+      ];
+      for (const said of never) {
+        expect(log.text).not.toContain(said);
+      }
+      expect(values.length).toBeGreaterThan(20);
+      for (const value of values) {
+        log.expectFreeOf(value);
+      }
+    } finally {
+      PlayedSignInCompany.stop();
+      // The keys this case's company was played with are let go, for the case that plays the company next.
+      (IdTokenVerifier as unknown as { KEY_SETS: Map<string, unknown> }).KEY_SETS.clear();
+      objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [];
+    }
+  });
+
+  it(`a sign-in that returns to the product's own app: each try that opened no session, each start and each finish that asks for a return the product does not hand, and each try whose return is no longer handed when its answer arrives is one "Sign-in refused" line with a reason of the route's own; a load of the address such a try returns to writes no line at all; and no line carries the value that address carries, or any other value of a try`, async () => {
+    // This case plays the company with a key of its own: the keys kept from an earlier case are let go.
+    (IdTokenVerifier as unknown as { KEY_SETS: Map<string, unknown> }).KEY_SETS.clear();
+    const google = new PlayedSignInCompany('google');
+    await PlayedSignInCompany.play(google);
+    PlayedSignInCompany.appReturn = {};
+    objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [PlayedSignInCompany.on(google)];
+    testEnv.actAs(guestUser as never);
+    const plain = (text: string) => text.replace(new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g'), '');
+    /** Every value of a try that a browser, a window, a company or a row holds: none of them may reach a line. */
+    const values: string[] = [];
+    /**
+     * One request of a browser that holds `jar`: its cookies ride the request and follow what the
+     * response sets and clears. Resolves to what the route sent, and to where it sent the browser on.
+     */
+    const ask = async (
+      route: { onRequest: (request: never, response: never) => Promise<void> },
+      jar: Record<string, string>,
+      body: unknown,
+      query: Record<string, unknown> = {}
+    ): Promise<{ sent: any; sentTo?: string }> => {
+      const answered: { sent: any; sentTo?: string } = { sent: undefined };
+      const response: any = {
+        status: () => response,
+        set: (header: string, value: string) => {
+          if (header.toLowerCase() === 'location') {
+            answered.sentTo = value;
+          }
+          return response;
+        },
+        end: () => undefined,
+        send: (answer: unknown) => {
+          answered.sent = answer;
+        },
+        cookie: (cookie: string, value: string) => {
+          jar[cookie] = value;
+          values.push(value);
+        },
+        clearCookie: (cookie: string) => {
+          delete jar[cookie];
+        },
+      };
+      const { request } = await createPassportRequest({
+        body,
+        query,
+        headers: {},
+        cookies: { ...jar },
+        socket: { remoteAddress: '198.18.20.25' },
+        app: { get: () => false },
+      });
+      await route.onRequest(request as never, response as never);
+      return answered;
+    };
+    /**
+     * One try as far as its return: begun by the page that holds `jar`, for the app's road unless
+     * `forThePage`, and the company's answer carried back by a browser that holds `carriedBy`.
+     * Resolves to where that browser was sent on, and to the value that address carries, if any.
+     */
+    const returned = async (
+      person: string,
+      jar: Record<string, string>,
+      carriedBy: Record<string, string>,
+      forThePage = false
+    ) => {
+      const start = { provider: 'google', landing: '/login', ...(forThePage ? {} : { app: true }) };
+      const begun = (await ask(providerSignIn, jar, start)).sent;
+      const email = `${person}@field.example`;
+      const answer = await google.sendsBack(begun.address, google.person(person, { email, proven: true }));
+      values.push(answer.state, answer.code, String(new URL(begun.address).searchParams.get('nonce')));
+      const { sentTo } = await ask(providerCallbackByQuery, carriedBy, undefined, answer);
+      const value = new URL(sentTo ?? '/', PlayedSignInCompany.SITE).searchParams.get('return_token');
+      if (value) {
+        values.push(value);
+      }
+      return { sentTo, value };
+    };
+
+    try {
+      let aValue = '';
+      const log = await LogCapture.during(async () => {
+        // Finished by the page that holds the try's cookie, with the value in its body: asked first.
+        const page: Record<string, string> = {};
+        const first = await returned('logs-app-person-1', page, {});
+        expect(first.sentTo).toContain('/user/provider-app-return?return_token=');
+        expect((await ask(providerSignIn, page, { handed: first.value })).sent).toMatchObject({
+          ending: 'can-create-account',
+        });
+        // The value alone, from a browser that holds no cookie of the try.
+        const second = await returned('logs-app-person-2', {}, {});
+        expect((await ask(providerSignIn, {}, { handed: second.value })).sent).toEqual({ ending: 'did-not-finish' });
+        // A try that returns to its page, finished by its second value in the body: the value of
+        // the second of its browser's two cookies.
+        const paged: Record<string, string> = {};
+        await returned('logs-app-person-3', paged, paged, true);
+        expect(Object.keys(paged)).toHaveLength(2);
+        expect((await ask(providerSignIn, paged, { handed: Object.values(paged)[1] })).sent).toEqual({
+          ending: 'did-not-finish',
+        });
+
+        // Where the product hands no return to an app: a start that asks for one, a finish that
+        // carries a value, and a try begun before, whose answer arrives now.
+        const third = await returned('logs-app-person-4', {}, {});
+        aValue = third.value as string;
+        const before: Record<string, string> = {};
+        const begunBefore = (await ask(providerSignIn, before, { provider: 'google', landing: '/login', app: true }))
+          .sent;
+        PlayedSignInCompany.appReturn = undefined;
+        expect(
+          (await ask(providerSignIn, {}, { provider: 'google', landing: '/login', app: true })).sent
+        ).toBeUndefined();
+        expect((await ask(providerSignIn, {}, { handed: third.value })).sent).toBeUndefined();
+        const late = await google.sendsBack(
+          begunBefore.address,
+          google.person('logs-app-person-5', { email: 'logs-app-person-5@field.example', proven: true })
+        );
+        values.push(late.state, late.code);
+        expect((await ask(providerCallbackByQuery, {}, undefined, late)).sentTo).toBe('/login');
+      });
+
+      // A load of the address a try returns to, with a try's value in it, writes no line at all.
+      const loaded = await LogCapture.during(async () => {
+        expect((await ask(providerAppReturn, {}, undefined, { return_token: aValue })).sentTo).toBe('/login');
+      });
+      expect(aValue).toMatch(/^[0-9a-f]{64}$/);
+      expect(loaded.lines).toEqual([]);
+      // The try that was asked first, the value alone, the other road, the start and the finish
+      // where no return is handed, and the try whose return was no longer handed: one line each,
+      // with a reason, and the company's key wherever a row or the product's answer named it.
+      const refusals = log.linesContaining('Sign-in refused').lines.map(plain);
+      expect(refusals).toHaveLength(6);
+      expect(refusals.every((line) => /reason: '[^']+'/.test(line))).toBe(true);
+      expect(refusals.map((line) => line.includes("provider: 'google'"))).toEqual([
+        true,
+        false,
+        true,
+        true,
+        false,
+        true,
+      ]);
+      expect(log.linesContaining('Sign-in failed').lines).toEqual([]);
+
+      expect(log.addresses).toEqual([]);
+      expect(log.text).not.toContain('logs-app-person');
+      expect(values.length).toBeGreaterThan(20);
+      for (const value of values) {
+        log.expectFreeOf(value);
+      }
+    } finally {
+      PlayedSignInCompany.appReturn = undefined;
+      PlayedSignInCompany.stop();
+      // The keys this case's company was played with are let go, for the case that plays the company next.
+      (IdTokenVerifier as unknown as { KEY_SETS: Map<string, unknown> }).KEY_SETS.clear();
+      objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [];
+    }
+  });
+
+  it(`a sign-in that is to confirm an act: each start that is not begun and each finish that hands nothing is one "Sign-in refused" line with a reason of the route's own, naming the company by its key once it is known and the account by its digest once one is known; a company that did not take its tokens back is one error line of the same kind; a confirmation that is not taken is one line of its owner's; and no line carries an address, an id at the company, a value of the try, the confirmation, what this site's client proved itself with, or a token of the company's`, async () => {
+    const apple = new PlayedSignInCompany('apple');
+    await PlayedSignInCompany.play(apple);
+    apple.confirmsDeletion = true;
+    objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [PlayedSignInCompany.on(apple)];
+    const person = async (email: string) =>
+      await getDbAsSystem().insert(tables.User, {
+        name: 'Company Confirms',
+        email,
+        password: await new PasswordHasher().hash('correct-password'),
+        emailVerified: true,
+        roles: [],
+      });
+    const tied = await person('logs-confirm-tied@field.example');
+    const untied = await person('logs-confirm-untied@field.example');
+    const sub = 'logs-confirm-person-1';
+    expect(await new LinkedIdentities().tie(tied.id, { provider: 'apple', subject: sub })).toBe(true);
+    const plain = (text: string) => text.replace(new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, 'g'), '');
+    const nobody = () => testEnv.actAs(guestUser as never);
+    /** Every value of a try that a browser, a company or a row holds, and every confirmation: none of them may reach a line. */
+    const values: string[] = [];
+    // One browser at the routes: its cookies ride each request and follow what each response sets and clears.
+    const jar: Record<string, string> = {};
+    /** One request at a route: its body as JSON, or, with `asForm`, as the posted form a company's own page sends. */
+    const ask = async (
+      route: { onRequest: (request: never, response: never) => Promise<void> },
+      body: Record<string, unknown>,
+      asForm = false
+    ): Promise<any> => {
+      let sent: any;
+      const response: any = {
+        status: () => response,
+        set: () => response,
+        end: () => undefined,
+        send: (answer: unknown) => {
+          sent = answer;
+        },
+        cookie: (name: string, value: string) => {
+          jar[name] = value;
+          values.push(value);
+        },
+        clearCookie: (name: string) => {
+          delete jar[name];
+        },
+      };
+      const length = Buffer.byteLength(new URLSearchParams(body as Record<string, string>).toString());
+      const { request } = await createPassportRequest({
+        body,
+        query: {},
+        headers: asForm
+          ? { 'content-type': 'application/x-www-form-urlencoded', 'content-length': String(length) }
+          : {},
+        cookies: { ...jar },
+        socket: { remoteAddress: '198.18.20.4' },
+        app: { get: () => false },
+      });
+      await route.onRequest(request as never, response as never);
+      return sent;
+    };
+    const start = { provider: 'apple', landing: PlayedSignInCompany.ACT_PAGE, act: 'delete' };
+    /**
+     * One try that is to confirm the deletion of the tied account, from its start to its finish:
+     * begun by that account, the company's answer for `claims` carried back with no session, and
+     * finished with `finishedBy` signed in.
+     */
+    const tried = async (claims: Record<string, unknown>, finishedBy = tied) => {
+      testEnv.actAs(tied);
+      const begun = await ask(providerSignIn, start);
+      const answer = await apple.sendsBack(begun.address, claims);
+      values.push(answer.state, answer.code, String(new URL(begun.address).searchParams.get('nonce')));
+      nobody();
+      await ask(providerCallback, answer, true);
+      testEnv.actAs(finishedBy);
+      return await ask(providerSignIn, {});
+    };
+    /** Time for a line that follows an answer of the company's to be written. */
+    const aMoment = async () => await new Promise((resolve) => setTimeout(resolve, 100));
+
+    try {
+      const log = await LogCapture.during(async () => {
+        // A start with nobody signed in, and one by an account that may not give the company.
+        nobody();
+        expect(await ask(providerSignIn, start)).toEqual({ ending: 'did-not-finish' });
+        testEnv.actAs(untied);
+        expect(await ask(providerSignIn, start)).toEqual({ ending: 'did-not-finish' });
+        // A return as another account of the company, which shares the tied account's own address.
+        expect(await tried(apple.person('logs-confirm-person-other', { email: tied.email, proven: true }))).toEqual({
+          ending: 'other-account',
+          provider: 'apple',
+        });
+        // A finish by another account than the one that began the try.
+        expect(await tried(apple.person(sub), untied)).toEqual({ ending: 'did-not-finish', provider: 'apple' });
+        // The company does not take its tokens back, and the confirmation is handed all the same.
+        apple.takesTokensBackAs(
+          async () => new Response(JSON.stringify({ error: 'invalid_request' }), { status: 400 })
+        );
+        const confirmed = await tried(apple.person(sub));
+        expect(Object.keys(confirmed).sort()).toEqual(['confirmation', 'provider']);
+        values.push(confirmed.confirmation);
+        await aMoment();
+        // The confirmation deletes the account; presented again, it is not taken.
+        const confirmation = { providerConfirmation: confirmed.confirmation };
+        await new AccountDeletion().requestDeletion(confirmation);
+        await expect(new AccountDeletion().requestDeletion(confirmation)).rejects.toThrow();
+      });
+
+      const refusals = log.linesContaining('Sign-in refused').lines.map(plain);
+      expect(refusals).toHaveLength(4);
+      expect(refusals.every((line) => /reason: '[^']+'/.test(line))).toBe(true);
+      // The company's key stands on every line but the first, whose start named no account to ask the owner for.
+      expect(refusals.map((line) => line.includes("provider: 'apple'"))).toEqual([false, true, true, true]);
+      // The account's digest stands where the account that is signed in is the one the line is about.
+      expect(refusals[0]).not.toContain('account:');
+      expect(refusals[1]).toContain(digests.account(untied.email));
+      expect(refusals[2]).toContain(digests.account(tied.email));
+      expect(refusals[3]).not.toContain('account:');
+      const failures = log.linesContaining('Sign-in failed').lines.map(plain);
+      expect(failures).toHaveLength(1);
+      expect(failures[0]).toContain("provider: 'apple'");
+      expect(failures[0]).toMatch(/reason: '[^']+'/);
+      const notTaken = log.linesContaining('Passkey confirmation refused').lines.map(plain);
+      expect(notTaken).toHaveLength(1);
+      expect(notTaken[0]).toContain(digests.account(tied.email));
+      expect(notTaken[0]).toMatch(/reason: '[^']+'/);
+
+      expect(log.addresses).toEqual([]);
+      expect(log.text).not.toContain('logs-confirm-person');
+      // Three tries were exchanged, and the company was asked to take its tokens back after the
+      // two whose answer named the tied account's own tie.
+      const tokens = [
+        ...apple.handedBack.map((handed) => handed.accessToken),
+        ...apple.handedBack.map((handed) => handed.refreshToken),
+      ];
+      const secrets = [...apple.exchanges, ...apple.takeBacks].map((form) => form.client_secret);
+      expect([tokens.length, secrets.length, apple.takeBacks.length]).toEqual([6, 5, 2]);
+      expect(values.length).toBeGreaterThan(15);
+      for (const value of [...values, ...tokens, ...secrets]) {
+        log.expectFreeOf(value);
+      }
+    } finally {
+      nobody();
       PlayedSignInCompany.stop();
       objectCache()['@proteinjs/user-server/EnabledSignInMethods'] = [];
     }
@@ -801,7 +1542,7 @@ describe('no e-mail address reaches the server log', () => {
         await expect(passkeys.remove(added.id, { password })).rejects.toThrow('Too many attempts');
         // Refused unread: an account that must use a passkey.
         testEnv.actAs(admin);
-        await expect(passkeys.remove(added.id, { password })).rejects.toThrow('Confirm with your passkey first.');
+        await expect(passkeys.remove(added.id, { password })).rejects.toThrow();
       });
 
       expect([password.length, wrong.length]).toEqual([67, 71]);

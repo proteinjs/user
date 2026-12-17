@@ -27,14 +27,20 @@ import { DefaultAdminCredentials } from '../src/authentication/DefaultAdminCrede
 import { EmailVerificationToken } from '../src/authentication/EmailVerificationToken';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { PasswordResetToken } from '../src/authentication/PasswordResetToken';
+import { PasskeyConfirmations } from '../src/authentication/passkeys/PasskeyConfirmations';
+import { UserPasskeys } from '../src/authentication/passkeys/UserPasskeys';
+import { WebAuthnVerifier } from '../src/authentication/passkeys/WebAuthnVerifier';
 import { LinkedIdentities } from '../src/authentication/providers/LinkedIdentities';
 import { PasskeyEmails } from '../src/emails/PasskeyEmails';
 import { SocketIOSessionWatcher } from '../src/authentication/SocketIOSessionWatcher';
 import { executePasswordReset } from '../src/routes/executePasswordReset';
+import { EmailConfirmation } from '../src/services/EmailConfirmation';
 import { PasskeyAdmin } from '../src/services/PasskeyAdmin';
 import { Passkeys } from '../src/services/Passkeys';
+import { Signup } from '../src/services/Signup';
+import { UpdateUserInfo } from '../src/services/UpdateUserInfo';
 import { UserAccountAdmin } from '../src/services/UserAccountAdmin';
-import { signInThrottle } from '../src/throttle/SignInThrottle';
+import { SignInThrottle, signInThrottle } from '../src/throttle/SignInThrottle';
 import { productAsksForConfirmation } from './emailConfirmationHarness';
 import { LogCapture } from './LogCapture';
 import { sha256Hex } from './sha256Hex';
@@ -281,6 +287,43 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
     ]);
   });
 
+  it(`an account that was asked to confirm its address, once an admin's act has taken its confirmation away, is not held back and is not started over by a sign-up at its address: after a change of its address, which also clears a pending reset token, and after its address is marked as not confirmed`, async () => {
+    const db = getDbAsSystem();
+    /** An account made where the product asks for the confirmation, which has confirmed its address since. */
+    const askedAndConfirmed = async (email: string) => {
+      const target = await testEnv.createUser({ name: 'Asked', email });
+      await db.update(tables.User, { id: target.id, emailConfirmationAsked: true });
+      return target;
+    };
+    productAsksForConfirmation(true);
+    try {
+      const moved = await askedAndConfirmed('asked.moved@test.local');
+      await new PasswordResetToken().mint(moved);
+      await service().setEmail(moved.id, 'asked.moved.on@test.local');
+      expect((await row(moved.id)).passwordResetToken ?? null).toBeNull();
+      const unmarked = await askedAndConfirmed('asked.unmarked@test.local');
+      await service().setEmailVerified(unmarked.id, false);
+
+      for (const id of [moved.id, unmarked.id]) {
+        const left = await row(id);
+        expect(left.emailVerified).toBe(false);
+        expect(new EmailConfirmation().holdsBack(left)).toBe(false);
+        // A sign-up at its address is answered an address in use, and the row is as the act left it.
+        const signUp = {
+          name: 'Another',
+          email: left.email,
+          password: 'the password of a sign-up',
+          emailVerified: false,
+          invitedBy: null,
+        };
+        expect(await new Signup().createAccount(signUp)).toBe('exists');
+        expect(await row(id)).toEqual(left);
+      }
+    } finally {
+      productAsksForConfirmation(false);
+    }
+  });
+
   it('a missing account is refused in words', async () => {
     await expect(service().setName('no-such-user', 'Nobody')).rejects.toThrow('No user found for id: no-such-user');
   });
@@ -415,6 +458,18 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
         () => 'done',
         (refusal: Error) => refusal.message
       );
+
+    /**
+     * What the list says of the proofs of a person who need not use a passkey and holds none: the
+     * password for an add, a removal and a deletion, and nothing for a reset. No company for any
+     * act: none is on here.
+     */
+    const PASSWORD_ALONE = {
+      add: { passkey: false, password: true, providers: [] },
+      remove: { passkey: false, password: true, providers: [] },
+      reset: { passkey: false, password: false, providers: [] },
+      delete: { passkey: false, password: true, providers: [] },
+    };
 
     /** Run `act` with the clock every challenge and passkey row is read and stamped by set to `now`. */
     const at = async <T>(now: moment.Moment, act: () => Promise<T>): Promise<T> => {
@@ -571,6 +626,9 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
         required: false,
         mayAdd: false,
         promptAfterLogin: false,
+        passwordSet: true,
+        maySetPassword: false,
+        proofs: PASSWORD_ALONE,
         passkeys: [],
       });
       testEnv.actAs(owner);
@@ -657,7 +715,7 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       objectCache()[SIGN_IN_METHODS_KEY] = [{ passkeysForEveryone: async () => true }];
       try {
         // The first passkey asks a proof: with none, nothing is begun. The person's password is one.
-        expect(await answerOf(passkeys().beginAdd())).toBe('Confirm with your passkey first.');
+        await expect(passkeys().beginAdd()).rejects.toThrow();
         expect(await openSteps(ordinary)).toEqual([]);
         const first = await addByPassword();
         expect((await passkeyRows(ordinary)).map((row) => row.credentialId)).toEqual([first.credentialId]);
@@ -727,17 +785,15 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
           answers.add(await answerOf(passkeys().beginAdd({ password: typed })));
           answers.add(await answerOf(passkeys().remove(held.id, { password: typed })));
         }
-        expect(Array.from(answers)).toEqual(['Confirm with your passkey first.']);
+        expect(Array.from(answers)).toEqual(['Confirm it’s you first.']);
         expect(await passkeyRows(admin)).toHaveLength(1);
         expect(await openSteps(admin)).toEqual([]);
 
         // An account that need not use a passkey and holds no password.
         const bare = await person('passkey.unread.bare', ['people-desk']);
         await getDbAsSystem().update(tables.User, { id: bare.id, password: null as never });
-        expect(await answerOf(passkeys().beginAdd({ password: 'anything at all' }))).toBe(
-          'Confirm with your passkey first.'
-        );
-        expect(await answerOf(passkeys().beginAdd({ password: '' }))).toBe('Confirm with your passkey first.');
+        expect(await answerOf(passkeys().beginAdd({ password: 'anything at all' }))).toBe('Confirm it’s you first.');
+        expect(await answerOf(passkeys().beginAdd({ password: '' }))).toBe('Confirm it’s you first.');
         expect(await openSteps(bare)).toEqual([]);
 
         // A reset of another person's passkeys is confirmed by a passkey alone, also where no account
@@ -809,6 +865,110 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       }
     });
 
+    it('the list says which proofs the account may give for each act, and what it says is what is then taken: for a person who need not use a passkey, the password alone and, once the person holds a passkey, either; for an account that must use a passkey, its passkey alone; and a password confirms no reset', async () => {
+      const confirmations = new PasskeyConfirmations();
+      /** What is taken of `user` for `purpose`, each proof handed as a person would hand it: a confirmation by the passkey `held`, and the password. */
+      const taken = async (user: User, purpose: PasskeyConfirmationPurpose, held?: SoftwareAuthenticator) => {
+        const account = await row(user.id);
+        const step = await confirmations.begin(account, 'test-session', purpose);
+        const answer = step && held ? { token: step.token, assertion: held.assert(step.options, ORIGIN) } : undefined;
+        return {
+          passkey: await confirmations.confirms(account, 'test-session', purpose, answer),
+          password: await confirmations.confirms(account, 'test-session', purpose, { password: PASSWORD }),
+        };
+      };
+      /** The list of the account the suite acts as names `expected` for each act, and each proof is taken exactly where the list names it. */
+      const listedAndTaken = async (
+        user: User,
+        expected: { passkey: boolean; password: boolean },
+        held?: SoftwareAuthenticator
+      ) => {
+        const { proofs } = await passkeys().list();
+        const [passkey] = await passkeyRows(user);
+        const purposes: PasskeyConfirmationPurpose[] = [
+          { act: 'add' },
+          { act: 'remove', passkeyId: passkey?.id ?? 'a passkey the account does not hold' },
+          { act: 'reset', userId: actor.id },
+          { act: 'delete' },
+        ];
+        for (const purpose of purposes) {
+          const named = { ...expected, password: expected.password && purpose.act !== 'reset' };
+          // No company is on here, so the list names none beside the two.
+          expect({ [purpose.act]: proofs[purpose.act] }).toEqual({ [purpose.act]: { ...named, providers: [] } });
+          expect({ [purpose.act]: await taken(user, purpose, held) }).toEqual({ [purpose.act]: named });
+        }
+      };
+
+      objectCache()[SIGN_IN_METHODS_KEY] = [{ passkeysForEveryone: async () => true }];
+      try {
+        const ordinary = await withPassword(await person('passkey.proofs.ordinary', ['people-desk']));
+        await listedAndTaken(ordinary, { passkey: false, password: true });
+        const held = await addByPassword();
+        await listedAndTaken(ordinary, { passkey: true, password: true }, held);
+
+        const admin = await withPassword(await person('passkey.proofs.admin', ['admin']));
+        const adminsOwn = await addFirst();
+        await listedAndTaken(admin, { passkey: true, password: false }, adminsOwn);
+      } finally {
+        objectCache()[SIGN_IN_METHODS_KEY] = [];
+      }
+    });
+
+    it('a change of the password checks the password it replaces as a password handed as a proof is checked, for an account that must use a passkey as for any: one that is not the account’s is answered as before and stays counted by the log-in’s limit; at the limit the answer is the limit’s own and the password is not checked; an account that holds no password is answered as a wrong one and nothing is counted', async () => {
+      const PASSWORD_MAIL_KEY = '@proteinjs/email-server/DefaultPasswordUpdatedEmailConfigFactory';
+      const NEW_PASSWORD = 'the password this case changes to';
+      const change = (current: string) => new UpdateUserInfo().updatePassword(current, NEW_PASSWORD);
+      const checks = jest.spyOn(PasswordHasher.prototype, 'verify');
+      objectCache()[PASSWORD_MAIL_KEY] = [];
+      try {
+        for (const role of ['people-desk', 'admin']) {
+          const owner = await withPassword(await person(`passkey.change.${role}`, [role]));
+          const account = new RequestDigests().account(owner.email);
+          const stored = (await row(owner.id)).password;
+          try {
+            // Ten tries with a password that is not the account's, each answered as a wrong one.
+            const wrong = await change('not the password');
+            expect(wrong.updated).toBe(false);
+            for (let attempt = 2; attempt <= 10; attempt++) {
+              expect(await change('not the password')).toEqual(wrong);
+            }
+
+            // The eleventh meets the limit, though it is the account's own password: the limit's own
+            // sentence, the password not checked, nothing changed. It is the window the log-in counts
+            // this account in.
+            const checked = checks.mock.calls.length;
+            expect(await change(PASSWORD)).toEqual({ updated: false, error: SignInThrottle.ANSWER });
+            expect(checks.mock.calls.length).toBe(checked);
+            expect((await row(owner.id)).password).toBe(stored);
+            expect(await signInThrottle.admit('a client of this case alone', account)).toBe('account');
+
+            // Once the count is cleared, the account's own password changes it.
+            await signInThrottle.recordSuccess(account);
+            expect(await change(PASSWORD)).toEqual({ updated: true });
+            expect(await new PasswordHasher().verify((await row(owner.id)).password, NEW_PASSWORD)).toBe(true);
+          } finally {
+            await signInThrottle.recordSuccess(account);
+          }
+        }
+
+        // An account that holds no password has none to replace: eleven tries are each answered as a
+        // wrong one, so none of them was counted, and none was checked.
+        const bare = await person('passkey.change.bare', ['people-desk']);
+        await getDbAsSystem().update(tables.User, { id: bare.id, password: null as never });
+        const checked = checks.mock.calls.length;
+        const answers = new Set<string>();
+        for (let attempt = 1; attempt <= 11; attempt++) {
+          answers.add(JSON.stringify(await change('anything at all')));
+        }
+        expect(Array.from(answers)).toEqual([JSON.stringify(await change('not the password'))]);
+        expect(answers.has(JSON.stringify({ updated: false, error: SignInThrottle.ANSWER }))).toBe(false);
+        expect(checks.mock.calls.length).toBe(checked);
+      } finally {
+        checks.mockRestore();
+        delete objectCache()[PASSWORD_MAIL_KEY];
+      }
+    });
+
     it('the begin of an add and the removal name their arguments as kept out of the log', () => {
       expect(passkeys().serviceMetadata).toMatchObject({ secretArgsMethod: { beginAdd: true, remove: true } });
     });
@@ -818,9 +978,7 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       objectCache()[SIGN_IN_METHODS_KEY] = [{ passkeysForEveryone: async () => true }];
       try {
         // Said to be the prompt's, an add is begun with its proof alone: with none, nothing is begun.
-        expect(await answerOf(passkeys().beginAdd(undefined, 'promptAfterLogin'))).toBe(
-          'Confirm with your passkey first.'
-        );
+        await expect(passkeys().beginAdd(undefined, 'promptAfterLogin')).rejects.toThrow();
         expect(await openSteps(owner)).toEqual([]);
 
         // The prompt's step names the device itself (`platform`, in the standard's word); an
@@ -852,6 +1010,9 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
         required: false,
         mayAdd: false,
         promptAfterLogin: false,
+        passwordSet: true,
+        maySetPassword: false,
+        proofs: PASSWORD_ALONE,
         passkeys: [],
       });
       const own = new SoftwareAuthenticator();
@@ -873,6 +1034,59 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       const [held] = off.passkeys;
       await passkeys().remove(held.id, await confirm(own, { act: 'remove', passkeyId: held.id }));
       expect(await passkeyRows(ordinary)).toEqual([]);
+    });
+
+    it('an account that holds no password: the list says it holds none and names its password as the proof of no act; it keeps its last passkey once an admin’s change of its address has left it tied to no company, as the list then says, and removes it while it is tied to one', async () => {
+      const ties = new LinkedIdentities();
+      const company = { provider: 'google', subject: 'passkey.bare.person' };
+      // A person's row written as the system writes one with no password: the cell is left absent.
+      const bare = await getDbAsSystem().insert(tables.User, {
+        name: 'passkey.bare.owner',
+        email: 'passkey.bare.owner@test.local',
+        emailVerified: true,
+        roles: ['people-desk'],
+      });
+      testEnv.actAs(bare);
+      const noProof = { passkey: false, password: false, providers: [] };
+      expect(await passkeys().list()).toEqual({
+        required: false,
+        mayAdd: false,
+        promptAfterLogin: false,
+        passwordSet: false,
+        maySetPassword: true,
+        proofs: { add: noProof, remove: noProof, reset: noProof, delete: noProof },
+        passkeys: [],
+      });
+
+      // It holds one passkey, enrolled through the rows' owner, and is tied to a company.
+      const own = new SoftwareAuthenticator();
+      const verifier = WebAuthnVerifier.forDeclaredRelyingParty();
+      const options = await verifier.registrationOptions(bare, []);
+      const enrolled = await verifier.verifyRegistration(own.register(options, ORIGIN), options.challenge);
+      if (!enrolled.verified) {
+        throw new Error(enrolled.reason);
+      }
+      await new UserPasskeys().insertFirst(bare.id, enrolled.credential);
+      await ties.tie(bare.id, company);
+      const [held] = await passkeyRows(bare);
+      const removable = async () => (await passkeys().list()).passkeys.map((passkey) => passkey.removable);
+      const remove = async () =>
+        await passkeys().remove(held.id, await confirm(own, { act: 'remove', passkeyId: held.id }));
+      expect(await removable()).toEqual([true]);
+
+      // An admin changes its address, which takes its ties off: the passkey is the one way it has left to log in.
+      testEnv.actAs(actor);
+      await service().setEmail(bare.id, 'passkey.bare.moved@test.local');
+      testEnv.actAs(bare);
+      expect(await removable()).toEqual([false]);
+      await expect(remove()).rejects.toThrow();
+      expect((await passkeyRows(bare)).map((row) => row.id)).toEqual([held.id]);
+
+      // Tied to a company again, it may let the passkey go.
+      await ties.tie(bare.id, company);
+      expect(await removable()).toEqual([true]);
+      await remove();
+      expect(await passkeyRows(bare)).toEqual([]);
     });
 
     it('the list says whether a page may ask for a passkey right after a log-in: it may for a person who may add one and holds none, where the product has that prompt on; it may not where the product has it off, for a person who may not add one, once the person holds one, for an account that must use one, and for one that waits to confirm its email address', async () => {
@@ -1234,6 +1448,27 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
       } finally {
         wire.mockRestore();
       }
+    });
+
+    it('with no words of a product’s own registered, neither the subject of the mail after an add nor the subject of the mail after a removal holds the word passkey', async () => {
+      const owner = await person('passkey.mail.words', ['roles-desk']);
+      await mailsSettle();
+      MailSink.get().clear();
+      objectCache()[PASSKEY_MAIL_KEY] = [];
+      try {
+        const first = await addFirst();
+        await addAnother(first);
+        const [, another] = await passkeyRows(owner);
+        await passkeys().remove(another.id, await confirm(first, { act: 'remove', passkeyId: another.id }));
+        await mailsSettle();
+      } finally {
+        objectCache()[PASSKEY_MAIL_KEY] = [passkeyMail];
+      }
+
+      // Two adds and a removal: three mails, each under the library's own subject for its change.
+      const subjects = mailed(owner);
+      expect(subjects).toHaveLength(3);
+      expect(subjects.filter((subject) => /passkey/i.test(subject))).toEqual([]);
     });
 
     it('a password reset by the mailed link removes the passkeys of an account that need not use one and mails it nothing: the passkeys go, one audit row stands whose actor is the account itself, and the only mails are the ones its own adds were told by', async () => {

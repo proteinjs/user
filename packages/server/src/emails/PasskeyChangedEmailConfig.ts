@@ -40,20 +40,22 @@ export const getDefaultPasskeyChangedEmailConfigFactory = (): DefaultPasskeyChan
   const notYou = `If this wasn't you, reset your password right away.`;
   const content: Record<PasskeyChange, { subject: string; text: string }> = {
     added: {
-      subject: 'A passkey was added to your account',
-      text: `A passkey was just added to your account. If this was you, there's nothing else to do. ${notYou}`,
+      subject: 'A new way to log in was added to your account',
+      text:
+        `A passkey was just set up to log in to your account with face, fingerprint, or PIN. ` +
+        `If this was you, there's nothing else to do. ${notYou}`,
     },
     removed: {
-      subject: 'A passkey was removed from your account',
+      subject: 'A way to log in was removed from your account',
       text:
-        `A passkey was just removed from your account, and your other devices were signed out. ` +
-        `If this was you, there's nothing else to do. ${notYou}`,
+        `A passkey that could log in to your account with face, fingerprint, or PIN was just removed, and your ` +
+        `other devices were logged out. If this was you, there's nothing else to do. ${notYou}`,
     },
     reset: {
       subject: 'Your passkeys were reset',
       text:
-        `An admin reset the passkeys on your account, and you were signed out everywhere. The next time you ` +
-        `sign in, you'll add a new passkey. If you didn't ask for this, reply to this email.`,
+        `An admin reset the passkeys on your account, and you were logged out everywhere. ` +
+        `If you didn't ask for this, reply to this email.`,
     },
   };
   const defaultFactory: DefaultPasskeyChangedEmailConfigFactory = {

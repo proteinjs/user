@@ -1,9 +1,11 @@
-import { createHash } from 'crypto';
-import { exportJWK, generateKeyPair, SignJWT } from 'jose';
+import { createHash, generateKeyPairSync, KeyObject } from 'crypto';
+import { exportJWK, generateKeyPair, jwtVerify, SignJWT } from 'jose';
 import { User } from '@proteinjs/user';
+import { SignInProviderClient } from '../src/authentication/EnabledSignInMethods';
 import { AccountLinking } from '../src/authentication/providers/AccountLinking';
+import { AppleSignInProvider } from '../src/authentication/providers/AppleSignInProvider';
 import { GoogleSignInProvider } from '../src/authentication/providers/GoogleSignInProvider';
-import { IdTokenVerifier, SignedAnswerVerdict } from '../src/authentication/providers/IdTokenVerifier';
+import { IdTokenVerifier, SignedAnswerFor, SignedAnswerVerdict } from '../src/authentication/providers/IdTokenVerifier';
 import { MicrosoftSignInProvider } from '../src/authentication/providers/MicrosoftSignInProvider';
 import {
   ProvenIdentity,
@@ -112,13 +114,13 @@ class PlayedCompany {
 
 /**
  * A company's description, the check of its signed answer and the exchange, with no database: the
- * descriptions are the two companies' own at the suite's addresses, the suite signs every answer
- * and plays both companies (`PlayedCompany`), and the importer runs as it is. Each case reads what
- * a sign-in would be handed (what the company proved, or that it was refused and for which
- * reason) and what reached the company.
+ * descriptions are the companies' own at the suite's addresses, the suite signs every answer and
+ * plays each company (`PlayedCompany`), and the importer runs as it is. Each case reads what a
+ * sign-in would be handed (what the company proved, or that it was refused and for which reason)
+ * and what reached the company.
  */
 describe('signing in with a company: its description and the check of its signed answer', () => {
-  const CLIENT = { id: 'this-site-at-the-company', secret: 'the-secret-of-this-suite' };
+  const CLIENT = { clientId: 'this-site-at-the-company', clientSecret: 'the-secret-of-this-suite' };
   const RETURNED = {
     code: 'the-code-the-company-answered-with',
     codeVerifier: 'f'.repeat(64),
@@ -140,10 +142,28 @@ describe('signing in with a company: its description and the check of its signed
     token: 'https://microsoft.test/token',
     keys: 'https://microsoft.test/keys',
   });
+  const apple = new PlayedCompany({
+    authorization: 'https://apple.test/authorize',
+    token: 'https://apple.test/token',
+    keys: 'https://apple.test/keys',
+  });
   const atGoogle = new GoogleSignInProvider().at(google.endpoints);
   const atMicrosoft = new MicrosoftSignInProvider().at(microsoft.endpoints);
+  const atApple = new AppleSignInProvider().at(apple.endpoints);
+  /** A key pair made in this run, for a client whose secret is signed at each use: its private half as text. */
+  const signing = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const SIGNING_CLIENT = {
+    clientId: CLIENT.clientId,
+    signingKey: {
+      keyId: 'the-id-of-the-key',
+      signerId: 'the-id-of-the-signer',
+      key: signing.privateKey.export({ type: 'pkcs8', format: 'pem' }) as string,
+    },
+  };
+  const signingPublicHalf: KeyObject = signing.publicKey;
 
   let googleKey: SigningKey;
+  let appleKey: SigningKey;
   let forEveryTenant: SigningKey;
   let forPersonalAccounts: SigningKey;
   let forNoIssuer: SigningKey;
@@ -154,7 +174,7 @@ describe('signing in with a company: its description and the check of its signed
   const microsoftIssuer = (tenant: string) => `https://login.microsoftonline.com/${tenant}/v2.0`;
   const googleAnswer = (claims: Claims = {}): Claims => ({
     iss: 'https://accounts.google.com',
-    aud: CLIENT.id,
+    aud: CLIENT.clientId,
     sub: '110169484474386276334',
     iat: now(),
     exp: now() + 300,
@@ -167,7 +187,7 @@ describe('signing in with a company: its description and the check of its signed
     const tid = 'tid' in claims ? claims.tid : WORK;
     return {
       iss: microsoftIssuer(String(tid)),
-      aud: CLIENT.id,
+      aud: CLIENT.clientId,
       sub: 'AAAAAAAAAAAAAAAAAAAAAIkzqFVrSaSaFHy782bbtaQ',
       tid,
       iat: now(),
@@ -179,21 +199,44 @@ describe('signing in with a company: its description and the check of its signed
       ...claims,
     };
   };
+  const appleAnswer = (claims: Claims = {}): Claims => ({
+    iss: 'https://appleid.apple.com',
+    aud: CLIENT.clientId,
+    sub: '001234.0a1b2c3d4e5f60718293a4b5c6d7e8f9.0612',
+    iat: now(),
+    exp: now() + 300,
+    nonce: RETURNED.nonce,
+    email: 'nora@field.example',
+    email_verified: true,
+    ...claims,
+  });
 
-  /** The exchange as a sign-in runs it, with the company handing back `signedAnswer` for the code. */
+  /**
+   * The exchange as a sign-in runs it, with the company handing back `signedAnswer` for the code.
+   * `client` is this site's client at the company, as a product hands one.
+   */
   const exchanged = async (
     company: PlayedCompany,
     provider: SignInProvider,
     signedAnswer: string,
-    returned = RETURNED
+    returned = RETURNED,
+    client: SignInProviderClient = CLIENT
   ): Promise<SignedAnswerVerdict> => {
     company.hands({ id_token: signedAnswer });
-    return await new IdTokenVerifier().exchange(provider, CLIENT, returned);
+    return await new IdTokenVerifier().exchange(provider, client, returned);
   };
   const fromGoogle = async (claims: Claims = {}) =>
     await exchanged(google, atGoogle, await googleKey.sign(googleAnswer(claims)));
   const fromMicrosoft = async (claims: Claims = {}, key = forEveryTenant) =>
     await exchanged(microsoft, atMicrosoft, await key.sign(microsoftAnswer(claims)));
+  const fromApple = async (claims: Claims = {}) =>
+    await exchanged(apple, atApple, await appleKey.sign(appleAnswer(claims)), RETURNED, SIGNING_CLIENT);
+  /** What a company's token address was asked since `from`: the form of each exchange, in order. */
+  const exchangesSince = (company: PlayedCompany, from: number) =>
+    company.asked
+      .slice(from)
+      .filter((request) => request.address === company.endpoints.token)
+      .map((request) => request.form);
   const proven = (verdict: SignedAnswerVerdict): ProvenIdentity => {
     expect(verdict.verified).toBe(true);
     return (verdict as { proven: ProvenIdentity }).proven;
@@ -203,6 +246,7 @@ describe('signing in with a company: its description and the check of its signed
   beforeAll(async () => {
     PlayedCompany.play();
     googleKey = await google.publishes('google-1', 'RS256', { alg: 'RS256' });
+    appleKey = await apple.publishes('apple-1', 'RS256', { alg: 'RS256' });
     forEveryTenant = await microsoft.publishes('microsoft-1', 'RS256', { issuer: microsoftIssuer('{tenantid}') });
     forPersonalAccounts = await microsoft.publishes('microsoft-2', 'RS256', { issuer: microsoftIssuer(PERSONAL) });
     forNoIssuer = await microsoft.publishes('microsoft-3', 'RS256');
@@ -232,11 +276,11 @@ describe('signing in with a company: its description and the check of its signed
 
     // Not for this site: another audience, a second audience beside this site's, another authorized party.
     expect(await fromGoogle({ aud: 'another-site-at-the-company' })).toEqual(refusedFor(REFUSALS.audience));
-    expect(await fromGoogle({ aud: [CLIENT.id, 'another-site-at-the-company'] })).toEqual(
+    expect(await fromGoogle({ aud: [CLIENT.clientId, 'another-site-at-the-company'] })).toEqual(
       refusedFor(REFUSALS.audience)
     );
     expect(await fromGoogle({ azp: 'another-site-at-the-company' })).toEqual(refusedFor(REFUSALS.audience));
-    expect((await fromGoogle({ aud: [CLIENT.id], azp: CLIENT.id })).verified).toBe(true);
+    expect((await fromGoogle({ aud: [CLIENT.clientId], azp: CLIENT.clientId })).verified).toBe(true);
 
     // Outside its time: sixty seconds are allowed for a clock that is off, and no more; no expiry is no answer.
     expect((await fromGoogle({ exp: now() - 30 })).verified).toBe(true);
@@ -247,6 +291,108 @@ describe('signing in with a company: its description and the check of its signed
     // For another try: the nonce is the try's own.
     expect(await fromGoogle({ nonce: 'the-nonce-of-another-try' })).toEqual(refusedFor(REFUSALS.nonce));
     expect(await fromGoogle({ nonce: undefined })).toEqual(refusedFor(REFUSALS.nonce));
+  });
+
+  it('a signed answer that was handed, and not fetched, is checked as a fetched one is and exchanged for nothing: it is taken only for one of the ids it may be for and for no second one; where parties were handed it names one of them, and where none was it names no party or the very id it is for; it repeats the whole nonce it was asked with, and one that carries none is refused; and an answer outside its time, of another issuer, of another signer or of another algorithm is refused for the reason a fetched one is', async () => {
+    const APP = 'the-app-of-this-site-at-the-company';
+    const NONCE = 'the-nonce-the-sheet-was-asked-with';
+    const FOR_EITHER: SignedAnswerFor = { audiences: [APP, CLIENT.clientId] };
+    const FROM_A_PARTY: SignedAnswerFor = { audiences: [APP], parties: ['the-app-as-registered', 'its-other-build'] };
+    const asked = google.asked.length;
+    /** The check of an answer that was handed: Google's, for the app, repeating the nonce, but for what `claims` say. */
+    const handed = async (claims: Claims = {}, mayBeFor = FOR_EITHER, nonce = NONCE, key = googleKey) =>
+      await new IdTokenVerifier().checkHanded(
+        atGoogle,
+        mayBeFor,
+        await key.sign(googleAnswer({ aud: APP, nonce: NONCE, ...claims })),
+        nonce
+      );
+
+    // The answer these rows start from verifies, for either id it may be for, and proves what a fetched one does.
+    expect(proven(await handed())).toEqual({
+      personKey: '110169484474386276334',
+      email: 'nora@gmail.com',
+      emailProven: true,
+    });
+    expect((await handed({ aud: CLIENT.clientId })).verified).toBe(true);
+    expect((await handed({ aud: [APP] })).verified).toBe(true);
+
+    // Who it is for: an id that was not handed, a second id beside one that was, no id at all; and with no id handed, none is taken.
+    expect(await handed({ aud: 'another-app-at-the-company' })).toEqual(refusedFor(REFUSALS.audience));
+    expect(await handed({ aud: [APP, CLIENT.clientId] })).toEqual(refusedFor(REFUSALS.audience));
+    expect(await handed({ aud: [APP, 'another-app-at-the-company'] })).toEqual(refusedFor(REFUSALS.audience));
+    expect(await handed({ aud: undefined })).toEqual(refusedFor(REFUSALS.audience));
+    expect(await handed({}, { audiences: [] })).toEqual(refusedFor(REFUSALS.audience));
+    // The website's one client is not an id a handed answer may be for, unless it was handed as one.
+    expect(await handed({ aud: CLIENT.clientId }, { audiences: [APP] })).toEqual(refusedFor(REFUSALS.audience));
+
+    // The party it names, where none was handed: no party, or the very id the answer is for, and no other id.
+    expect((await handed({ azp: APP })).verified).toBe(true);
+    expect(await handed({ azp: CLIENT.clientId })).toEqual(refusedFor(REFUSALS.audience));
+    expect(await handed({ azp: 'the-app-as-registered' })).toEqual(refusedFor(REFUSALS.audience));
+    expect((await handed({ azp: APP }, { audiences: [APP], parties: [] })).verified).toBe(true);
+
+    // Where parties were handed: one of them, and neither another party, nor the answer's own id, nor none.
+    expect((await handed({ azp: 'the-app-as-registered' }, FROM_A_PARTY)).verified).toBe(true);
+    expect((await handed({ azp: 'its-other-build' }, FROM_A_PARTY)).verified).toBe(true);
+    expect(await handed({ azp: 'another-party' }, FROM_A_PARTY)).toEqual(refusedFor(REFUSALS.party));
+    expect(await handed({ azp: APP }, FROM_A_PARTY)).toEqual(refusedFor(REFUSALS.party));
+    expect(await handed({}, FROM_A_PARTY)).toEqual(refusedFor(REFUSALS.party));
+    expect(await handed({ azp: ['the-app-as-registered'] }, FROM_A_PARTY)).toEqual(refusedFor(REFUSALS.party));
+    // A party that was handed does not stand in for an id: the audience is asked first.
+    expect(await handed({ aud: 'the-app-as-registered', azp: 'the-app-as-registered' }, FROM_A_PARTY)).toEqual(
+      refusedFor(REFUSALS.audience)
+    );
+
+    // The nonce, whole: another try's, one a character short, one a character long, none, and none asked with.
+    expect(await handed({ nonce: 'the-nonce-of-another-try' })).toEqual(refusedFor(REFUSALS.nonce));
+    expect(await handed({ nonce: NONCE.slice(0, -1) })).toEqual(refusedFor(REFUSALS.nonce));
+    expect(await handed({ nonce: `${NONCE}x` })).toEqual(refusedFor(REFUSALS.nonce));
+    expect(await handed({ nonce: undefined })).toEqual(refusedFor(REFUSALS.nonce));
+    expect(await handed({ nonce: '' }, FOR_EITHER, '')).toEqual(refusedFor(REFUSALS.nonce));
+    expect(await handed({ nonce: undefined }, FOR_EITHER, '')).toEqual(refusedFor(REFUSALS.nonce));
+
+    // Its time, its issuer, its signer and its algorithm, as for an answer this site fetched.
+    expect(await handed({ exp: now() - 90 })).toEqual(refusedFor(REFUSALS.time));
+    expect(await handed({ exp: undefined })).toEqual(refusedFor(REFUSALS.time));
+    expect(await handed({ iss: 'https://accounts.google.com.example' })).toEqual(refusedFor(REFUSALS.issuer));
+    expect(await handed({}, FOR_EITHER, NONCE, stranger)).toEqual(refusedFor(REFUSALS.signature));
+    expect(
+      await new IdTokenVerifier().checkHanded(
+        atGoogle,
+        FOR_EITHER,
+        await stranger.sign(googleAnswer({ aud: APP, nonce: NONCE }), { as: 'google-1' }),
+        NONCE
+      )
+    ).toEqual(refusedFor(REFUSALS.signature));
+    expect(
+      await new IdTokenVerifier().checkHanded(
+        atMicrosoft,
+        FOR_EITHER,
+        await forAnotherAlgorithm.sign(microsoftAnswer({ aud: APP, nonce: NONCE })),
+        NONCE
+      )
+    ).toEqual(refusedFor(REFUSALS.signature));
+    expect(
+      (
+        await new IdTokenVerifier().checkHanded(
+          atMicrosoft,
+          FOR_EITHER,
+          await forEveryTenant.sign(microsoftAnswer({ aud: APP, nonce: NONCE })),
+          NONCE
+        )
+      ).verified
+    ).toBe(true);
+
+    // The company's keys are read at an address that may be called, and nowhere else.
+    const elsewhere = new GoogleSignInProvider().at({ ...google.endpoints, keys: 'http://google.test/keys' });
+    expect(
+      await new IdTokenVerifier().checkHanded(elsewhere, FOR_EITHER, await googleKey.sign(googleAnswer()), NONCE)
+    ).toEqual(refusedFor(REFUSALS.address));
+
+    // Nothing was exchanged: the company was asked for its keys, and for nothing else.
+    expect(exchangesSince(google, asked)).toEqual([]);
+    expect(google.asked.slice(asked).filter((request) => request.address !== google.endpoints.keys)).toEqual([]);
   });
 
   it('Google proves an email only at gmail.com or for an account of an organization it hosts, and only where it says it verified the address', async () => {
@@ -444,7 +590,7 @@ describe('signing in with a company: its description and the check of its signed
 
   it("the address a description builds for a try asks for a code alone, carries the try's values and the challenge of its verifier, asks every company for its account chooser, and asks a posted form only of a company that answers by one", () => {
     const attempt = {
-      clientId: CLIENT.id,
+      clientId: CLIENT.clientId,
       returnAddress: RETURNED.returnAddress,
       carriedValue: 'the-value-the-company-carries-back',
       nonce: RETURNED.nonce,
@@ -464,7 +610,7 @@ describe('signing in with a company: its description and the check of its signed
     };
     const everyCompanyIsAsked = {
       response_type: 'code',
-      client_id: CLIENT.id,
+      client_id: CLIENT.clientId,
       redirect_uri: RETURNED.returnAddress,
       scope: 'openid email profile',
       state: attempt.carriedValue,
@@ -512,8 +658,8 @@ describe('signing in with a company: its description and the check of its signed
           code: RETURNED.code,
           code_verifier: RETURNED.codeVerifier,
           redirect_uri: RETURNED.returnAddress,
-          client_id: CLIENT.id,
-          client_secret: CLIENT.secret,
+          client_id: CLIENT.clientId,
+          client_secret: CLIENT.clientSecret,
         },
       },
     ]);
@@ -606,6 +752,309 @@ describe('signing in with a company: its description and the check of its signed
 
     // Once it loads again, the same answer verifies.
     expect((await fromGoogle()).verified).toBe(true);
+  });
+
+  it('Apple names a person by its sub, whatever email it shares, issues its answers under its one issuer, and asks for its answer to a try as a posted form', async () => {
+    // The person's key is the sub, the same whatever address the answer shares; an answer that names nobody proves nothing.
+    expect(proven(await fromApple({ sub: 'one-person' })).personKey).toBe('one-person');
+    expect(proven(await fromApple({ sub: 'one-person', email: 'another@field.example' })).personKey).toBe('one-person');
+    expect(proven(await fromApple({ sub: 'one-person', email: undefined })).personKey).toBe('one-person');
+    expect(await fromApple({ sub: undefined })).toEqual(refusedFor(REFUSALS.person));
+    expect(await fromApple({ sub: 'x'.repeat(256) })).toEqual(refusedFor(REFUSALS.person));
+
+    // Its one issuer: no other spelling of it, and no other company's.
+    expect((await fromApple()).verified).toBe(true);
+    const others = [
+      'appleid.apple.com',
+      'https://appleid.apple.com/',
+      'https://appleid.apple.com.example',
+      'https://accounts.google.com',
+      undefined,
+    ];
+    for (const iss of others) {
+      expect([iss, await fromApple({ iss })]).toEqual([iss, refusedFor(REFUSALS.issuer)]);
+    }
+    expect(atApple.isIssuer('https://appleid.apple.com')).toBe(true);
+    expect(atApple.isIssuer('appleid.apple.com')).toBe(false);
+    expect(atApple.isIssuer('https://accounts.google.com')).toBe(false);
+    expect(atGoogle.isIssuer('https://appleid.apple.com')).toBe(false);
+
+    // Its answer to a try comes back as a posted form: the address asks for that form.
+    const address = atApple.authorizationAddress({
+      clientId: CLIENT.clientId,
+      returnAddress: RETURNED.returnAddress,
+      carriedValue: 'the-value-the-company-carries-back',
+      nonce: RETURNED.nonce,
+      codeVerifier: RETURNED.codeVerifier,
+    });
+    expect(new URL(address).searchParams.get('response_mode')).toBe('form_post');
+  });
+
+  it('Apple proves an email only where its answer says it verified the address, as the value true or the exact text true, at a relay address as at any other', async () => {
+    const RELAY = 'a1b2c3d4e5@privaterelay.appleid.com';
+    // Each row: what the answer says, and whether its email is proven. An answer says it verified
+    // the address (`email_verified` true) unless the row says otherwise.
+    const rows: [string, Claims, boolean][] = [
+      ['verified, as the value true', { email_verified: true }, true],
+      ['verified, as the exact text true', { email_verified: 'true' }, true],
+      ['a relay address, verified', { email: RELAY, email_verified: 'true', is_private_email: 'true' }, true],
+      ['a relay address, verified, with no word that it is one', { email: RELAY, email_verified: true }, true],
+      ['not verified, as the value false', { email_verified: false }, false],
+      ['not verified, as the text false', { email_verified: 'false' }, false],
+      ['no word on it', { email_verified: undefined }, false],
+      ['in other words than true', { email_verified: 'True' }, false],
+      ['the value 1', { email_verified: 1 }, false],
+      ['a relay address, not verified', { email: RELAY, email_verified: false, is_private_email: true }, false],
+      [
+        'a relay address with no word on it',
+        { email: RELAY, email_verified: undefined, is_private_email: 'true' },
+        false,
+      ],
+      [
+        'no word on it, and the words of other companies',
+        { email_verified: undefined, xms_edov: true, acct: 0, hd: 'field.example' },
+        false,
+      ],
+    ];
+    const read: Record<string, boolean> = {};
+    const ruled: Record<string, boolean> = {};
+    for (const [row, claims, isProven] of rows) {
+      read[row] = proven(await fromApple(claims)).emailProven;
+      ruled[row] = isProven;
+    }
+
+    expect(read).toEqual(ruled);
+
+    // The email is handed on as the signed answer shared it, and an answer that shares none proves none.
+    const SUB = '001234.0a1b2c3d4e5f60718293a4b5c6d7e8f9.0612';
+    expect(proven(await fromApple({ email: 'Nora@Field.Example' }))).toEqual({
+      personKey: SUB,
+      email: 'Nora@Field.Example',
+      emailProven: true,
+    });
+    expect(proven(await fromApple({ email: undefined }))).toEqual({ personKey: SUB, emailProven: false });
+  });
+
+  it("the address Apple's description builds for a try asks what Apple's own page names and nothing more: a code alone, this site's client, the return address, the name and the email, the try's two values and the answer as a posted form", () => {
+    const attempt = {
+      clientId: CLIENT.clientId,
+      returnAddress: RETURNED.returnAddress,
+      carriedValue: 'the-value-the-company-carries-back',
+      nonce: RETURNED.nonce,
+      codeVerifier: RETURNED.codeVerifier,
+    };
+    const asked = (provider: SignInProvider) => {
+      const address = new URL(provider.authorizationAddress(attempt));
+      const parameters: Record<string, string> = {};
+      address.searchParams.forEach((value, name) => (parameters[name] = value));
+      return { at: `${address.origin}${address.pathname}`, parameters, whole: address.href };
+    };
+
+    for (const provider of [new AppleSignInProvider(), atApple]) {
+      const built = asked(provider);
+
+      expect(built.at).toBe(provider.endpoints.authorization);
+      expect(built.parameters).toEqual({
+        response_type: 'code',
+        client_id: CLIENT.clientId,
+        redirect_uri: RETURNED.returnAddress,
+        scope: 'name email',
+        state: attempt.carriedValue,
+        nonce: attempt.nonce,
+        response_mode: 'form_post',
+      });
+      // The two things asked for are written as Apple's page writes them: one space, percent-encoded.
+      expect(built.whole).toContain('scope=name%20email');
+      expect(built.whole).not.toContain('+');
+      expect(built.whole).not.toContain(attempt.codeVerifier);
+    }
+    // Every address of Apple's own description is one the exchange may call.
+    expect(Object.values(new AppleSignInProvider().endpoints).every((address) => address.startsWith('https://'))).toBe(
+      true
+    );
+  });
+
+  it("the address a description builds for a try that is to confirm an act asks each company in that company's own way, in the place of the ask for its account chooser, and changes nothing else of the address: Microsoft for a fresh sign-in, Google for its account chooser, and Apple for nothing", () => {
+    const attempt = {
+      clientId: CLIENT.clientId,
+      returnAddress: RETURNED.returnAddress,
+      carriedValue: 'the-value-the-company-carries-back',
+      nonce: RETURNED.nonce,
+      codeVerifier: RETURNED.codeVerifier,
+    };
+    /** What the address a description builds asks, by name, and what it asks in the chooser's place (`prompt`), apart. */
+    const asked = (provider: SignInProvider, toConfirmAnAct: boolean) => {
+      const address = new URL(
+        provider.authorizationAddress(toConfirmAnAct ? { ...attempt, confirmsAnAct: true } : attempt)
+      );
+      const everythingElse: Record<string, string> = {};
+      address.searchParams.forEach((value, name) => {
+        if (name !== 'prompt') {
+          everythingElse[name] = value;
+        }
+      });
+      return { prompt: address.searchParams.get('prompt') ?? undefined, everythingElse };
+    };
+    // Each row: a description, what its address asks of a try that logs a person in, and what it
+    // asks of a try that is to confirm an act. A description at addresses a product handed asks as
+    // the company's own does.
+    const rows: [SignInProvider, string | undefined, string | undefined][] = [
+      [new GoogleSignInProvider(), 'select_account', 'select_account'],
+      [atGoogle, 'select_account', 'select_account'],
+      [new MicrosoftSignInProvider(), 'select_account', 'login'],
+      [atMicrosoft, 'select_account', 'login'],
+      [new AppleSignInProvider(), undefined, undefined],
+      [atApple, undefined, undefined],
+    ];
+
+    for (const [provider, toLogIn, toConfirm] of rows) {
+      const where = `${provider.key} at ${provider.endpoints.authorization}`;
+      const logsIn = asked(provider, false);
+      const confirms = asked(provider, true);
+
+      expect([where, logsIn.prompt, confirms.prompt]).toEqual([where, toLogIn, toConfirm]);
+      expect([where, confirms.everythingElse]).toEqual([where, logsIn.everythingElse]);
+    }
+  });
+
+  it("a client that holds a signing key posts a secret signed for that one exchange, which verifies under the public half of its key and names the key, the signer, the company's audience and the client; a client that holds the secret its company gave it posts that secret as it is, at every company; and a key that cannot be read, or a signing key at a company that takes no signed secret, is refused for one reason with nothing asked of the company", async () => {
+    const AUDIENCE = 'https://appleid.apple.com';
+    const signedAnswer = async () => await appleKey.sign(appleAnswer());
+    const { signingKey } = SIGNING_CLIENT;
+
+    // One POST to the token address: the code, the return address, this site's client and a secret
+    // made for this exchange. No code verifier: the address this company is asked at carries no challenge.
+    let from = apple.asked.length;
+    expect((await exchanged(apple, atApple, await signedAnswer(), RETURNED, SIGNING_CLIENT)).verified).toBe(true);
+    const [posted, ...more] = exchangesSince(apple, from);
+    expect(more).toEqual([]);
+    const { client_secret: secret, ...rest } = posted;
+    expect(rest).toEqual({
+      grant_type: 'authorization_code',
+      code: RETURNED.code,
+      redirect_uri: RETURNED.returnAddress,
+      client_id: SIGNING_CLIENT.clientId,
+    });
+
+    // The secret verifies under the public half of the client's key, with ES256, and names the
+    // key, the signer, the company's audience and the client. It lives five minutes from now.
+    const read = await jwtVerify(secret, signingPublicHalf, {
+      algorithms: ['ES256'],
+      issuer: signingKey.signerId,
+      subject: SIGNING_CLIENT.clientId,
+      audience: AUDIENCE,
+      requiredClaims: ['iat', 'exp'],
+    });
+    expect(read.protectedHeader).toEqual({ alg: 'ES256', kid: signingKey.keyId });
+    expect(read.payload).toEqual({
+      iss: signingKey.signerId,
+      sub: SIGNING_CLIENT.clientId,
+      aud: AUDIENCE,
+      iat: expect.any(Number),
+      exp: Number(read.payload.iat) + 300,
+    });
+    expect(Math.abs(Number(read.payload.iat) - now())).toBeLessThanOrEqual(5);
+    // The key itself rides nowhere in what is posted.
+    const keyLines = signingKey.key.split('\n').filter((line) => line.length > 0 && !line.startsWith('-----'));
+    expect(keyLines.length).toBeGreaterThan(0);
+    expect(keyLines.some((line) => JSON.stringify(posted).includes(line))).toBe(false);
+
+    // The next exchange posts a secret of its own.
+    from = apple.asked.length;
+    expect((await exchanged(apple, atApple, await signedAnswer(), RETURNED, SIGNING_CLIENT)).verified).toBe(true);
+    const [next] = exchangesSince(apple, from);
+    expect(next.client_secret).not.toBe(secret);
+    await expect(jwtVerify(next.client_secret, signingPublicHalf, { algorithms: ['ES256'] })).resolves.toBeDefined();
+
+    // A client that holds the secret its company gave it posts that secret as it is: at a company
+    // that takes no other, and at one that takes a signed secret too, as a development provider
+    // that answers in a company's place is handed one.
+    from = google.asked.length;
+    expect((await fromGoogle()).verified).toBe(true);
+    expect(exchangesSince(google, from).map((form) => form.client_secret)).toEqual([CLIENT.clientSecret]);
+    from = apple.asked.length;
+    expect((await exchanged(apple, atApple, await signedAnswer(), RETURNED, CLIENT)).verified).toBe(true);
+    expect(exchangesSince(apple, from)).toEqual([{ ...rest, client_secret: CLIENT.clientSecret }]);
+
+    // Refused for one reason of the closed list, with nothing asked of the company: a key that is
+    // no key, a key of another kind, a part of the key's facts that is not a text, and a signing
+    // key at a company that takes no signed secret.
+    const anotherKindOfKey = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({
+      type: 'pkcs8',
+      format: 'pem',
+    }) as string;
+    const unable: [string, PlayedCompany, SignInProvider, SignInProviderClient][] = [
+      ['a text that is no key', apple, atApple, { ...SIGNING_CLIENT, signingKey: { ...signingKey, key: 'not a key' } }],
+      [
+        'a key of another kind',
+        apple,
+        atApple,
+        { ...SIGNING_CLIENT, signingKey: { ...signingKey, key: anotherKindOfKey } },
+      ],
+      ['no id of the key', apple, atApple, { ...SIGNING_CLIENT, signingKey: { ...signingKey, keyId: '' } }],
+      ['no id of the signer', apple, atApple, { ...SIGNING_CLIENT, signingKey: { ...signingKey, signerId: '' } }],
+      ['a signing key, where the company takes no signed secret', google, atGoogle, SIGNING_CLIENT],
+    ];
+    for (const [row, company, provider, client] of unable) {
+      const asked = company.asked.length;
+      const verdict = await exchanged(company, provider, await signedAnswer(), RETURNED, client);
+
+      expect([row, verdict, company.asked.length - asked]).toEqual([row, refusedFor(REFUSALS.secret), 0]);
+    }
+  });
+
+  it('a company is asked to take its tokens back only at the address its description names for that: a description that names none is asked nowhere, and so is the description of a company that names one, at addresses a product handed with no fourth among them; at addresses handed with a fourth, that fourth is asked once', async () => {
+    /**
+     * An exchange after which the company may be told, and then the telling: what the telling
+     * came to, and every address of the company that was asked but for its keys, in order.
+     */
+    const told = async (
+      company: PlayedCompany,
+      provider: SignInProvider,
+      signedAnswer: string,
+      client: SignInProviderClient = CLIENT
+    ) => {
+      const from = company.asked.length;
+      company.hands({
+        id_token: signedAnswer,
+        access_token: 'the-access-token-of-this-exchange',
+        refresh_token: 'a-refresh-token-of-this-exchange',
+      });
+      const importer = new IdTokenVerifier();
+      expect((await importer.exchange(provider, client, { ...RETURNED, mayTakeTokensBack: true })).verified).toBe(true);
+      const cameTo = await importer.takeTokensBack(provider, client);
+      const asked = company.asked.slice(from).filter((request) => request.address !== company.endpoints.keys);
+      return { cameTo, asked: asked.map((request) => request.address) };
+    };
+
+    // A description that names no such address: the exchange is all the company is asked.
+    const atACompanyThatNamesNone = await told(google, atGoogle, await googleKey.sign(googleAnswer()));
+    expect([atACompanyThatNamesNone.cameTo, atACompanyThatNamesNone.asked]).toEqual([
+      undefined,
+      [google.endpoints.token],
+    ]);
+
+    // The description of a company that names one, at three handed addresses: it names none there.
+    const atThreeHanded = await told(apple, atApple, await appleKey.sign(appleAnswer()), SIGNING_CLIENT);
+    expect([atThreeHanded.cameTo, atThreeHanded.asked]).toEqual([undefined, [apple.endpoints.token]]);
+
+    // At four handed addresses, the fourth is asked once, after the exchange.
+    const withAFourth = new PlayedCompany({
+      authorization: 'https://four.test/authorize',
+      token: 'https://four.test/token',
+      keys: 'https://four.test/keys',
+      revocation: 'https://four.test/revoke',
+    });
+    const itsKey = await withAFourth.publishes('four-1', 'RS256', { alg: 'RS256' });
+    const atFourHanded = await told(
+      withAFourth,
+      new AppleSignInProvider().at(withAFourth.endpoints),
+      await itsKey.sign(appleAnswer())
+    );
+    expect([atFourHanded.cameTo, atFourHanded.asked]).toEqual([
+      undefined,
+      [withAFourth.endpoints.token, withAFourth.endpoints.revocation],
+    ]);
   });
 });
 
