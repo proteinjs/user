@@ -1423,7 +1423,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         expect(container.querySelector('form')).toBeNull();
       });
 
-      it('what a return ended on stands in the place above the fields with the form and every row under it: where a log-in can follow, a line that names the company, with the email address the company shared where the door carried one, which stays through a log-in that is refused and goes when the person begins another try at a company; at any other ending that ending’s own sentence, in the product’s words where it handed them, which goes at the next try; and nothing where the person declined. A log-in made while the line stands says so to its door, by the form’s button or by the passkey row, and no other request does', async () => {
+      it('what a return ended on stands in the place above the fields with the form and every row under it: where a log-in can follow, a line that names the company, with the email address the company shared where the door carried one, which stays through a log-in that is refused and goes when the person begins another try at a company; at any other ending that ending’s own sentence, in the product’s words where it handed them, which goes at the next try; and nothing where the person declined. A log-in made while the line stands says so to its door, by the form’s button or by the passkey row, and no other request does. And a return whose mark says the sign-in had lapsed asks the door nothing: the library’s one sentence for it stands there, and the mark is off the address', async () => {
         const THE_PRODUCTS = (ending: string, company?: string) =>
           ending === 'no-email'
             ? `The product’s own sentence for a company that shared no address: ${company}.`
@@ -1554,6 +1554,34 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         expect(page()).toMatchObject({ fields: ['email', 'password'], seat: null, line: null });
         expect(rows()).toEqual(['google', 'microsoft', 'passkey']);
         expect(waiting()).toEqual([false, false, false, false]);
+
+        // A RETURN WHOSE MARK SAYS THE SIGN-IN HAD LAPSED: the page, loaded at its own address with that mark,
+        // asks the door nothing. The place above the fields says the library's one sentence for it, which is
+        // not what a try that did not finish says, with the form and every row under it. The product that
+        // words endings here was asked for none, and the address the browser holds has lost the mark and
+        // kept its query and its fragment.
+        const tookTooLong = new SignInEndings().lapsed();
+        expect(tookTooLong).not.toBe(DID_NOT_FINISH);
+        await aFreshPage();
+        const wordsEndings = jest.fn(THE_PRODUCTS);
+        companiesAreOn({ passkeys: true, endingSentence: wordsEndings });
+        const askedAfterItLapsed = door({ body: {} });
+        await renderPage(
+          loginPage.component,
+          `/login?from=a-mail&provider-return=lapsed#${ReturnTo.PARAM}=${encodeURIComponent(RETURN_TO)}`
+        );
+        await settle();
+        expect(askedAfterItLapsed).toEqual([]);
+        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: tookTooLong, line: null });
+        const itsPlace = container.querySelector('[role="status"]')!;
+        expect(
+          [field('Email'), logInButton(), companysRow('google')!, companysRow('microsoft')!, row()!].map(
+            (element) => (itsPlace.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+          )
+        ).toEqual([true, true, true, true, true]);
+        expect(waiting()).toEqual([false, false, false, false]);
+        expect(wordsEndings).not.toHaveBeenCalled();
+        expect(theAddress()).toBe(LOG_IN);
       });
 
       it('a finish the door does not answer shows the form with every row and what a try that did not finish says; so does an answer that is no JSON; and the limit in front of the door shows the throttle’s words', async () => {
@@ -1608,7 +1636,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         ]);
       });
 
-      it('a company’s row that a product’s own page draws for a signed-in person, with an act to confirm: it stands only where the product handed the company’s mark; its tap asks the door with the company’s key, the address of the page and the act, the row waits meanwhile, and the browser goes to the address the door answered; a page the browser brings back as it stood has the row free again; a start that ends on the page hands the page that drew the row its one sentence, and the row is free; and what the browser came back with is read by the same class, with the mark off the address before the door is asked: the confirmation the door answered, and a return as another account of the company as a sentence of its own that names the company', async () => {
+      it('a company’s row that a product’s own page draws for a signed-in person, with an act to confirm: it stands only where the product handed the company’s mark; its tap asks the door with the company’s key, the address of the page and the act, the row waits meanwhile, and the browser goes to the address the door answered; a page the browser brings back as it stood has the row free again; a start that ends on the page hands the page that drew the row its one sentence, and the row is free; and what the browser came back with is read by the same class, with the mark off the address before the door is asked: the confirmation the door answered, and a return as another account of the company as a sentence of its own that names the company; and a return whose mark says the sign-in had lapsed is read with the door asked nothing, only where every mark on the address carries exactly that value', async () => {
         const THE_STEP = '/account?section=delete';
         const BACK_AT_THE_STEP = '/account?section=delete&provider-return';
         const came: unknown[] = [];
@@ -1673,6 +1701,40 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         const itsSentence = (asAnotherAccount as { sentence: string }).sentence;
         expect(itsSentence).toContain(SIGN_IN_PROVIDER_NAMES.apple);
         expect(itsSentence).not.toBe(DID_NOT_FINISH);
+
+        // A RETURN WHOSE MARK SAYS THE SIGN-IN HAD LAPSED is read by the same class, with the door asked
+        // nothing: the library's one sentence for it, and the mark off the address, whose query and fragment
+        // stay as they were. A second read finds no mark and says nothing.
+        const STEP_AND_FRAGMENT = '/account?section=delete#the-step';
+        const tookTooLong = new SignInEndings().lapsed();
+        const afterItLapsed = door({ body: { ending: 'did-not-finish' } });
+        window.history.replaceState({}, '', '/account?section=delete&provider-return=lapsed#the-step');
+        expect(await new ProviderSignInAttempt().finish()).toEqual({ status: 'ended', sentence: tookTooLong });
+        expect(theAddress()).toBe(STEP_AND_FRAGMENT);
+        expect(await new ProviderSignInAttempt().finish()).toEqual({ status: 'ended' });
+        expect(afterItLapsed).toEqual([]);
+
+        // The mark says so by that one value alone, and only where every mark on the address says so. With
+        // an empty value or any other it is the plain mark; and so it is where a plain mark stands beside
+        // the value, before it or after it. For each the door is asked once, with every mark off the address.
+        const plainMarks = [
+          'provider-return=',
+          'provider-return=another-value',
+          'provider-return=lapsed-and-more',
+          'provider-return=lapsed&provider-return',
+          'provider-return&provider-return=lapsed',
+        ];
+        for (const marks of plainMarks) {
+          const asked = door({ body: { ending: 'did-not-finish' } });
+          window.history.replaceState({}, '', `/account?section=delete&${marks}#the-step`);
+          expect([marks, await new ProviderSignInAttempt().finish()]).toEqual([
+            marks,
+            { status: 'ended', sentence: DID_NOT_FINISH },
+          ]);
+          expect(asked.map((request) => [request.path, request.body, request.from])).toEqual([
+            [routes.providerSignIn.path, {}, STEP_AND_FRAGMENT],
+          ]);
+        }
       });
 
       it('a company’s row that its page hands the address its sign-in returns to begins its try with that address, and writes nothing into the address the browser holds; a row handed none begins with the address of the page', async () => {
@@ -1783,7 +1845,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         ]);
       });
 
-      it('a page a company sent the browser back to, where the try began on the sign-up page: it asks the door once and draws no heading and none of its form until the door has answered; an open session loads Home anew, replacing the page; an ending that asks for no log-in says its sentence above the fields, with the form and every row under it; and what asks for a log-in is said on the log-in page, which takes the page’s place: the line of what was kept, at which a log-in says so to its door, and the sentence of an account that logs in the way it usually does, at which a log-in says nothing of it', async () => {
+      it('a page a company sent the browser back to, where the try began on the sign-up page: it asks the door once and draws no heading and none of its form until the door has answered; an open session loads Home anew, replacing the page; an ending that asks for no log-in says its sentence above the fields, with the form and every row under it; and what asks for a log-in is said on the log-in page, which takes the page’s place: the line of what was kept, at which a log-in says so to its door, and the sentence of an account that logs in the way it usually does, at which a log-in says nothing of it; and a return whose mark says the sign-in had lapsed says the library’s one sentence for it above the form that makes an account, with the door asked nothing', async () => {
         companiesAreOn();
         const BACK_AT_SIGN_UP = '/signup?provider-return';
         /** Whether the form that makes an account stands: its password is a new one. */
@@ -1794,16 +1856,19 @@ describe('signing in with a passkey step: the page changes in place, and lands i
           cameToLogIn = useNavigationType();
           return null;
         };
-        /** Sign up as a company's return finds it, on a page of its own, in a router that holds Log in too. */
-        async function backAtSignUp() {
+        /**
+         * Sign up as a company's return finds it, on a page of its own, in a router that holds Log in too:
+         * at the address the door's plain mark stands in, unless the case hands another.
+         */
+        async function backAtSignUp(address: string = BACK_AT_SIGN_UP) {
           await aFreshPage();
           cameToLogIn = undefined;
-          window.history.replaceState({}, '', BACK_AT_SIGN_UP);
+          window.history.replaceState({}, '', address);
           const Signup = signupPage.component;
           const Login = loginPage.component;
           await act(async () => {
             root.render(
-              <MemoryRouter initialEntries={[BACK_AT_SIGN_UP]}>
+              <MemoryRouter initialEntries={[address]}>
                 <Routes>
                   <Route path={`/${uiRoutes.auth.signup}`} element={<Signup urlParams={{}} />} />
                   <Route
@@ -1921,6 +1986,18 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         expect(page().seat).not.toBe(DID_NOT_FINISH);
         await logIn();
         expect(logIns(asked)).toEqual([[routes.login.path, false]]);
+
+        // BACK AT SIGN UP WITH THE MARK SAYING THE SIGN-IN HAD LAPSED: the door is asked nothing, and the
+        // form that makes an account stands with the library's one sentence for it above its fields. The
+        // page is not left.
+        asked = door({ body: {} });
+        await backAtSignUp('/signup?provider-return=lapsed');
+        expect(asked).toEqual([]);
+        expect(page().seat).toBe(new SignInEndings().lapsed());
+        expect([signUpsForm(), cameToLogIn]).toEqual([true, undefined]);
+        const itsPlace = container.querySelector('[role="status"]')!;
+        expect(itsPlace.compareDocumentPosition(field('Email')) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+        expect(rows()).toEqual(['google', 'microsoft']);
       });
 
       /**

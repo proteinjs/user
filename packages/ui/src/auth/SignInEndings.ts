@@ -25,7 +25,9 @@ type OwnSentence = string | ((company: string) => string);
  * The line a page says where a log-in can follow a sign-in with a company is here too
  * (`keptForLogIn`): at those endings it stands where the ending's sentence would. And so is the one
  * line of the question a page asks where no account uses a company's sign-in and one may be made:
- * it is that ending's sentence, and it stands under the question's title.
+ * it is that ending's sentence, and it stands under the question's title. And so is the one
+ * sentence of a return whose sign-in had lapsed with no answer taken (`lapsed`): it is no ending's,
+ * it is the same on every page, and the product is not asked for it.
  */
 export class SignInEndings {
   /** The name of a try that is over without an answer to check, as the doors spell it. */
@@ -73,6 +75,12 @@ export class SignInEndings {
     ],
   ]);
 
+  /**
+   * The library's one sentence for a return whose sign-in had lapsed with no answer taken: one fixed
+   * sentence for every page and every product, which names nobody and nothing.
+   */
+  private static readonly LAPSED = 'That took too long. Try again.';
+
   constructor(private readonly product: AuthPageProduct | undefined = AuthPageProducts.registered()) {}
 
   /**
@@ -97,6 +105,15 @@ export class SignInEndings {
     const company = SIGN_IN_PROVIDER_NAMES[provider];
     const account = sharedEmail ? `the ${company} account ${sharedEmail}` : company;
     return `To log in with ${account}, first log in with your email and password. You only need to do this once.`;
+  }
+
+  /**
+   * THE SENTENCE OF A RETURN WHOSE SIGN-IN HAD LAPSED: what a page says where a company sent the
+   * browser back after the sign-in had lapsed with no answer taken. The library's own sentence, the
+   * same on every page and for every product: the product is not asked for it.
+   */
+  lapsed(): string {
+    return SignInEndings.LAPSED;
   }
 
   /** The product's sentence for an ending, when it handed one that says something. */

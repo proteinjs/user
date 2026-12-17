@@ -51,7 +51,10 @@ export const routes: { [name: string]: { path: string; method: 'get' | 'post' | 
    * GET at the same path (`providerCallbackByQuery`) for one that answers in the address. It opens
    * no session and answers with no page of its own: the browser is sent on, to the page the
    * sign-in began on with `PROVIDER_RETURN_MARK` in its query, or to the log-in page; or, for a
-   * sign-in that began inside the product's own app, to `providerAppReturn`.
+   * sign-in that began inside the product's own app, to `providerAppReturn`. Where the sign-in had
+   * lapsed with no answer taken, the mark carries the one value `PROVIDER_RETURN_LAPSED`: there is
+   * then nothing to finish, and the page takes the mark off its address, asks nothing and says one
+   * sentence.
    */
   providerCallback: { path: '/user/provider-callback', method: 'post' },
   /** `providerCallback`, for a company that answers in the address: the same path, by GET. */
@@ -97,12 +100,21 @@ export const routes: { [name: string]: { path: string; method: 'get' | 'post' | 
 export type VerifyEmailState = 'confirmed' | 'logInFirst' | 'expired' | 'invalid';
 
 /**
- * The mark of a return from a company: one key of the query, with no value, that
- * `routes.providerCallback` adds to the address of the page it sends a browser back to. It tells
- * that page there is a sign-in to finish (`routes.providerSignIn`, the empty body), and holds
- * nothing. The page takes it off its address before it finishes.
+ * The mark of a return from a company: one key of the query that `routes.providerCallback` adds to
+ * the address of the page it sends a browser back to. The key stands with no value, or with the
+ * one value below (`PROVIDER_RETURN_LAPSED`). With no value it tells that page there is a sign-in
+ * to finish (`routes.providerSignIn`, the empty body), and holds nothing. The page takes it off its
+ * address before it finishes.
  */
 export const PROVIDER_RETURN_MARK = 'provider-return';
+
+/**
+ * The one value the mark of a return may carry. `routes.providerCallback` writes the mark with this
+ * value where the sign-in the browser came back from had lapsed with no answer taken. There is then
+ * nothing to finish: the page takes the mark off its address, asks nothing and says one sentence.
+ * The value is a constant and proves nothing.
+ */
+export const PROVIDER_RETURN_LAPSED = 'lapsed';
 
 /**
  * The one member of the address a sign-in returns to the product's own app by

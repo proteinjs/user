@@ -7,6 +7,7 @@ import { Route, Session } from '@proteinjs/server-api';
 import {
   KEPT_FOR_LOG_IN_SHOWN_HEADER,
   PROVIDER_APP_RETURN_MEMBER,
+  PROVIDER_RETURN_LAPSED,
   PROVIDER_RETURN_MARK,
   User,
   UserAuth,
@@ -106,7 +107,9 @@ const testEnv = new UserServerTestEnvironment();
  * suite at addresses of its own (`PlayedSignInCompany`), so the library's own description and its
  * real check of a signed answer run and no socket is opened. Read by what each request answers,
  * the cookies it sets and clears, the rows it writes, takes and claims, the ties as they stand,
- * and whether a session was bound.
+ * and whether a session was bound. An answer that comes after its try lapsed with none taken is
+ * read in five of those cases, where the try's kind is at hand: the browser is sent back to the
+ * page that try began on, or to the log-in page, and the row stands as it stood.
  *
  * And, at the same routes, a sign-in that makes an account (seven cases of that describe): made at
  * once for a try that began on the sign-up page, asked first on the log-in page and made by the
@@ -2469,7 +2472,7 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
     expect(await claimed(unanswered)).toBe(false);
   });
 
-  it('a try lasts ten minutes at most and names no account, read at its edge: a second before ten minutes it is still answered, and a second past it is refused; the passkey’s pairs never answer it, and it never answers theirs', async () => {
+  it('a try lasts ten minutes at most and names no account, read at its edge: a second before ten minutes it is still answered, and a second past it is refused; a try that lapsed with no answer taken is read by the value the company carries back as the landing its row holds, which leaves the row as it stood, and a try in time and a try that had its answer are read as nothing; the passkey’s pairs never answer it, and it never answers theirs', async () => {
     const tries = new AuthChallenges();
 
     // Only the clock is held still, so the edge is read to the second; every timer runs as it does.
@@ -2494,6 +2497,23 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
       jest.setSystemTime(start + 601_000);
       expect(await tries.answerProviderTry(late.carried)).toBeUndefined();
       expect(await tries.claimProviderTry(answered!.second, early.token)).toBeUndefined();
+
+      // A try that lapsed with no answer taken is read by the value the company carries back, as
+      // the landing its row holds, and the read leaves the row as it stood.
+      const asLapsed = await late.row();
+      expect(await tries.landingOfLapsedTry(late.carried)).toBe('/login');
+      expect(await late.row()).toEqual(asLapsed);
+      // A try still inside its time is read as nothing.
+      const inTime = await beginTry(tries, '/login?from=a-try-in-time');
+      expect(await tries.landingOfLapsedTry(inTime.carried)).toBeUndefined();
+      // And so is a row of the other kind that the value handed does find: the try answered above,
+      // which is past its time, unclaimed and still holds its landing, read by its second value.
+      const asAnswered = await early.row();
+      expect(asAnswered.kind).not.toBe(asLapsed.kind);
+      expect(asAnswered.consumedAt ?? null).toBeNull();
+      expect(asAnswered.expiresAt.valueOf()).toBeLessThan(Date.now());
+      expect(asAnswered.payload).toMatchObject({ landing: '/login' });
+      expect(await tries.landingOfLapsedTry(answered!.second)).toBeUndefined();
     } finally {
       jest.useRealTimers();
     }
@@ -2613,6 +2633,8 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
     const LOG_IN = `/${uiRoutes.auth.login}`;
     /** The log-in page's own address with the mark of a return in its query, and nothing else. */
     const RETURNED = `${LOG_IN}?${PROVIDER_RETURN_MARK}`;
+    /** The mark of a return as it stands in a page's query where it says that the try had lapsed. */
+    const SAYS_LAPSED = `${PROVIDER_RETURN_MARK}=${PROVIDER_RETURN_LAPSED}`;
     const turnCompaniesOn = () => {
       objectCache()[SIGN_IN_METHODS_KEY] = [PlayedSignInCompany.on(google, microsoft)];
     };
@@ -2953,7 +2975,7 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
       });
     });
 
-    it('the callback opens no session: it takes each company’s answer in that company’s own form, hands the browser a second cookie of the first one’s attributes and sends it on by a 303 with no body to the page the try began on, with the mark added to that page’s query and nothing else of it changed; an answer in the other form, one that names another issuer beside its code, and one whose code is another company’s are each a try that did not finish, judged by the company the try was begun with; and an answer that finds no open try, or a posted form that does not say it is small and urlencoded, is sent to the log-in page with nothing taken and no cookie set', async () => {
+    it('the callback opens no session: it takes each company’s answer in that company’s own form, hands the browser a second cookie of the first one’s attributes and sends it on by a 303 with no body to the page the try began on, with the mark added to that page’s query and nothing else of it changed; an answer in the other form, one that names another issuer beside its code, and one whose code is another company’s are each a try that did not finish, judged by the company the try was begun with; and an answer that finds no open try, or a posted form that does not say it is small and urlencoded, is sent to the log-in page with nothing taken and no cookie set; and an answer that comes after its try lapsed is sent to the page that try began on with the mark saying so, with nothing taken, no cookie set and the company asked nothing', async () => {
       const nora = await account('door-callback@field.example');
       const claims = (company: PlayedSignInCompany, sub: string) =>
         company.person(sub, { email: nora.email, proven: true });
@@ -3063,6 +3085,44 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
         expect(back.cookies).toEqual([]);
       }
       expect(await triesAsTheyStand()).toEqual(rows);
+
+      // A try that lapsed with no answer taken is read and never taken. Its answer, carried back a
+      // second past the try's time, sends the browser on to the page that try began on, with the
+      // mark saying so added to that page's query before its fragment. No cookie is set or cleared,
+      // each row stands as it stood, with its time, and the company is asked nothing. Only the clock
+      // is held still.
+      jest.useFakeTimers({ now: Date.now(), doNotFake: TIMERS_LEFT_RUNNING });
+      try {
+        const known = (await tryRows()).map((row) => row.id);
+        const theTwo = async () =>
+          (await tryRows()).filter((made) => !known.includes(made.id)).sort((a, b) => a.id.localeCompare(b.id));
+        const onLogIn = await begin('198.20.4.10', google, {}, '/login?from=a-page#returnTo=%2Fdocument');
+        const onSignUp = await begin('198.20.4.11', microsoft, {}, `/${uiRoutes.auth.signup}`);
+        const asBegun = await theTwo();
+        expect(asBegun).toHaveLength(2);
+        jest.setSystemTime(Math.max(...asBegun.map((row) => row.expiresAt.valueOf())) + 1_000);
+        const askedSoFar = exchanges();
+        const backToLogIn = await carryBack(
+          '198.20.4.10',
+          google,
+          await google.sendsBack(onLogIn.address, claims(google, 'door-callback-9')),
+          onLogIn.jar
+        );
+        sentOn(backToLogIn, `/login?from=a-page&${SAYS_LAPSED}#returnTo=%2Fdocument`);
+        expect(backToLogIn.cookies).toEqual([]);
+        const backToSignUp = await carryBack(
+          '198.20.4.11',
+          microsoft,
+          await microsoft.sendsBack(onSignUp.address, claims(microsoft, 'door-callback-10')),
+          onSignUp.jar
+        );
+        sentOn(backToSignUp, `/${uiRoutes.auth.signup}?${SAYS_LAPSED}`);
+        expect(backToSignUp.cookies).toEqual([]);
+        expect(await theTwo()).toEqual(asBegun);
+        expect(exchanges()).toEqual(askedSoFar);
+      } finally {
+        jest.useRealTimers();
+      }
 
       // A posted form that declares no length, one over 16,384 bytes or one that is no number, or
       // that says it is another kind: nothing of it is read, so its try stays open for its answer.
@@ -3385,7 +3445,7 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
       expect(finished.signedInAs).toBe(nora.email);
     });
 
-    it('too many tries from one client are told to wait in the log-in’s own words at the start and at the finish, and the callback then sends the browser to the log-in page with nothing taken: a start, a return and a finish each count, a browser that is already signed in is not counted at the start, a session that opens forgives its finish, and a finish that opened nothing stays counted', async () => {
+    it('too many tries from one client are told to wait in the log-in’s own words at the start and at the finish, and the callback then sends the browser to the log-in page with nothing taken: a start, a return and a finish each count, a browser that is already signed in is not counted at the start, a session that opens forgives its finish, and a finish that opened nothing stays counted; and a return whose try had lapsed, from a client whose window is spent, is sent to the log-in page with nothing read', async () => {
       const nora = await account('door-limit@field.example');
       const blank = () => '';
       const claims = (sub: string) => google.person(sub, { email: nora.email, proven: true });
@@ -3432,6 +3492,29 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
       sentOn(back, RETURNED);
       expect(back.cookies).toEqual([]);
       expect(await triesAsTheyStand()).toEqual(asBegun);
+
+      // A try that lapsed is behind that window too: carried back a second past its time by a
+      // client whose window is spent, it is not read. The browser is sent to the log-in page with
+      // the plain mark and no cookie, and the row stands as it stood, with its time. A client's
+      // window keeps the clock it was made with, held or not, so it is spent after the clock moved.
+      const fifth = () => '198.20.8.5';
+      jest.useFakeTimers({ now: Date.now(), doNotFake: TIMERS_LEFT_RUNNING });
+      try {
+        const known = (await tryRows()).map((row) => row.id);
+        const theRow = async () => (await tryRows()).filter((made) => !known.includes(made.id));
+        const lapsing = await begin(fifth(), google, {}, `/${uiRoutes.auth.signup}`);
+        const lapsed = await google.sendsBack(lapsing.address, claims('door-limit-5'));
+        const itsRow = await theRow();
+        expect(itsRow).toHaveLength(1);
+        jest.setSystemTime(itsRow[0].expiresAt.valueOf() + 1_000);
+        expect((await errors(51, fifth, blank, '')).pop()).toBe(THROTTLED);
+        const lapsedBack = await byQuery(fifth(), lapsed, lapsing.jar);
+        sentOn(lapsedBack, RETURNED);
+        expect(lapsedBack.cookies).toEqual([]);
+        expect(await theRow()).toEqual(itsRow);
+      } finally {
+        jest.useRealTimers();
+      }
 
       // And so is the finish: its cookies are cleared, and its try is left as it was, to lapse.
       const fourth = () => '198.20.8.4';
@@ -4874,7 +4957,7 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
       });
     });
 
-    it('a try that is to confirm an act is finished only by the account that began it, signed in, in the session it was begun in, and inside its five minutes: a finish with nobody signed in, one as another account, one in another session, one that carries only the second of the try’s two cookies, one that comes after the try was finished, and one a second past the five minutes are each a try that did not finish, which hands no confirmation and leaves the try spent; a second before the five minutes the answer is still taken; a session holds one confirmation for an act, so the next one earned in it takes the first one’s place; and a try that logs a person in is finished as one, whatever the body of its finish names', async () => {
+    it('a try that is to confirm an act is finished only by the account that began it, signed in, in the session it was begun in, and inside its five minutes: a finish with nobody signed in, one as another account, one in another session, one that carries only the second of the try’s two cookies, one that comes after the try was finished, and one a second past the five minutes are each a try that did not finish, which hands no confirmation and leaves the try spent; a second before the five minutes the answer is still taken; a session holds one confirmation for an act, so the next one earned in it takes the first one’s place; and a try that logs a person in is finished as one, whatever the body of its finish names; and an answer that comes after a try that is to confirm the deletion lapsed sends the browser back to the page that try began on, with the mark saying so', async () => {
       await whereAppleConfirmsADeletion(async () => {
         const nora = await createAccount('door-bound-nora@field.example');
         const omar = await account('door-bound-omar@field.example');
@@ -4973,6 +5056,26 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
           const pastThem = await finish('198.20.13.6', late.jar);
           expect(pastThem.sent).toEqual({ ending: 'did-not-finish' });
           noSession(pastThem);
+
+          // A try that is to confirm the deletion and lapsed with no answer taken: its answer,
+          // carried back a second past its time by a browser that sends no session, sends the
+          // browser on to the page that try began on, with the mark saying so. No cookie is set or
+          // cleared, and the row stands as it stood, with its time.
+          const lapsing = await beginToConfirm('198.20.13.9', apple);
+          const [lapsingRow, ...others] = (await tryRows()).filter(
+            (made) => made.id !== row.id && !known.includes(made.id)
+          );
+          expect(others).toEqual([]);
+          jest.setSystemTime(lapsingRow.expiresAt.valueOf() + 1_000);
+          nobodySignedIn();
+          const lapsedBack = await byForm(
+            '198.20.13.9',
+            await apple.sendsBack(lapsing.address, apple.person(sub)),
+            lapsing.jar
+          );
+          sentOn(lapsedBack, `${ACT_PAGE}?${SAYS_LAPSED}`);
+          expect(lapsedBack.cookies).toEqual([]);
+          expect(await getDbAsSystem().get(tables.AuthChallenge, { id: lapsingRow.id })).toEqual(lapsingRow);
         } finally {
           jest.useRealTimers();
         }
@@ -5186,7 +5289,7 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
       });
     });
 
-    it('an account that holds no password confirms an add, a removal and the deletion of the account by signing in again with a company it is tied to, where the product says that company confirms here: the one owner lists the company for each of the three acts and for no reset, a try begun for each comes back with a confirmation that the act takes once and that no other act takes, and each company is asked in its own way; where the product does not say so the owner lists no company; and an account that holds a password is listed a company for its deletion alone, as before', async () => {
+    it('an account that holds no password confirms an add, a removal and the deletion of the account by signing in again with a company it is tied to, where the product says that company confirms here: the one owner lists the company for each of the three acts and for no reset, a try begun for each comes back with a confirmation that the act takes once and that no other act takes, and each company is asked in its own way; where the product does not say so the owner lists no company; and an account that holds a password is listed a company for its deletion alone, as before; and an answer that comes after a try that is to confirm an add lapsed sends the browser back to the address that try began on, with the mark saying so', async () => {
       await whereAppleConfirmsADeletion(async () => {
         /** A person's account as a sign-up through a company leaves it: confirmed, with no password. */
         const withNoPassword = async (email: string) =>
@@ -5268,6 +5371,37 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
           const toRemove = await confirmedWith('198.20.16.2', nora, google, 'remove', sub);
           await new Passkeys().remove(passkey.id, { providerConfirmation: toRemove.confirmation });
           expect(await passkeysOf(nora)).toEqual([]);
+
+          // A try that is to confirm an add and lapsed with no answer taken, begun on the act's page
+          // at an address with a query and a fragment of its own: its answer, carried back a second
+          // past its time by a browser that sends no session, sends the browser on to that address,
+          // with the mark saying so added to its query before its fragment. No cookie is set or
+          // cleared, and the row stands as it stood, with its time. Only the clock is held still.
+          jest.useFakeTimers({ now: Date.now(), doNotFake: TIMERS_LEFT_RUNNING });
+          try {
+            const known = (await tryRows()).map((row) => row.id);
+            testEnv.actAs(nora);
+            const lapsing = await beginToConfirm('198.20.16.6', google, {
+              act: 'add',
+              landing: `${ACT_PAGE}?section=profile#the-step`,
+            });
+            const [row, ...others] = (await tryRows()).filter((made) => !known.includes(made.id));
+            expect(others).toEqual([]);
+            expect(row.payload).toMatchObject({ act: 'add', landing: `${ACT_PAGE}?section=profile#the-step` });
+            jest.setSystemTime(row.expiresAt.valueOf() + 1_000);
+            nobodySignedIn();
+            const back = await carryBack(
+              '198.20.16.6',
+              google,
+              await google.sendsBack(lapsing.address, google.person(sub)),
+              lapsing.jar
+            );
+            sentOn(back, `${ACT_PAGE}?section=profile&${SAYS_LAPSED}#the-step`);
+            expect(back.cookies).toEqual([]);
+            expect(await getDbAsSystem().get(tables.AuthChallenge, { id: row.id })).toEqual(row);
+          } finally {
+            jest.useRealTimers();
+          }
 
           // The deletion: the confirmation deletes the account. Google names no address where it
           // takes its tokens back, and is asked at none.
@@ -5980,7 +6114,7 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
       });
     });
 
-    it('a try that returns to the product’s own app and a try that returns to its page are told apart by the row alone, and neither is finished in the other’s way: the value the window was handed opens nothing with another try’s cookie or past the try’s ten minutes, and such a finish has spent the try; a row that returns to its page is never finished by a value in the body, nor a row that returns to an app by its value in a cookie, and each such finish has spent the try; and a finish that carries a value in its body presents that value alone, whatever cookie rides beside it', async () => {
+    it('a try that returns to the product’s own app and a try that returns to its page are told apart by the row alone, and neither is finished in the other’s way: the value the window was handed opens nothing with another try’s cookie or past the try’s ten minutes, and such a finish has spent the try; a row that returns to its page is never finished by a value in the body, nor a row that returns to an app by its value in a cookie, and each such finish has spent the try; and a finish that carries a value in its body presents that value alone, whatever cookie rides beside it; and an answer that comes after a try that returns to the app lapsed sends the window to the log-in page with the plain mark, with nothing read', async () => {
       await whereTheAppIsHanded({}, async () => {
         const nora = await account('door-app-roads@field.example');
         const claims = (sub: string) => google.person(sub, { email: nora.email, proven: true });
@@ -6015,6 +6149,26 @@ describe('a sign-in at a company: the rows it is tied by, the row of a try, and 
           expect((await finishInTheApp('198.20.71.3', early.jar, early.value)).signedInAs).toBe(nora.email);
           jest.setSystemTime(start + 601_000);
           didNotFinish(await finishInTheApp('198.20.71.4', late.jar, late.value));
+
+          // A try that returns to the app and lapsed with no answer taken is not read: its answer,
+          // carried back a second past the try's time by the window the app opened, sends that
+          // window to the log-in page with the plain mark and no cookie, and the row stands as it
+          // stood, with its time.
+          const known = (await tryRows()).map((row) => row.id);
+          const lapsing = await beginInTheApp('198.20.71.8', google);
+          const [row, ...others] = await newTries(known);
+          expect(others).toEqual([]);
+          expect(row.payload).toMatchObject({ returnsToApp: true });
+          jest.setSystemTime(row.expiresAt.valueOf() + 1_000);
+          const lapsedBack = await carryBack(
+            '198.20.71.8',
+            google,
+            await google.sendsBack(lapsing.address, claims('door-app-roads-8')),
+            {}
+          );
+          sentOn(lapsedBack, RETURNED);
+          expect(lapsedBack.cookies).toEqual([]);
+          expect(await newTries(known)).toEqual([row]);
         } finally {
           jest.useRealTimers();
         }
