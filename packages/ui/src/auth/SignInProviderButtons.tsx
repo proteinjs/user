@@ -23,8 +23,9 @@ const WORDS: { or: string; company: Record<SignInProviderKey, string>; passkey: 
 };
 
 /**
- * A company's row is its company's own: a white ground and near-black words, on a light page and on
- * a dark one, whatever theme the other rows follow.
+ * A company's row is its company's own on a light page: a white ground and near-black words. On a
+ * dark page it is the outlined row in the theme's colors, the same as the passkey row under it
+ * (`AuthButton`).
  */
 const COMPANY_COLORS: AuthButtonColors = { ground: '#FFFFFF', ink: '#1F1F1F' };
 
@@ -142,7 +143,7 @@ export function useSignInTries(page: {
 /**
  * ONE COMPANY'S ROW, AS A PART OF ITS OWN: the company's button, and the try its tap begins
  * (`ProviderSignInAttempt.begin`). The button carries the product's mark for the company and the
- * company's own words, in the company's own colors on every page. The words have this one home.
+ * company's own words, in the company's own colors on a light page. The words have this one home.
  *
  * WHAT THE ROW STANDS ON: the product's mark for the company (`AuthPageProduct.signInProviderMark`).
  * Where the product handed none the row draws nothing and keeps no room. The slot under a log-in
@@ -153,7 +154,9 @@ export function useSignInTries(page: {
  * page draws it for a signed-in person, and the company's sign-in is to confirm that act of theirs.
  * A tap asks the door for the company's own page, from the page the browser stands on, and the
  * browser goes there, to the address the door answered: the row keeps its busy mark until the page
- * is left. A try that ended on the page instead is handed to `onCame`, with what its start came to,
+ * is left. Where the page that draws the row names the address its try returns to (`landing`), the
+ * try begins with that address, and with none named it begins with the address the browser stands
+ * on. A try that ended on the page instead is handed to `onCame`, with what its start came to,
  * and the row is free again.
  *
  * WHERE THE PRODUCT'S OWN APP RUNS THE TRY, the browser goes nowhere. The row reads the road once,
@@ -175,6 +178,12 @@ export const SignInProviderRow: React.FC<{
   provider: SignInProviderKey;
   /** The act of the signed-in person that the company's sign-in is to confirm; none for a row that logs a person in. */
   act?: ProviderConfirmedAct;
+  /**
+   * The address the row's try returns to, where the page that draws the row names one: a path of
+   * this site with its query and its fragment. With none said, it is the address the browser
+   * stands on.
+   */
+  landing?: string;
   /** The row's try ended on the page it began on: what its start came to. */
   onCame: (came: Exclude<ProviderSignInStart, { status: 'go' }>) => void;
   /**
@@ -193,11 +202,9 @@ export const SignInProviderRow: React.FC<{
   disabled?: boolean;
   /** The product's mark for the company, where the page that draws the row has read it. */
   mark?: ComponentType;
-  /** Words whose room the row's own words keep (`AuthButton`). */
-  wordsRoom?: string[];
   /** The size of the largest mark of the row's column (`AuthButton`). */
   marksRoom?: number;
-}> = ({ provider, act, onCame, onFinished, page, onTry, busy, disabled, mark, wordsRoom, marksRoom }) => {
+}> = ({ provider, act, landing, onCame, onFinished, page, onTry, busy, disabled, mark, marksRoom }) => {
   const [own] = useState<{ mark?: ComponentType; size?: number; road?: ProviderSignInRoad }>(() => {
     const product = AuthPageProducts.registered();
     const drawn = mark
@@ -224,7 +231,7 @@ export const SignInProviderRow: React.FC<{
       return;
     }
 
-    const came = await new ProviderSignInAttempt().begin(provider, act);
+    const came = await new ProviderSignInAttempt().begin(provider, act, landing);
     if (came.status === 'go') {
       // The company's own page, by the address the door answered. This page stays in history, and the
       // row keeps its busy mark until the browser has left it.
@@ -247,7 +254,6 @@ export const SignInProviderRow: React.FC<{
         outlined
         ownColors={COMPANY_COLORS}
         mark={own.mark}
-        wordsRoom={wordsRoom}
         marksRoom={marksRoom ?? own.size}
         busy={busy ?? out}
         disabled={disabled}
@@ -269,7 +275,7 @@ export const SignInProviderRow: React.FC<{
  * WHAT A COMPANY'S ROW STANDS ON, read once, while the part first renders: the page's fact names
  * the company (`SignInPageFacts.signInProviders`) and the product handed its mark for that company's
  * button (`AuthPageProduct.signInProviderMark`). The row carries that mark and the company's own
- * words, in the company's own colors on every page.
+ * words, in the company's own colors on a light page.
  *
  * WHAT THE PASSKEY ROW STANDS ON, read once, while the part first renders, in this order: the page's
  * fact that the product has passkeys on for every account (`SignInPageFacts`), and only where it has,
@@ -277,10 +283,10 @@ export const SignInProviderRow: React.FC<{
  * browser's own answer, narrowed by the product's word for the shell its pages run in).
  *
  * So a row stands at the first paint or not at all. Where no row stands the part draws nothing and
- * keeps no room. Nothing is asked of a door before a tap. Where more than one row stands, the mark
- * and the words of each take the width of the widest, so the marks stand in one column. Where the
- * product named the size of a mark (`AuthPageProduct.signInProviderMarkSize`), every row keeps the
- * room of the largest, so no row's words begin inside a mark and every first letter stays on one edge.
+ * keeps no room. Nothing is asked of a door before a tap. In every row the mark and the row's own
+ * words stand together in the middle of the row. Where the product named the size of a mark
+ * (`AuthPageProduct.signInProviderMarkSize`), every row keeps the room of the largest after its
+ * mark's seat, so no row's words begin inside a mark.
  *
  * A TRY. One page holds one try: while a row's try is out the row shows its busy mark, every other
  * row and the form's own button take no tap, and while the form's own submit is out (`formOut`)
@@ -402,11 +408,8 @@ export const SignInProviderButtons: React.FC<{
     return null;
   }
 
-  // Where more than one row stands, each keeps the room of the words of them all.
-  const words = [...companies.map(({ key }) => WORDS.company[key]), ...(passkeyStands ? [passkey.words] : [])];
-  const wordsRoom = words.length > 1 ? words : undefined;
-  // And every row keeps the room of the largest mark the product named a size for, so that no
-  // row's words begin inside a mark and every first letter stays on one edge.
+  // Every row keeps the room of the largest mark the product named a size for, so that no row's
+  // words begin inside a mark.
   const sizes = companies.map(({ markSize }) => markSize).filter((size): size is number => Number.isFinite(size));
   const marksRoom = sizes.length > 0 ? Math.max(...sizes) : undefined;
 
@@ -427,7 +430,6 @@ export const SignInProviderButtons: React.FC<{
             key={key}
             provider={key}
             mark={mark}
-            wordsRoom={wordsRoom}
             marksRoom={marksRoom}
             busy={tries.out === key}
             disabled={formOut || !!tries.out}
@@ -446,7 +448,6 @@ export const SignInProviderButtons: React.FC<{
               type='button'
               outlined
               mark={passkey.mark}
-              wordsRoom={wordsRoom}
               marksRoom={marksRoom}
               busy={tries.out === PASSKEY}
               disabled={formOut || !!tries.out}

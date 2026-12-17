@@ -4,6 +4,7 @@ import { Page } from '@proteinjs/ui';
 import { getSignupService, uiRoutes, UserAuth } from '@proteinjs/user';
 import { Helmet } from 'react-helmet';
 import { Navigate, useLocation } from 'react-router-dom';
+import { AuthGround } from '../auth/AuthGround';
 import { AuthLayout } from '../auth/AuthLayout';
 import { AuthButton } from '../auth/AuthButton';
 import { AuthMessageLine } from '../auth/AuthMessageLine';
@@ -167,8 +168,8 @@ const ConfirmEmailComponent: React.FC = () => {
  * begins there takes the link's value off the address the browser holds and keeps it in the tab
  * (`KeptLinkValue`), so the company sends the browser back to this page's path alone and the value is
  * in no address the company or its return ever holds. The page that the browser comes back to
- * finishes the sign-in before it asks the route anything (`useProviderReturn`), showing the screen's
- * title alone until the door has answered:
+ * finishes the sign-in before it asks the route anything (`useProviderReturn`), drawing its plain
+ * ground alone until the door has answered:
  * - a session that is open loads this page's own path anew, and that load asks the route with the
  *   value the tab kept: the link confirms, or no longer works, as above;
  * - where an account may be made, the question takes the form's place (`CreateAccountQuestion`), with
@@ -186,7 +187,7 @@ const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
   const returning = useProviderReturn({ page: 'log-in', tries, destination: window.location.pathname });
   // A browser that came back from a company finishes that sign-in first: the route is asked nothing
   // by this load, and the screen it comes back to is the one the try began on.
-  const [cameBack] = useState(returning.shows === 'title');
+  const [cameBack] = useState(returning.shows === 'ground');
   const [outcome, setOutcome] = useState<LinkOutcome>(cameBack ? 'logInFirst' : 'awaited');
   const asked = useRef(cameBack);
 
@@ -218,19 +219,19 @@ const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
       .then((followed) => followed && setOutcome(followed));
   }, [token]);
 
-  if (returning.shows === 'title') {
-    // Until the door has answered: the screen's own layout and title, and nothing under it.
+  if (returning.shows === 'ground') {
+    // Until the door has answered: the page's plain ground, and nothing on it.
     return (
       <>
         <Helmet>
           <title>{WORDS.logInFirstTitle}</title>
         </Helmet>
-        <AuthLayout title={WORDS.logInFirstTitle} />
+        <AuthGround />
       </>
     );
   }
   if (outcome === 'awaited') {
-    return <Box sx={{ flex: 1, alignSelf: 'stretch', backgroundColor: 'background.default' }} />;
+    return <AuthGround />;
   }
   if (outcome === 'logInFirst') {
     // This same address, link and all, loaded anew under the session the log-in made.

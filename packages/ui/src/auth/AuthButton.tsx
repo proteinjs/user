@@ -20,10 +20,10 @@ export interface AuthButtonProps {
    */
   outlined?: boolean;
   /**
-   * A ground and an ink of the outlined pill's own, the same on a light page and on a dark one: for a
-   * button that wears another company's colors, whatever theme its page follows. The pill then wears
-   * the light page's stroke on every page, and its ground stands as it was handed in every state the
-   * pill has.
+   * A ground and an ink of the outlined pill's own on a light page: for a button that wears another
+   * company's colors there, with the light page's stroke, its ground standing as it was handed in
+   * every state the pill has. On a dark page the pill wears none of them: it is the outlined form in
+   * the theme's colors, the same as a pill with no colors of its own.
    */
   ownColors?: AuthButtonColors;
   /**
@@ -35,18 +35,11 @@ export interface AuthButtonProps {
    */
   mark?: ComponentType;
   /**
-   * Words whose room the button's own words keep, each on one line. A column of buttons hands every
-   * one of them the words of them all: the mark and the words of each then take the width of the
-   * widest, so the marks stand in one column and every first letter on one edge. The words themselves
-   * are neither drawn nor read. They keep room only beside a mark.
-   */
-  wordsRoom?: string[];
-  /**
    * The size, in px, of the largest mark of the button's column, where a mark draws at a size of
    * its own that is larger than the seat: at most the button's own height. The words then begin
-   * clear of that mark, and a column hands every one of its buttons the same size, so every first
-   * letter stays on one edge. With none handed, or one that fits the seat, the words stand 10px
-   * after the seat.
+   * clear of that mark, and a column hands every one of its buttons the same size, so the room
+   * between a seat and its words is one in every row. With none handed, or one that fits the seat,
+   * the words stand 10px after the seat.
    */
   marksRoom?: number;
 }
@@ -78,7 +71,7 @@ function roomAfterTheSeat(marksRoom?: number): number {
 /**
  * The stroke of the outlined form on a light page: the one stroke a row of sign-in buttons shares
  * there, so that every row under a form's button wears the same one. On a dark page the outlined form
- * wears the theme's divider, and a pill in colors of its own keeps this stroke.
+ * wears the theme's divider, every pill of it.
  */
 const OUTLINED_STROKE_ON_A_LIGHT_PAGE = '#747775';
 
@@ -91,15 +84,19 @@ const OUTLINED_STROKE_ON_A_LIGHT_PAGE = '#747775';
  * whole height, with a ground of its own, leaves the stroke whole, and nothing of a mark shows
  * outside the pill.
  *
- * In colors of its own (`ownColors`) the pill reads nothing of the theme's palette: its ground, its
- * ink and the light page's stroke stand on every page, and while it waits its words keep its own
- * ink, fainter, where the theme's waiting ink could not be read on its ground. It paints nothing on
- * its ground in any state, under a pointer too: a mark that brings a ground of that color then
- * stands on one ground always, and a later line that paints there would show that mark's ground as
- * a block.
+ * In colors of its own (`ownColors`) the pill reads nothing of the theme's palette on a light page:
+ * its ground, its ink and the light page's stroke stand there, and while it waits its words keep its
+ * own ink, fainter, where the theme's waiting ink could not be read on its ground. It paints nothing
+ * on its ground there in any state, under a pointer too: a mark that brings a ground of that color
+ * then stands on one ground always, and a later line that paints there would show that mark's ground
+ * as a block.
+ *
+ * On a dark page a pill has no colors of its own: it is the form in the theme's colors, whole, so
+ * every outlined pill of a dark page looks the same, and a mark handed for such a pill stands on
+ * the paper with no ground of its own.
  */
 function outlinedFace(theme: Theme, own?: AuthButtonColors) {
-  if (own) {
+  if (own && theme.palette.mode !== 'dark') {
     return {
       color: own.ink,
       backgroundColor: own.ground,
@@ -135,19 +132,7 @@ function outlinedFace(theme: Theme, own?: AuthButtonColors) {
  * in a ground and an ink of its own (`ownColors`).
  */
 export function AuthButton(props: AuthButtonProps) {
-  const {
-    children,
-    busy,
-    disabled,
-    type,
-    href,
-    onClick,
-    outlined,
-    ownColors,
-    mark: Mark,
-    wordsRoom,
-    marksRoom,
-  } = props;
+  const { children, busy, disabled, type, href, onClick, outlined, ownColors, mark: Mark, marksRoom } = props;
   return (
     <Button
       fullWidth
@@ -188,27 +173,9 @@ export function AuthButton(props: AuthButtonProps) {
           >
             <Mark />
           </Box>
-          {wordsRoom && wordsRoom.length > 0 ? (
-            // The words in the room of the widest: every one shares one cell, so the cell is as wide as
-            // the widest, and the button's own words stand at its left edge.
-            <Box
-              component='span'
-              sx={{ display: 'inline-grid', justifyItems: 'start', whiteSpace: 'nowrap', lineHeight: '24px' }}
-            >
-              {wordsRoom.map((words) => (
-                <Box key={words} component='span' aria-hidden sx={{ gridArea: '1 / 1', visibility: 'hidden' }}>
-                  {words}
-                </Box>
-              ))}
-              <Box component='span' data-auth-button-words='' sx={{ gridArea: '1 / 1' }}>
-                {children}
-              </Box>
-            </Box>
-          ) : (
-            <Box component='span' data-auth-button-words='' sx={{ whiteSpace: 'nowrap', lineHeight: '24px' }}>
-              {children}
-            </Box>
-          )}
+          <Box component='span' data-auth-button-words='' sx={{ whiteSpace: 'nowrap', lineHeight: '24px' }}>
+            {children}
+          </Box>
         </Box>
       ) : (
         children
