@@ -54,12 +54,16 @@ const getScopedRecordColumns = (accessibleScopes: string[] = []) => {
       // A scoped row is its scope's own. A delete made as the system that takes, with a row, the rows that row
       // names takes only those of the row's own scope (`ColumnOptions.owner`).
       owner: true,
-      addToQuery: async (qb, runAsSystem) => {
+      // A caller READS the rows of their own scope and of the table's accessible scopes. A caller's update and
+      // delete reach the rows of their own scope alone: the accessible scopes are for reading, and a row of one
+      // is changed or removed by the system.
+      addToQuery: async (qb, runAsSystem, operation) => {
         if (!runAsSystem) {
+          const ownScope = requireScopeUserId('query');
           qb.condition({
             field: 'scope',
             operator: 'IN',
-            value: [requireScopeUserId('query'), ...accessibleScopes],
+            value: operation === 'read' ? [ownScope, ...accessibleScopes] : [ownScope],
           });
         }
       },
@@ -94,6 +98,8 @@ export function retainedOnAccountPurge(table: Table<any>): boolean {
  * Note: using this requires an explicit dependency on moment@2.29.4 in your package (since transient dependencies are brittle by typescript's standards)
  *
  * @param columns your columns
+ * @param accessibleScopes scopes whose rows every caller of the table may READ beside their own (rows the system
+ *   writes for everyone). They are for reading: a caller's update and delete reach the caller's own scope alone.
  * @returns recordColumns & sourceRecordColumns & your columns
  */
 export function withScopedRecordColumns<T extends ScopedRecord>(
