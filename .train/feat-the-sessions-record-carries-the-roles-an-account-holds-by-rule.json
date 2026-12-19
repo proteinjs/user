@@ -1,0 +1,28 @@
+{
+  "branch": "feat/the-sessions-record-carries-the-roles-an-account-holds-by-rule",
+  "packages": ["auth", "server", "user"],
+  "suites": [
+    "packages/auth/test/UserAuth.test.ts",
+    "packages/server/test/AvatarPhotoFidelity.test.ts",
+    "packages/server/test/DbSessionStore.integration.test.ts",
+    "packages/server/test/DevLogin.test.ts",
+    "packages/server/test/DevLoginBootstrapAdmin.test.ts",
+    "packages/server/test/EmailVerification.test.ts",
+    "packages/server/test/InitiatePasswordReset.test.ts",
+    "packages/server/test/LoginThrottle.integration.test.ts",
+    "packages/server/test/NoAddressesInLogs.integration.test.ts",
+    "packages/server/test/Signup.test.ts",
+    "packages/server/test/SignupRoute.test.ts",
+    "packages/server/test/UpdateUserInfoAvatar.test.ts",
+    "packages/server/test/UpdateUserInfoClearAvatarByAdmin.test.ts",
+    "packages/server/test/UpdateUserInfoRefresh.test.ts",
+    "packages/server/test/UpdateUserInfoSessionRefresh.test.ts",
+    "packages/server/test/UserAccountAdmin.integration.test.ts",
+    "packages/server/test/UserCacheDoesNotStampPresence.integration.test.ts",
+    "packages/server/test/UserCacheMissingAccount.test.ts",
+    "packages/server/test/UserStatusGate.integration.test.ts",
+    "packages/server/test/avatarRoute.test.ts"
+  ],
+  "removes": [],
+  "notes": "The session's record of a user carries the roles the account holds by rule, beside the roles given to it by hand. It carries no section: nothing registers a rule by this branch alone, so a person meets nothing. WHAT CHANGES IN @proteinjs/user-auth: AuthenticatedUser gains the optional derivedRoles, and the one read every role and permission check makes of a user's roles returns both lists. WHAT CHANGES IN @proteinjs/user: one new file, SessionUser.ts, with the registration DerivedRolesSource (one method, awaited, found through the reflection graph, exactly one implementation) and the builder SessionUser.from, which makes the session's record from the account's stored record: without its password, with derivedRoles made at every build from what the registered source answers, keeping only a role the roles catalog knows that is neither break-glass nor admin-grant-only; no source is asked about a machine account, or where none is registered. WHAT CHANGES IN @proteinjs/user-server: the per-request session cache and the profile service's refresh and save build the record through that builder. No table, no column, nothing stored. Five cases joined to three suites that exist (no suite added). NEEDS FIRST: the tip it stands on."
+}
