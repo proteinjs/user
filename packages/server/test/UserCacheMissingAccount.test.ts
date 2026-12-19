@@ -1,5 +1,6 @@
 import { getDbAsSystem } from '@proteinjs/db';
-import { tables } from '@proteinjs/user';
+import { SourceRepository } from '@proteinjs/reflection';
+import { tables, User } from '@proteinjs/user';
 import { DefaultAdminCredentials } from '../src/authentication/DefaultAdminCredentials';
 import { userCache } from '../src/authorization/userCache';
 import { productAsksForConfirmation } from './emailConfirmationHarness';
@@ -112,5 +113,78 @@ describe('userCache.create — session referencing a missing account', () => {
     } finally {
       credentials.CREDENTIALS = undefined;
     }
+  });
+
+  /**
+   * The roles an account holds by rule: the record a request builds carries them in `derivedRoles`,
+   * beside `roles` (given by hand, as the row stores them). One registered source answers them, and
+   * the library keeps only a role the catalog knows that is neither break-glass nor
+   * admin-grant-only.
+   */
+  describe('the roles an account holds by rule', () => {
+    const DERIVED_ROLES_SOURCE = '@proteinjs/user/DerivedRolesSource';
+    const ROLE_CATALOG_ENTRY = '@proteinjs/user/RoleCatalogEntry';
+    const objectCache = () =>
+      (SourceRepository.get() as unknown as { objectCache: Record<string, unknown[]> }).objectCache;
+    const builtFor = async (email: string) =>
+      (await userCache.create('a-session', email)) as User & { derivedRoles?: string[] };
+
+    /** Registers the one source, answering `roles` for every account; returns its one method. */
+    const registerSource = (roles: string[]) => {
+      const getDerivedRoles = jest.fn(async (_account: Partial<User>) => roles);
+      objectCache()[DERIVED_ROLES_SOURCE] = [{ getDerivedRoles }];
+      return getDerivedRoles;
+    };
+
+    beforeAll(() => {
+      objectCache()[ROLE_CATALOG_ENTRY] = [
+        { role: 'reports', description: 'Read the reports' },
+        { role: 'data-access', description: 'Compliance decrypt grant', adminGrantOnly: true },
+      ];
+    });
+
+    afterEach(() => {
+      objectCache()[DERIVED_ROLES_SOURCE] = [];
+    });
+
+    afterAll(() => {
+      delete objectCache()[DERIVED_ROLES_SOURCE];
+      delete objectCache()[ROLE_CATALOG_ENTRY];
+    });
+
+    it('the record a request builds carries what a registered source answers, beside the roles given by hand', async () => {
+      const account = await testEnv.createUser({ name: 'Holder', email: 'holds-by-rule@test.local', roles: ['dev'] });
+      const asked = registerSource(['reports']);
+
+      const user = await builtFor('holds-by-rule@test.local');
+
+      expect(user.derivedRoles).toEqual(['reports']);
+      expect(user.roles).toEqual(['dev']);
+      // The source is asked about the account as the record holds it: by its id, without its password.
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(asked.mock.calls[0][0]).toMatchObject({ id: account.id, email: 'holds-by-rule@test.local' });
+      expect(asked.mock.calls[0][0].password).toBeUndefined();
+    });
+
+    it('admin, an admin-grant-only role and a role the catalog does not know are dropped, whatever the source answers', async () => {
+      await testEnv.createUser({ name: 'Answered much', email: 'answered-much@test.local' });
+      registerSource(['admin', 'reports', 'data-access', 'never-declared']);
+
+      const user = await builtFor('answered-much@test.local');
+
+      expect(user.derivedRoles).toEqual(['reports']);
+      expect(user.roles).toEqual([]);
+    });
+
+    it('a machine account is asked of no source', async () => {
+      const machine = await testEnv.createUser({ name: 'A machine', email: 'machine-by-rule@test.local' });
+      await getDbAsSystem().update(tables.User, { id: machine.id, isLoadedFromSource: true });
+      const asked = registerSource(['reports']);
+
+      const user = await builtFor('machine-by-rule@test.local');
+
+      expect(user.derivedRoles).toEqual([]);
+      expect(asked).not.toHaveBeenCalled();
+    });
   });
 });

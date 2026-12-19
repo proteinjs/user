@@ -13,6 +13,7 @@ jest.mock('@proteinjs/email-server', () => ({
 
 import moment from 'moment';
 import { Db, getDbAsSystem } from '@proteinjs/db';
+import { SourceRepository } from '@proteinjs/reflection';
 import { PasswordPolicy, tables, User, UserRepo } from '@proteinjs/user';
 import { UserServerTestEnvironment } from './UserServerTestEnvironment';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
@@ -57,6 +58,30 @@ describe('UpdateUserInfo.updateName — persists AND refreshes the server sessio
 
     // Outcome 2 (the wart): the session cache must serve the new name too. RED pre-fix.
     expect(new UserRepo().getUser().name).toBe('New Name');
+  });
+
+  it('the record a refresh returns, and the one it leaves in the session, carry what a registered source answers; so do the ones a rename returns and leaves', async () => {
+    const objectCache = (SourceRepository.get() as unknown as { objectCache: Record<string, unknown[]> }).objectCache;
+    const heldByRule = (record: unknown) => (record as { derivedRoles?: string[] }).derivedRoles;
+    objectCache['@proteinjs/user/RoleCatalogEntry'] = [{ role: 'reports', description: 'Read the reports' }];
+    objectCache['@proteinjs/user/DerivedRolesSource'] = [{ getDerivedRoles: async () => ['reports'] }];
+    try {
+      const user = await testEnv.createUser({ name: 'Holder', email: 'refresh-holds-by-rule@test.local' });
+
+      // The session holds the bare row, as one seeded by hand does.
+      testEnv.actAs(user);
+      const refreshed = await new UpdateUserInfo().refresh();
+      expect(heldByRule(refreshed)).toEqual(['reports']);
+      expect(heldByRule(new UserRepo().getUser())).toEqual(['reports']);
+
+      testEnv.actAs(user);
+      const renamed = await new UpdateUserInfo().updateName('Holder, renamed');
+      expect(heldByRule(renamed)).toEqual(['reports']);
+      expect(heldByRule(new UserRepo().getUser())).toEqual(['reports']);
+    } finally {
+      delete objectCache['@proteinjs/user/DerivedRolesSource'];
+      delete objectCache['@proteinjs/user/RoleCatalogEntry'];
+    }
   });
 
   /**
