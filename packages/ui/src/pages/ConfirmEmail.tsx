@@ -362,6 +362,16 @@ const WithoutALink: React.FC<{ linkGone: boolean }> = ({ linkGone }) => {
  * through, and leaves when the session no longer waits (the app once confirmed; Log in once the
  * session has ended somewhere else). No timer.
  *
+ * The screen has nothing to type, so it stands centered whole, as the question of whether an account
+ * is made does (`CreateAccountQuestion`): the title and the line under it in the middle of the column,
+ * broken into even lines, over the button, its answer and the two quiet lines. Its steps of space are
+ * the ones every page of this layout keeps. The button stands under the line by the layout's own
+ * room. The answer is the button's own line, so it stands as close under the button as the line under
+ * the title stands under the title. The two quiet lines stand under it by their own tap room alone,
+ * as two quiet lines stand under one another on the log-in page. So while the answer says nothing,
+ * the button and the first quiet line are about as far apart as on the layout's other pages, where
+ * no line's room stands between them.
+ *
  * AT AN ARRIVAL (`arrived`: the screen of a mail that was sent, drawn for the address a sign-in's door
  * answered) the screen is the same screen, and two things of it answer one fixed way, so that nothing
  * on it tells what the address held:
@@ -461,14 +471,12 @@ const WaitingScreen: React.FC<{ sentTo: string; linkGone: boolean; arrived?: boo
       <Helmet>
         <title>{WORDS.title}</title>
       </Helmet>
-      <AuthLayout title={WORDS.title} subtitle={<SentToLine address={sentTo} />}>
-        <Box sx={{ mt: 1 }}>
-          <AuthButton type='button' busy={busy} onClick={resend}>
-            {WORDS.resend}
-          </AuthButton>
-        </Box>
+      <AuthLayout title={WORDS.title} subtitle={<SentToLine address={sentTo} />} centered>
+        <AuthButton type='button' busy={busy} onClick={resend}>
+          {WORDS.resend}
+        </AuthButton>
         <AnswerLine answer={answer} />
-        <Box sx={{ display: 'flex', justifyContent: 'center', mt: 2 }}>
+        <Box sx={{ display: 'flex', justifyContent: 'center' }}>
           <AuthQuietLink href={signup} onClick={endSessionAndLoad(signup)}>
             {WORDS.differentEmail}
           </AuthQuietLink>
@@ -489,9 +497,11 @@ const WaitingScreen: React.FC<{ sentTo: string; linkGone: boolean; arrived?: boo
  * reads as a mark that was added): each hyphen is held to the letter after it, so an address that does
  * not fit beside the words moves to the next line whole, and only one longer than a whole line is
  * broken, at the line's edge. It stays plain text in the line, with no letter added or changed.
+ * Handed to the layout as words that break into even lines, as every centered page of it hands its
+ * line, so no single word stands alone on a line.
  */
 const SentToLine: React.FC<{ address: string }> = ({ address }) => (
-  <>
+  <Box component='span' sx={{ display: 'block', textWrap: 'balance' }}>
     {`${WORDS.sentTo} `}
     <Box component='span' sx={{ color: 'text.primary', fontWeight: 500, overflowWrap: 'anywhere' }}>
       {address.split(/(-+.?)/).map((piece, index) =>
@@ -504,7 +514,7 @@ const SentToLine: React.FC<{ address: string }> = ({ address }) => (
         )
       )}
     </Box>
-  </>
+  </Box>
 );
 
 /** The answer's line: the form's own size and leading, centered like the button's own word, in even lines. */
@@ -520,7 +530,7 @@ const answerLineSx = { fontSize: '0.875rem', lineHeight: 1.45, textAlign: 'cente
 const AnswerLine: React.FC<{ answer: Answer | undefined }> = ({ answer }) => {
   const shown = answer ? WORDS.answers[answer] : undefined;
   return (
-    <Box sx={{ display: 'grid', mt: 2 }}>
+    <Box sx={{ display: 'grid', mt: 1 }}>
       {(Object.keys(WORDS.answers) as Answer[]).map((key) => (
         <Typography key={key} aria-hidden sx={{ ...answerLineSx, gridArea: '1 / 1', visibility: 'hidden' }}>
           {WORDS.answers[key].words}
