@@ -4,6 +4,7 @@ import { getDbAsSystem } from '@proteinjs/db';
 import { File, FileStorage, tables as fileTables } from '@proteinjs/db-file';
 import {
   tables,
+  SessionUser,
   User,
   UserAuth,
   UserRepo,
@@ -189,8 +190,8 @@ export class UpdateUserInfo implements UpdateUserInfoService {
    */
   async refresh(): Promise<UpdatedUser> {
     const userRepo = new UserRepo();
-    const updated = await getDbAsSystem().get(tables.User, { id: userRepo.getUser().id });
-    delete (updated as Partial<User>).password; // the same password-less shape userCache caches
+    // The record userCache builds, by the same builder: password-less, with the roles held by rule.
+    const updated = await SessionUser.from(await getDbAsSystem().get(tables.User, { id: userRepo.getUser().id }));
     userRepo.setUser(updated);
     return updated;
   }
@@ -242,8 +243,8 @@ export class UpdateUserInfo implements UpdateUserInfoService {
     const { targetUserId, targetIsCaller } = this.resolveTarget(userId);
     const db = getDbAsSystem();
     await db.update(tables.User, changes, { id: targetUserId });
-    const updated = await db.get(tables.User, { id: targetUserId });
-    delete (updated as Partial<User>).password; // the same password-less shape userCache caches
+    // The record userCache builds, by the same builder: password-less, with the roles held by rule.
+    const updated = await SessionUser.from(await db.get(tables.User, { id: targetUserId }));
     if (targetIsCaller) {
       userRepo.setUser(updated);
     }

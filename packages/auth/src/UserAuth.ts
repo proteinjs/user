@@ -4,7 +4,13 @@ import { PermissionRolesMapping, getPermissionRolesMapping } from './PermissionR
 
 export interface AuthenticatedUser {
   email: string;
+  /** The roles given to the account by hand, as its stored record holds them. */
   roles: string[];
+  /**
+   * The roles the account holds by rule: worked out when the session's record of the user is
+   * built, never stored. Absent where no rule answers any.
+   */
+  derivedRoles?: string[];
 }
 
 export interface AuthenticatedUserRepo extends Loadable {
@@ -118,15 +124,17 @@ export class UserAuth {
   }
 
   /**
-   * A user's roles, tolerant of a NULL/absent list: rows that predate the roles backfill
-   * migration read as null, and a repo implementation fed by raw session data can hand that
-   * through despite the interface's `string[]` (a consumer's account-menu white-screen — every
-   * client-side gate funnels through this class, so one crash here blanked the page). A
-   * null-roles user is simply role-less: every check denies, nothing throws. Tolerance only —
-   * no roles are invented; UserRepo normalizes the same way at its own seam.
+   * A user's roles: the ones given by hand and the ones held by rule, as one list — every role and
+   * permission check reads this, so a role answers the same however it is held. Tolerant of a
+   * NULL/absent list: rows that predate the roles backfill migration read as null, and a repo
+   * implementation fed by raw session data can hand that through despite the interface's
+   * `string[]` (a consumer's account-menu white-screen — every client-side gate funnels through
+   * this class, so one crash here blanked the page). A null-roles user is simply role-less: every
+   * check denies, nothing throws. Tolerance only — no roles are invented; UserRepo normalizes the
+   * same way at its own seam.
    */
   private static rolesOf(user: AuthenticatedUser): string[] {
-    return user.roles ?? [];
+    return [...(user.roles ?? []), ...(user.derivedRoles ?? [])];
   }
 
   private static getUserRepo() {
