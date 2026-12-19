@@ -31,8 +31,9 @@ export const getDerivedRolesSource = () =>
  * - the stored record, without its password;
  * - `roles`, given to the account by hand, as stored;
  * - `derivedRoles`, the roles the account holds by rule: what the one registered
- *   {@link DerivedRolesSource} answers, keeping only a role the roles catalog knows that is neither
- *   break-glass nor admin-grant-only. Made at every build, never taken from the record handed in.
+ *   {@link DerivedRolesSource} answers, keeping only a role the roles catalog knows and does not
+ *   hold administrative ({@link RolesCatalog.isAdministrative}, the catalog's one read of that).
+ *   Made at every build, never taken from the record handed in.
  *
  * A machine account (`isLoadedFromSource`) holds the roles its declaration names and no others: no
  * source is asked about it. None is asked where none is registered. A source that rejects rejects
@@ -62,7 +63,6 @@ export class SessionUser {
   }
 
   private static mayBeHeldByRule(role: string): boolean {
-    const entry = RolesCatalog.getEntry(role);
-    return entry !== undefined && entry.breakGlass !== true && entry.adminGrantOnly !== true;
+    return RolesCatalog.isKnownRole(role) && !RolesCatalog.isAdministrative(role);
   }
 }
