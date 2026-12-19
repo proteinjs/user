@@ -157,6 +157,38 @@ describe('UserAuth.hasPermission — permission indirection through the consumer
   });
 });
 
+describe('UserAuth — a role held by rule', () => {
+  // A session's record carries two lists: `roles`, given to the account by hand, and
+  // `derivedRoles`, held by a rule and worked out when the record is built. Every check reads both.
+  const setHeld = (roles: string[], derivedRoles?: string[]) => {
+    const user = { email: 'user@test.local', roles, derivedRoles };
+    (UserAuth as unknown as UserAuthInternals).userRepo = { getUser: () => user };
+  };
+
+  beforeEach(() => {
+    clearUserRepo();
+  });
+
+  afterEach(() => {
+    clearUserRepo();
+  });
+
+  it('passes the role check and the permission check, and neither passes without it', () => {
+    setMapping({ reports: ['reader'] });
+
+    setHeld(['dev'], ['reader']);
+    expect(UserAuth.hasRole('reader')).toBe(true);
+    expect(UserAuth.hasRoles(['dev', 'reader'])).toBe(true);
+    expect(UserAuth.hasPermission('reports')).toBe(true);
+
+    setHeld(['dev']);
+    expect(UserAuth.hasRole('reader')).toBe(false);
+    expect(UserAuth.hasPermission('reports')).toBe(false);
+    // The roles given by hand answer as they did, with a rule's roles beside them or without.
+    expect(UserAuth.hasRole('dev')).toBe(true);
+  });
+});
+
 describe('UserAuth — NULL/absent roles tolerance (the account-menu white-screen class)', () => {
   // Pre-roles-backfill user rows read roles as NULL; a repo implementation fed by raw session
   // data can hand that through despite the interface's `string[]` (the runtime shape that
