@@ -288,7 +288,8 @@ export const SignInProviderRow: React.FC<{
  * WHAT THE PASSKEY ROW STANDS ON, read once, while the part first renders, in this order: the page's
  * fact that the product has passkeys on for every account (`SignInPageFacts`), and only where it has,
  * the library's word on whether a passkey can start here (`PasskeyCeremonies.canStartHere`: the
- * browser's own answer, narrowed by the product's word for the shell its pages run in).
+ * browser's own answer and the page's own address, which is never a number address where a passkey
+ * can start, narrowed by the product's word for the shell its pages run in).
  *
  * So a row stands at the first paint or not at all. Where no row stands the part draws nothing and
  * keeps no room. Nothing is asked of a door before a tap. In every row the mark and the row's own

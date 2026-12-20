@@ -1127,6 +1127,21 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       expect(await theNoteIsGone()).toBe(true);
       expect(said()).toEqual(closed);
 
+      // A mouse comes to rest on the mark and the note stands (the suite's document has no pointer event, so the
+      // event is made by hand: its name, and the kind of pointer it says it is). A press of the mark leaves the note
+      // standing, and the next press of the mark closes it, whatever else held it open: the mark says closed.
+      await act(async () => {
+        container
+          .querySelector('[role="status"] button')!
+          .dispatchEvent(Object.assign(new MouseEvent('pointerover', { bubbles: true }), { pointerType: 'mouse' }));
+      });
+      expect(said()).toEqual(opened);
+      await pressTheMark();
+      expect(said()).toEqual(opened);
+      await pressTheMark();
+      expect(await theNoteIsGone()).toBe(true);
+      expect(said()).toEqual(closed);
+
       // While the page stands: a later try, by the form, takes that sentence away as it takes every sentence, and
       // brings no row back.
       await logInIsRefused('the door’s refusal');
