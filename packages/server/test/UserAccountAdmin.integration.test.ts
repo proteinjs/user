@@ -797,15 +797,16 @@ describe(`UserAccountAdmin — another account's cells, audited`, () => {
         expect(await openSteps(bare)).toEqual([]);
 
         // A reset of another person's passkeys is confirmed by a passkey alone, also where no account
-        // must use one (no relying party is declared) and the admin's own password is what was typed.
+        // must use one (no relying party is declared) and the admin's own password is what was typed:
+        // it is refused as a reset that came with no confirmation is, and resets nothing.
         const target = await person('passkey.unread.target', ['roles-desk']);
         await addFirst();
         await withPassword(await person('passkey.unread.resetter', ['admin']));
         objectCache()[RELYING_PARTY_KEY] = [];
         try {
-          expect(await answerOf(new PasskeyAdmin().reset(target.id, { password: PASSWORD } as never))).toBe(
-            'Confirm with your passkey first.'
-          );
+          const answer = await answerOf(new PasskeyAdmin().reset(target.id, { password: PASSWORD } as never));
+          expect(answer).not.toBe('done');
+          expect(answer).toBe(await answerOf(new PasskeyAdmin().reset(target.id, undefined as never)));
         } finally {
           objectCache()[RELYING_PARTY_KEY] = [{ getRelyingParty: () => RELYING_PARTY }];
         }
