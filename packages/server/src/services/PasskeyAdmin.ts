@@ -52,7 +52,7 @@ export class PasskeyAdmin implements PasskeyAdminService {
     if (
       !(await new PasskeyConfirmations().confirms(admin, sessionId, { act: 'reset', userId: target.id }, confirmation))
     ) {
-      throw new Error('Confirm with your passkey first.');
+      throw new Error('Confirm it’s you first.');
     }
 
     const removed = await new UserPasskeys().removeAll(target, admin.id);
