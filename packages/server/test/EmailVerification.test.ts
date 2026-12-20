@@ -22,7 +22,11 @@ import moment from 'moment';
  *   link confirms only in the account's own session, ends no session, and sends the welcome once;
  * - a link that was answered log in first is kept by the route for that browser, for the one log-in
  *   that follows: a request with no token that carries the member is answered for it, by the link's
- *   own rule, and every other answer lets it go.
+ *   own rule, and every other answer lets it go;
+ * - where a sign-in returns to is kept for a waiting session's account, one row beside the account,
+ *   and answered once by the request that confirms the address in the account's own session; what
+ *   is not a path of this site, what is over the bound and what no waiting session hands keep
+ *   nothing, a place that has lapsed is not answered, and a claim that fails still confirms.
  * The mail transport and the config are doubled at the module boundary (SignupRoute.test.ts
  * pattern) — the config double records every context it is handed; the db stays real.
  */
@@ -61,19 +65,22 @@ import {
   UserRepo,
   VERIFY_EMAIL_KEPT,
 } from '@proteinjs/user';
+import { RequestDigests } from '@proteinjs/util-node';
 import { EmailVerificationToken } from '../src/authentication/EmailVerificationToken';
+import { AuthChallenges } from '../src/authentication/passkeys/AuthChallenges';
 import { userCache } from '../src/authorization/userCache';
 import { verifyEmail } from '../src/routes/verifyEmail';
 import { SignInPageFactsScript } from '../src/scripts/SignInPageFactsScript';
 import { EMAIL_VERIFICATION_RESEND_GAP_MINUTES, Signup } from '../src/services/Signup';
 import { DbTraffic } from './DbTraffic';
 import { CONFIRMATION_MAIL, productAsksForConfirmation, requestFrom } from './emailConfirmationHarness';
+import { LogCapture } from './LogCapture';
 import { UserServerTestEnvironment } from './UserServerTestEnvironment';
 
 const testEnv = new UserServerTestEnvironment();
 
 type ObjectCache = { objectCache: Record<string, unknown[]> };
-type RouteOutcome = { status?: number; body?: { state?: string } };
+type RouteOutcome = { status?: number; body?: { state?: string; returnTo?: string } };
 type MailedTokenInternals = { spend(...args: unknown[]): Promise<boolean> };
 
 const TOKEN_SHAPE = /^[0-9a-f]{64}$/;
@@ -116,11 +123,13 @@ const signUp = async (email: string): Promise<{ user: User; token: string }> => 
 /**
  * What one browser holds of the route's cookies, as a browser holds them: each request presents
  * them, and an answer's set and its clear are applied to them. `lastSet` is the cookie the last
- * answer set, as the route handed it; none where that answer set nothing.
+ * answer set, as the route handed it; none where that answer set nothing. `sentWith` is every
+ * header the last answer was sent with, by its name.
  */
 type Browser = {
   cookies: Record<string, string>;
   lastSet?: { value: string; options: Record<string, unknown> };
+  sentWith?: Record<string, string>;
 };
 
 /** One request to the route with `query`, from `browser` where one is named and from a browser that holds nothing otherwise. */
@@ -130,9 +139,15 @@ const invokeVerify = async (
 ): Promise<RouteOutcome> => {
   const outcome: RouteOutcome = {};
   browser.lastSet = undefined;
+  const sentWith: Record<string, string> = {};
+  browser.sentWith = sentWith;
   const response = {
     status(code: number) {
       outcome.status = code;
+      return this;
+    },
+    set(name: string, value: string) {
+      sentWith[name] = value;
       return this;
     },
     send(body?: unknown) {
@@ -478,6 +493,147 @@ describe('email verification after sign-up', () => {
           process.env.DEVELOPMENT = inDevelopment;
         }
       }
+    });
+
+    /** What is kept of where a sign-in returns to under each of the accounts named: the rows' payloads and when each lapses. */
+    const keptPlacesOf = async (...accounts: User[]) =>
+      (await getDbAsSystem().query(tables.AuthChallenge, {}))
+        .filter((row) => row.kind === 'kept_for_confirmation' && accounts.some((account) => account.id === row.userId))
+        .map((row) => ({ id: row.id, holds: row.payload, lapses: row.expiresAt }));
+
+    it("where a waiting session's sign-in returns to is kept for its account, one row that a later keep replaces, and is answered once, by the request that confirms the address in the account's own session, which says its answer is not to be stored; outside that session the answer is log in first with no place, and the place stays kept; and an account the confirmation is not asked of is answered no place", async () => {
+      const PLACE = '/document?id=42&invite=abc';
+      const { user, token } = await signUp('kept-place@test.local');
+      const another = await testEnv.createUser({ name: 'Another', email: 'another-kept-place@test.local' });
+
+      // THE KEEP: the waiting session hands its place, and is answered nothing. One row stands beside
+      // the account, with the place as text and nothing else, a week out.
+      await requestFrom(user.email);
+      expect(await new Signup().keepReturnTo(PLACE)).toBeUndefined();
+      let kept = await keptPlacesOf(user);
+      expect(kept.map((row) => row.holds)).toEqual([{ returnTo: PLACE }]);
+      expect(secondsFromExpectedLifetime(kept[0].lapses, EXPECTED_LIFETIME_DAYS)).toBeLessThan(
+        CLOCK_SKEW_TOLERANCE_SECONDS
+      );
+      // A later keep replaces it: the account holds one place, the last one kept.
+      await new Signup().keepReturnTo('/another/place');
+      await new Signup().keepReturnTo(PLACE);
+      kept = await keptPlacesOf(user);
+      expect(kept.map((row) => row.holds)).toEqual([{ returnTo: PLACE }]);
+
+      // OUTSIDE THE ACCOUNT'S SESSION, with nobody signed in and in another account's: log in first,
+      // with no place in the answer, and what is kept stays kept.
+      const browser: Browser = { cookies: {} };
+      await requestFrom(undefined);
+      expect(await invokeVerify({ token }, browser)).toEqual({ status: 200, body: { state: 'logInFirst' } });
+      await requestFrom(another.email);
+      expect(await invokeVerify({ token }, browser)).toEqual({ status: 200, body: { state: 'logInFirst' } });
+      expect(await keptPlacesOf(user)).toEqual(kept);
+
+      // IN THE ACCOUNT'S OWN SESSION, the same link in two requests at one moment: each answers
+      // confirmed and says it is not to be stored, and the place is in one answer alone. The first
+      // request's write finds the link already used; it claims the place all the same.
+      await requestFrom(user.email);
+      const lostWrite = jest
+        .spyOn(EmailVerificationToken.prototype as unknown as MailedTokenInternals, 'spend')
+        .mockResolvedValueOnce(false);
+      try {
+        expect(await invokeVerify({ token }, browser)).toEqual({
+          status: 200,
+          body: { state: 'confirmed', returnTo: PLACE },
+        });
+      } finally {
+        lostWrite.mockRestore();
+      }
+      expect(browser.sentWith).toEqual({ 'Cache-Control': 'no-store' });
+      expect(await keptPlacesOf(user)).toEqual([]);
+      expect(await invokeVerify({ token }, browser)).toEqual({ status: 200, body: { state: 'confirmed' } });
+      expect(browser.sentWith).toEqual({ 'Cache-Control': 'no-store' });
+      expect((await userRow(user.email)).emailVerified).toBe(true);
+
+      // AN ACCOUNT THE CONFIRMATION IS NOT ASKED OF (one made before the product asked) is confirmed
+      // by its link alone, with no session asked for: it is answered no place, whatever stands under
+      // its id, and nothing is claimed.
+      productAsksForConfirmation(false);
+      try {
+        await new Signup().createUser({ email: 'not-asked-kept-place@test.local', password: 'a password' });
+      } finally {
+        productAsksForConfirmation(true);
+      }
+      const notAsked = await userRow('not-asked-kept-place@test.local');
+      const itsToken = tokenIn(latestLink());
+      await new AuthChallenges().keepForConfirmation(notAsked.id, PLACE);
+      await requestFrom(undefined);
+      expect(await invokeVerify({ token: itsToken })).toEqual({ status: 200, body: { state: 'confirmed' } });
+      expect((await keptPlacesOf(notAsked)).map((row) => row.holds)).toEqual([{ returnTo: PLACE }]);
+    });
+
+    it('the keep and its claim on their error surface: a value the return rule refuses, one that is no text, one over the bound, a visitor’s keep and a keep by an account that answers as itself each keep nothing, and each is answered the same nothing; a place that has lapsed is not answered; and a claim that fails still answers confirmed, in one error line that names the account by its digest', async () => {
+      const PLACE = '/document?id=42';
+      const { user, token } = await signUp('kept-place-errors@test.local');
+      const confirmed = await testEnv.createUser({ name: 'Confirmed', email: 'kept-place-confirmed@test.local' });
+
+      // WHAT IS NOT A PLACE keeps nothing, handed by a session that waits: a way off this site, a
+      // path that does not begin at the root, no value, no text, and a path over the bound: one
+      // character over it, one that is over it only as it is handed (it resolves to a short path),
+      // and one that is over it only as it would be kept (its letters are written longer there).
+      await requestFrom(user.email);
+      for (const refused of [
+        'https://evil.example/steal',
+        '//evil.example/steal',
+        '/\\evil.example/steal',
+        'document?id=42',
+        '',
+        42,
+        undefined,
+        { path: PLACE },
+        `/${'a'.repeat(2_048)}`,
+        `/${'x/../'.repeat(500)}document`,
+        `/${'é'.repeat(1_000)}`,
+      ]) {
+        expect(await new Signup().keepReturnTo(refused as string)).toBeUndefined();
+      }
+      expect(await keptPlacesOf(user)).toEqual([]);
+      // A path of exactly the bound is a place.
+      const atTheBound = `/${'a'.repeat(2_047)}`;
+      await new Signup().keepReturnTo(atTheBound);
+      expect((await keptPlacesOf(user)).map((row) => row.holds)).toEqual([{ returnTo: atTheBound }]);
+      await new AuthChallenges().dropKeptForConfirmation(user.id);
+
+      // WHO DOES NOT WAIT keeps nothing: a visitor, and an account that answers as itself.
+      await requestFrom(undefined);
+      expect(await new Signup().keepReturnTo(PLACE)).toBeUndefined();
+      await requestFrom(confirmed.email);
+      expect(await new Signup().keepReturnTo(PLACE)).toBeUndefined();
+      expect(await keptPlacesOf(user, confirmed)).toEqual([]);
+
+      // A PLACE THAT HAS LAPSED, which the sweep has not reached yet, is not answered: the address
+      // is confirmed with no place, and the lapsed row is gone.
+      await requestFrom(user.email);
+      await new Signup().keepReturnTo(PLACE);
+      const [lapsing] = await keptPlacesOf(user);
+      await getDbAsSystem().update(tables.AuthChallenge, { id: lapsing.id, expiresAt: moment().subtract(1, 'minute') });
+      expect(await invokeVerify({ token })).toEqual({ status: 200, body: { state: 'confirmed' } });
+      expect(await keptPlacesOf(user)).toEqual([]);
+
+      // A CLAIM THAT FAILS: the address is confirmed all the same and the answer carries no place.
+      // What failed is said once, in a line that names the account by its digest and never by its address.
+      const { user: second, token: secondToken } = await signUp('kept-place-claim-fails@test.local');
+      await requestFrom(second.email);
+      await new Signup().keepReturnTo(PLACE);
+      const claim = jest
+        .spyOn(AuthChallenges.prototype, 'claimKeptForConfirmation')
+        .mockRejectedValueOnce(new Error('the claim was refused by the database'));
+      let answered: RouteOutcome | undefined;
+      const log = await LogCapture.during(async () => {
+        answered = await invokeVerify({ token: secondToken });
+      }).finally(() => claim.mockRestore());
+      expect(answered).toEqual({ status: 200, body: { state: 'confirmed' } });
+      expect((await userRow(second.email)).emailVerified).toBe(true);
+      const said = log.linesContaining('the claim was refused by the database');
+      expect(said.lines).toHaveLength(1);
+      expect(said.text).toContain(new RequestDigests().account(second.email));
+      expect(log.text).not.toContain(second.email);
     });
 
     it('confirming ends no session: a second waiting session of the account answers as itself after it; the welcome goes once, also when the write finds the link already used', async () => {

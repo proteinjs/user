@@ -1,8 +1,9 @@
 import { Route } from '@proteinjs/server-api';
-import { routes, VERIFY_EMAIL_KEPT, VerifyEmailState } from '@proteinjs/user';
+import { routes, VERIFY_EMAIL_KEPT, VerifyEmailAnswer } from '@proteinjs/user';
 import { Logger } from '@proteinjs/logger';
 import { RequestDigests } from '@proteinjs/util-node';
 import { EmailVerificationToken } from '../authentication/EmailVerificationToken';
+import { AuthChallenges } from '../authentication/passkeys/AuthChallenges';
 import { EmailConfirmation } from '../services/EmailConfirmation';
 import { Signup } from '../services/Signup';
 import { KeptEmailLink } from './KeptEmailLink';
@@ -10,8 +11,9 @@ import { KeptEmailLink } from './KeptEmailLink';
 /**
  * `GET /user/verify-email?token=` — confirms an account's email address from the token in its
  * mailed link. The link lands on the app's verify page (`uiRoutes.account.verifyEmail`), which
- * calls this route with the token and follows the state it answers (`VerifyEmailState`), the way
- * the password-reset page calls its token routes: JSON, never a redirect.
+ * calls this route with the token and follows what it answers (`VerifyEmailAnswer`: a state and,
+ * with 'confirmed' alone, where the sign-in returns to), the way the password-reset page calls its
+ * token routes: JSON, never a redirect.
  *
  * Resolves the presented token through `EmailVerificationToken` — which refuses anything but a
  * well-formed token before any lookup — checks its expiry, and spends it: `emailVerified` is
@@ -43,6 +45,18 @@ import { KeptEmailLink } from './KeptEmailLink';
  * `VERIFY_EMAIL_KEPT` is answered for the kept link, by every rule above: it confirms only in its
  * account's own session. A request with a token is answered for that token, whatever is kept. Every
  * answer but 'logInFirst' clears what is kept, the refusal of a request with neither included.
+ *
+ * WHERE THE SIGN-IN RETURNS TO IS ANSWERED WITH THE CONFIRMATION, ONCE (`VerifyEmailAnswer.returnTo`).
+ * A session whose account waits may have a place kept for its account (`SignupService.keepReturnTo`,
+ * `AuthChallenges.keepForConfirmation`). Where the confirmation is asked of the link's account, the
+ * request that confirms is made in that account's own session, by the rule above: there, and nowhere
+ * else, the route claims what is kept for the account, and its answer 'confirmed' carries the place.
+ * The claim removes what was kept, so no later answer carries it. An account with nothing kept, and
+ * an account the confirmation is not asked of, are answered 'confirmed' alone. A claim that fails is
+ * written as one error line that names the account by its digest, and the answer is 'confirmed'
+ * alone: the address is confirmed either way. No other state carries a place, and 'logInFirst' claims
+ * nothing, so the place stays kept for the confirmation that follows the log-in. Every 'confirmed'
+ * answer says it is not to be stored (`Cache-Control: no-store`).
  */
 export const verifyEmail: Route = {
   path: routes.verifyEmail.path,
@@ -56,7 +70,7 @@ export const verifyEmail: Route = {
     const token = query.token || (VERIFY_EMAIL_KEPT in query ? kept.kept() : undefined);
     if (!token) {
       kept.clear();
-      response.status(400).send({ state: 'invalid' satisfies VerifyEmailState });
+      response.status(400).send({ state: 'invalid' } satisfies VerifyEmailAnswer);
       return;
     }
 
@@ -68,15 +82,16 @@ export const verifyEmail: Route = {
         obj: { reason: resolution.status, token: verification.fingerprint(token) },
       });
       kept.clear();
-      response.status(200).send({ state: 'invalid' satisfies VerifyEmailState });
+      response.status(200).send({ state: 'invalid' } satisfies VerifyEmailAnswer);
       return;
     }
 
-    const account = new RequestDigests().account(resolution.user.email);
+    const digests = new RequestDigests();
+    const account = digests.account(resolution.user.email);
     if (resolution.status === 'expired') {
       logger.info({ message: `Expired email verification token used`, obj: { account } });
       kept.clear();
-      response.status(200).send({ state: 'expired' satisfies VerifyEmailState });
+      response.status(200).send({ state: 'expired' } satisfies VerifyEmailAnswer);
       return;
     }
 
@@ -89,7 +104,7 @@ export const verifyEmail: Route = {
       if (typeof token === 'string') {
         kept.keep(token);
       }
-      response.status(200).send({ state: 'logInFirst' satisfies VerifyEmailState });
+      response.status(200).send({ state: 'logInFirst' } satisfies VerifyEmailAnswer);
       return;
     }
 
@@ -98,7 +113,7 @@ export const verifyEmail: Route = {
     const wonTheWrite = await verification.confirm(resolution.user, resolution.token);
     if (!wonTheWrite && !asked) {
       logger.info({ message: `Email verification token already spent`, obj: { account } });
-      response.status(200).send({ state: 'invalid' satisfies VerifyEmailState });
+      response.status(200).send({ state: 'invalid' } satisfies VerifyEmailAnswer);
       return;
     }
 
@@ -106,7 +121,27 @@ export const verifyEmail: Route = {
       message: wonTheWrite ? `Email address verified` : `Email verification link used by a request at the same moment`,
       obj: { account },
     });
-    response.status(200).send({ state: 'confirmed' satisfies VerifyEmailState });
+    // Where the confirmation is asked, this request is made in the account's own session (the check
+    // above): what is kept for the account of where its sign-in returns to is claimed here, once.
+    // The address is confirmed whatever the claim comes to, so a claim that fails answers no place.
+    let returnTo: string | undefined;
+    if (asked) {
+      try {
+        returnTo = await new AuthChallenges().claimKeptForConfirmation(resolution.user.id);
+      } catch (error: any) {
+        logger.error({
+          message: `What was kept of where the sign-in returns to could not be claimed`,
+          obj: { account },
+          error: digests.redactError(error),
+        });
+      }
+    }
+    response
+      .status(200)
+      .set('Cache-Control', 'no-store')
+      .send(
+        (returnTo === undefined ? { state: 'confirmed' } : { state: 'confirmed', returnTo }) satisfies VerifyEmailAnswer
+      );
     // After the answer: the page's wait is the write, never the mail.
     if (wonTheWrite && asked) {
       await new Signup().welcomeConfirmed(resolution.user.email);

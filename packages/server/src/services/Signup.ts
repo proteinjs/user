@@ -15,6 +15,7 @@ import {
   USER_PERMISSIONS,
   getMachineAccounts,
   SIGNUP_CLOSED_SENTENCE,
+  ReturnPath,
 } from '@proteinjs/user';
 import moment from 'moment';
 import { Logger } from '@proteinjs/logger';
@@ -34,6 +35,7 @@ import { DefaultAdminCredentials } from '../authentication/DefaultAdminCredentia
 import { EmailVerificationToken } from '../authentication/EmailVerificationToken';
 import { MailedTokenValue } from '../authentication/MailedTokenValue';
 import { PasswordHasher } from '../authentication/PasswordHasher';
+import { AuthChallenges } from '../authentication/passkeys/AuthChallenges';
 import { UserPasskeys } from '../authentication/passkeys/UserPasskeys';
 import { CompanyIdentity, LinkedIdentities } from '../authentication/providers/LinkedIdentities';
 import { getDefaultEmailConfirmationLinkEmailConfigFactory } from '../emails/EmailConfirmationLinkEmailConfig';
@@ -174,14 +176,24 @@ export class Signup implements SignupService {
           return new EmailConfirmation().sessionAddress() !== undefined;
         }
 
-        // The rest is anyone's to ask: the pre-submit initialization, and the question on coming back
-        // (emailConfirmationState). That question too reads the account of the session's address and
-        // nobody else's, and a request with no session is answered nobody with no read: so a waiting
-        // screen whose session has ended somewhere else since it was painted learns it by asking.
+        // The rest is anyone's to ask: the pre-submit initialization, the question on coming back
+        // (emailConfirmationState) and the keep of where a sign-in returns to (keepReturnTo). That
+        // question too reads the account of the session's address and nobody else's, and a request
+        // with no session is answered nobody with no read: so a waiting screen whose session has
+        // ended somewhere else since it was painted learns it by asking. The keep reads the same
+        // account the same way, keeps only for a session whose account waits, and answers nothing
+        // to anyone.
         return true;
       },
     },
   };
+
+  /**
+   * The most characters a place may have to be kept for a confirmation (`keepReturnTo`), as it is
+   * handed and as the return rule resolves it: the bound the door of a sign-in with a company holds
+   * a landing to (`ProviderSignIn.LANDING_MAX_LENGTH`).
+   */
+  private static readonly RETURN_TO_MAX_LENGTH = 2_048;
 
   /**
    * The signup flow's account creation + notification emails. Not RPC-reachable (deliberately
@@ -344,6 +356,39 @@ export class Signup implements SignupService {
     }
 
     return { state: UserAuth.isLoggedIn() ? 'confirmed' : 'nobody' };
+  }
+
+  /**
+   * Keeps where a sign-in returns to for the session's own account while it waits for its address
+   * to be confirmed: the confirmation's screen hands the place its address names, once as it stands.
+   * The place is kept beside the account for seven days at most, where no door reads it
+   * (`AuthChallenges.keepForConfirmation`); a later keep replaces it; and the route that confirms
+   * the address answers it once, in the account's own session (routes/verifyEmail).
+   *
+   * It keeps only what all of these hold for, and for anything else it keeps nothing, reads no row
+   * it need not, and answers the same nothing:
+   * - `returnTo` is a text of at most `RETURN_TO_MAX_LENGTH` characters;
+   * - the return rule reads it as a path of this site (`ReturnPath.of`), and that path, which is
+   *   what is kept, is within the same bound;
+   * - the session's own account waits (`EmailConfirmation.waitingAccount`): never a visitor, never
+   *   an account that answers as itself.
+   */
+  async keepReturnTo(returnTo: string): Promise<void> {
+    if (typeof returnTo !== 'string' || returnTo.length > Signup.RETURN_TO_MAX_LENGTH) {
+      return;
+    }
+
+    const place = ReturnPath.of(returnTo);
+    if (place === undefined || place.length > Signup.RETURN_TO_MAX_LENGTH) {
+      return;
+    }
+
+    const account = await new EmailConfirmation().waitingAccount();
+    if (!account) {
+      return;
+    }
+
+    await new AuthChallenges().keepForConfirmation(account.id, place);
   }
 
   /**
@@ -676,6 +721,9 @@ export class Signup implements SignupService {
    * - what the row holds after is said by what this sign-up starts with (`startedOverCells`);
    * - every tie of the account to a sign-in with a company and every passkey of the account are
    *   removed, each through its one owner, and for a start with a company the new tie is written;
+   * - where the earlier try's sign-in returns to, kept for its confirmation, is removed, through its
+   *   one owner (`AuthChallenges.dropKeptForConfirmation`): the account that is now this sign-up's
+   *   is answered no place another person's try kept;
    * - every session of the account ends, through the one class that ends an account's sessions, as
    *   the transaction's last write.
    * All of it commits together or not at all: a removal that fails, a tie that is not written and a
@@ -699,6 +747,8 @@ export class Signup implements SignupService {
       if ('provider' in account) {
         await this.writeFirstTie(held.id, account.provider.identity);
       }
+      // What the earlier try kept of where its sign-in returns to goes with the rest of that try.
+      await new AuthChallenges().dropKeptForConfirmation(held.id);
       await new AccountSessions().endAll(held.email);
       return true;
     });

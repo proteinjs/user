@@ -74,9 +74,12 @@ export const routes: { [name: string]: { path: string; method: 'get' | 'post' | 
   validateResetToken: { path: '/user/validate-reset-token', method: 'get' },
   /**
    * Confirms an account's email address from the token in its mailed link (`?token=`), answering
-   * `{ state: VerifyEmailState }` as JSON for the page that calls it (user-server
+   * `VerifyEmailAnswer` as JSON for the page that calls it (user-server
    * src/routes/verifyEmail.ts). The answer never names an address. A request that carries no token
    * and the member `VERIFY_EMAIL_KEPT` is answered for the link the route keeps for that browser.
+   * Where a place was kept for the account (`SignupService.keepReturnTo`), the answer that
+   * confirms the address carries where the sign-in returns to, once, and says it is not to be
+   * stored.
    */
   verifyEmail: { path: '/user/verify-email', method: 'get' },
   /**
@@ -99,6 +102,19 @@ export const routes: { [name: string]: { path: string; method: 'get' | 'post' | 
  * - 'invalid': unknown, malformed, already used, or replaced by a newer link.
  */
 export type VerifyEmailState = 'confirmed' | 'logInFirst' | 'expired' | 'invalid';
+
+/**
+ * The whole answer of `routes.verifyEmail`, in the one shape the route writes and the page reads:
+ * the state, and, with 'confirmed' alone, where the sign-in returns to (`returnTo`) where a place
+ * was kept for the account while it waited (`SignupService.keepReturnTo`) and the confirmation is
+ * asked of it. The place is a path of this site with its query, as it was kept, and it is answered
+ * once: the answer that carries it removes what was kept. The page judges it by the return rule
+ * before it goes there (user-ui `ReturnTo.answered`), as it judges a place its own address names.
+ * No other state carries a place.
+ */
+export type VerifyEmailAnswer =
+  | { state: 'confirmed'; returnTo?: string }
+  | { state: Exclude<VerifyEmailState, 'confirmed'> };
 
 /**
  * The one member, beside the token, a request to `routes.verifyEmail` may carry in its query. A

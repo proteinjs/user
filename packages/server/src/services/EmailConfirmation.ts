@@ -45,8 +45,9 @@ export interface DefaultEmailConfirmationConfigFactory extends Loadable {
  * (every service, every table, every page) is closed to it without a line of its own.
  *
  * What such a session can still reach of its own account goes through `waitingAccount`, and through
- * nothing else: the page's fact (scripts/SignInPageFactsScript), the re-send and the question on coming
- * back (services/Signup). The link's route (routes/verifyEmail) reads the session's address the same way.
+ * nothing else: the page's fact (scripts/SignInPageFactsScript), and the re-send, the question on coming
+ * back and the keep of where its sign-in returns to (services/Signup). The link's route
+ * (routes/verifyEmail) reads the session's address the same way.
  *
  * WHETHER AN ACCOUNT WAITS is answered in one place too (`waits`): it is held back, and it is one a
  * sign-up may start over. Its askers are the session's own read above, the one place an account's
@@ -134,7 +135,7 @@ export class EmailConfirmation {
   /**
    * THE SESSION'S WAITING ACCOUNT, READ DIRECTLY: the row of the session's address when that account
    * waits (`waits`), and nothing otherwise. Its session answers as nobody everywhere else,
-   * so this is the one way its own row is reached; its readers are the three named above and no more.
+   * so this is the one way its own row is reached; its readers are the four named above and no more.
    * Where no product asks for the confirmation nothing is read, the session included; a request that
    * answered as a signed-in account has no waiting account and costs no read.
    */
