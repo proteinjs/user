@@ -3,6 +3,82 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.14.0](https://github.com/proteinjs/user/compare/@proteinjs/user-ui@1.13.2...@proteinjs/user-ui@1.14.0) (2026-12-20)
+
+
+### Bug Fixes
+
+* a sign-in that failed with no line of the door's reads one way on every status, and the cancel's comments say what it does ([dc5bc4e](https://github.com/proteinjs/user/commit/dc5bc4e61641b29fd35f1b14717b265108727e00))
+* **confirm-email:** the confirm route keeps a mailed link for the one log-in that follows, and the page keeps nothing in the browser ([f87a96c](https://github.com/proteinjs/user/commit/f87a96c8d027b71fd6538f0901f3f981e3e20f08))
+* **confirm-email:** the waiting screen stands centered whole, in the steps of space the layout's other pages keep ([91d2a06](https://github.com/proteinjs/user/commit/91d2a060a7a36b18539b14f0b90ba218ba08354b))
+* **sign-in:** a company's row takes the address its sign-in returns to, a returning page draws its plain ground, and the rows' new look ([3bf9ffe](https://github.com/proteinjs/user/commit/3bf9ffedf31a24efe2f677db63459eca17465efe))
+* **sign-in:** a confirmation link handed to the page in place is followed ([6f40111](https://github.com/proteinjs/user/commit/6f401117ac528349b2ac2aa4cf540d67af57a4e7))
+* **sign-in:** a page offers a passkey only where a ceremony could start in its window, and the note of a way that cannot be used closes at a press anywhere ([6c73b9b](https://github.com/proteinjs/user/commit/6c73b9b3748c4bb8f18198ae5234f12e6e82bb2a))
+* **sign-in:** a return that took too long lands on the page it began on, with one plain line ([5d7a26e](https://github.com/proteinjs/user/commit/5d7a26e36ab949122eb5811f38ec72a2ebd608b2))
+* **sign-in:** on a dark page the note of a way that cannot be used stands as a dark raised surface ([596617e](https://github.com/proteinjs/user/commit/596617ed4326edddc38c9bc0e053eedf8c4d733a))
+* **sign-in:** the note of a way that cannot be used reads in even lines and lies over a whole line or none ([673bc50](https://github.com/proteinjs/user/commit/673bc50d6ef0ec2c38915375a679a890f2dcf4e2))
+* **sign-in:** the step after a password says how a person confirms ([8c787a0](https://github.com/proteinjs/user/commit/8c787a0f785d37787f15a6b4245ee726a311660a))
+* **sign-in:** where the device's own unlock cannot be used, the page names the way, with why behind one question mark ([1600fcf](https://github.com/proteinjs/user/commit/1600fcf39995314d59c11a110ada1ccccee9473b))
+* **ui:** a button in colors of its own paints nothing on its ground, so a company's row keeps its ground under a pointer ([52983be](https://github.com/proteinjs/user/commit/52983be9dd0ef1839d3cb55f2472df8d1eb1448b))
+* **ui:** an outlined button draws what it holds inside its stroke, so a company's row keeps its outline whole over its mark ([1402981](https://github.com/proteinjs/user/commit/140298182e3c5f1094775b9dee507824d8f48906))
+* **user-ui:** the log-in form hands a passkey step to its page ([cb3482c](https://github.com/proteinjs/user/commit/cb3482c57f32006c04d8354d3eae29e6ccfd07ab))
+* **user-ui:** the log-in page's message place reads a key every theme has ([8804373](https://github.com/proteinjs/user/commit/8804373824e9abba5282eae7c216596df60ff673)), closes [#f0f0f0](https://github.com/proteinjs/user/issues/f0f0f0) [#363636](https://github.com/proteinjs/user/issues/363636) [#3b3b3](https://github.com/proteinjs/user/issues/3b3b3)
+* **user-ui:** the waiting screen leaves once its session has ended somewhere else ([235557c](https://github.com/proteinjs/user/commit/235557c373811cde1ba7c28c358abb3534b5e301))
+* **user:** an administrative account's address is an admin's to change; round 1's residuals closed ([679b58b](https://github.com/proteinjs/user/commit/679b58b4287e78fdbb83444622f74555e37ee278))
+* **user:** one owner of the guard on an administrative account's identity; the catalog's third mark; the policy's one list ([b950f98](https://github.com/proteinjs/user/commit/b950f985c65e453ee352eac47c74cc96a5bb8911))
+* **user:** one reader of the sign-in door's answer, and the password step reads it closed too ([bf1d205](https://github.com/proteinjs/user/commit/bf1d205972e427f9badb46ee565b1c10addd146f))
+* **user:** the passkey step's client reads the door's answer closed, and the way back abandons a step in flight ([6213c96](https://github.com/proteinjs/user/commit/6213c968ccf2ee65a478a5c17a60afc9635a5a20))
+* **user:** the reset doors answer the 429 words; a new password that is no text is refused at the rules on every road ([3a29880](https://github.com/proteinjs/user/commit/3a298802c44a7452f5f9cba6bd2370ef9c136dcf))
+* **user:** the user table has no generic write door on either api; the session's edges honored; the mailed tokens tightened ([53c9c1e](https://github.com/proteinjs/user/commit/53c9c1eeba4c07a3a4eb07473238696bc508f48d))
+* **user:** the way back cancels the passkey request it abandons ([4d3c0ab](https://github.com/proteinjs/user/commit/4d3c0aba2dc5b4b4ef7c3359920beff026309ade))
+
+
+### Features
+
+* **sign-in:** a page that needs a session, opened with nobody signed in, sends the person to log in carrying that page ([6952fb7](https://github.com/proteinjs/user/commit/6952fb77358a196b34dcfaa0beecdc0b6548faaf))
+* **sign-in:** a session that waits is sent to the confirmation's screen carrying the page it asked for ([f429161](https://github.com/proteinjs/user/commit/f429161a7fafe78c8fa5fa1815ff0db56708ae3f))
+* **sign-in:** every sign-in page hands on where a person was going, and each ending lands there ([13c7e21](https://github.com/proteinjs/user/commit/13c7e214ca2333ba0b589aa1d1a61220cedf2e9d))
+* **sign-in:** the confirmation's screen hands the server where a person was going, and the link confirmed lands there ([5cc87fe](https://github.com/proteinjs/user/commit/5cc87fe8a45af981e00bc1fe2f7d62fec8a511ed))
+* **sign-in:** the reader of where a sign-in returns to carries the place onto a sign-in page ([0c2e0d9](https://github.com/proteinjs/user/commit/0c2e0d9e0dd88fd829a7b1d6d8f8f619cca17bfb))
+* **ui:** a product may hand a mark with its own words for the log-in page's passkey row ([db7cb67](https://github.com/proteinjs/user/commit/db7cb67fc70d35f8b9e7d87a907ddbdf20e93d00))
+* **ui:** a product may hand its own words for the device's unlock ([c4624c5](https://github.com/proteinjs/user/commit/c4624c5a48a7b7d089817acefa510c6819507c38))
+* **ui:** a sign-in lands on the login URL's returnTo when it is a same-origin path ([0889a4a](https://github.com/proteinjs/user/commit/0889a4aafe854989c6428600857207e5f462e8e8))
+* **ui:** the login page reads where to return from its URL's fragment ([d9e09bc](https://github.com/proteinjs/user/commit/d9e09bc3acaefca3020d1f4d7681393a29aa7eb5))
+* **user-server, user-ui:** Apple is a company a person can sign in with, and a product may name the size of a company's mark ([27d554f](https://github.com/proteinjs/user/commit/27d554f3ee9b849cf919c94d726c857c296a85c7))
+* **user-server:** a product says which companies a person can sign in with, and the page is told their keys ([e88ed55](https://github.com/proteinjs/user/commit/e88ed5594413f8d714336243233147902985107e))
+* **user-server:** the passkey list says whether a page may ask for a passkey right after a log-in ([933c46f](https://github.com/proteinjs/user/commit/933c46f808a2c1b722a484cc65274d3f3a281b51))
+* **user-ui:** a product's own app runs a sign-in with a company on the page it began on ([e97d306](https://github.com/proteinjs/user/commit/e97d306cdd3a80750609b6b91f8eb60d3bb29b5e))
+* **user-ui:** a signed-in person who opens Log in or Sign up lands on Home ([260f546](https://github.com/proteinjs/user/commit/260f5466869eddf09e18e141eaa445a307633ee5))
+* **user-ui:** one home for what an ending of a sign-in says, and the try of a log-in by a passkey alone ([74f1780](https://github.com/proteinjs/user/commit/74f17807978011edd2e0d732f074c824daaf69c5))
+* **user-ui:** the auth button gains an outlined form, a seat for a mark, and a way to take no tap without its busy mark ([b4d8b1f](https://github.com/proteinjs/user/commit/b4d8b1fc9f2be4629d3fc2fe0de134f01d12252b))
+* **user-ui:** the email confirmation's page, and the one screen a waiting session has ([e4fef29](https://github.com/proteinjs/user/commit/e4fef29e90fb9b72f476818fcd5652ec190c8caa))
+* **user-ui:** the log-in page asks a person who has just logged in to add a passkey ([de20891](https://github.com/proteinjs/user/commit/de208910ba336e6e273c2d0783430f113be0d0ab))
+* **user-ui:** the log-in page asks before an account is made, and the sign-up page shows a company's rows ([0979f12](https://github.com/proteinjs/user/commit/0979f12a4eaad636c2d9fe75126526e11a08f453))
+* **user-ui:** the log-in page can draw a passkey prompt ([4c373e3](https://github.com/proteinjs/user/commit/4c373e335035da607c93582f030f41fd4f9a1475))
+* **user-ui:** the log-in page says how to get an account ([aae301e](https://github.com/proteinjs/user/commit/aae301e2196458559fabc46ec54e4d5fa2bdb838))
+* **user-ui:** the log-in page shows a row for each company, finishes a company's return and names the company where a log-in can follow ([8192455](https://github.com/proteinjs/user/commit/81924552119f5bec101719908fc0c878bfd1c5ad))
+* **user-ui:** the log-in page's button logs a person in with a passkey alone, and its message place says the last thing said ([0cebf67](https://github.com/proteinjs/user/commit/0cebf67d2e8fe9e09fd3ad94a28ce61a3c324939))
+* **user-ui:** the outlined button wears colors of its own, and keeps the room of the widest words ([deeb733](https://github.com/proteinjs/user/commit/deeb733404ff9e415337b703ddc19faf887602d2))
+* **user-ui:** the prompt after a log-in says how a person logs in, centered ([8f66612](https://github.com/proteinjs/user/commit/8f66612d3848ac0d15d9cf5e69baf832e3e5b59a))
+* **user-ui:** the prompt's made title keeps the room of the offer's title ([bc16910](https://github.com/proteinjs/user/commit/bc1691027e3df7e6399ea62396d44a81e6a0596d))
+* **user-ui:** the sign-in pages' caller begins and finishes a sign-in with a company, and a log-in can say what its page showed ([88767db](https://github.com/proteinjs/user/commit/88767dbeda91b5c594975b58282fb65bd6acbf14))
+* **user-ui:** the sign-up form without an invite carries a hidden field and the product's timing token ([be129fb](https://github.com/proteinjs/user/commit/be129fb1d16a2daa2fc54d50666af075efd49923))
+* **user-ui:** the sign-up page without an invite asks an email and a password ([b5c75f8](https://github.com/proteinjs/user/commit/b5c75f835ea1bd92a60020415866b2f68b55c920))
+* **user-ui:** the sign-up page without an invite renders at once ([af274e3](https://github.com/proteinjs/user/commit/af274e38e93c770741bb3c7e081c5f63c0f430c7))
+* **user-ui:** the two calls of a log-in by a passkey alone, and the one reader hands a door's answer on to its asker ([87273c2](https://github.com/proteinjs/user/commit/87273c270b2cf7e8153783d047da0e7b3b8756a9))
+* **user-ui:** what an ending says for a sign-in with a company, and the product hands a company's mark ([2f6dff2](https://github.com/proteinjs/user/commit/2f6dff2bd6d63231c789ca98e8ed6ef51f453715))
+* **user, user-server, user-ui:** a sign-in with a company confirms the deletion of an account, and the company is told ([e3b5189](https://github.com/proteinjs/user/commit/e3b51898e76e73ff0147f919f2ca457f7ad2d274))
+* **user:** a step that adds a passkey keeps what the device answered ([fa12f66](https://github.com/proteinjs/user/commit/fa12f66ec17c666a76e13377bb795cfebde297dc))
+* **user:** an address a company does not prove still makes an account, which waits for its confirmation ([2ffa682](https://github.com/proteinjs/user/commit/2ffa68298d8baec1ede00a73a0dde6a8278f9dc6))
+* **user:** the login page runs the passkey step, and the client carries it ([66f79ec](https://github.com/proteinjs/user/commit/66f79ec2c2984c63e6a9de2fdc6902e78ce7c595))
+* **user:** the rule that keeps a return address on this site has one home, read by a page and by the server ([34d3c37](https://github.com/proteinjs/user/commit/34d3c378c9d0dcbbf6d79c184ef28b38ff5b5d36))
+* **user:** the sign-in pages' fact says where passkeys are on for every account ([125d907](https://github.com/proteinjs/user/commit/125d907bdafa11c4c01ab63c8a7f0e37c6bf02ef))
+* **user:** the words of the device's own unlock have one home ([05d10ec](https://github.com/proteinjs/user/commit/05d10ec279a32fae1e537eb48671e681aebd0cba))
+
+
+
+
+
 ## [1.13.2](https://github.com/proteinjs/user/compare/@proteinjs/user-ui@1.13.1...@proteinjs/user-ui@1.13.2) (2026-12-12)
 
 **Note:** Version bump only for package @proteinjs/user-ui

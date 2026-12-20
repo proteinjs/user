@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [1.3.7](https://github.com/proteinjs/user/compare/@proteinjs/user-auth@1.3.6...@proteinjs/user-auth@1.3.7) (2026-12-20)
+
+**Note:** Version bump only for package @proteinjs/user-auth
+
+
+
+
+
 ## [1.3.6](https://github.com/proteinjs/user/compare/@proteinjs/user-auth@1.3.5...@proteinjs/user-auth@1.3.6) (2026-10-29)
 
 **Note:** Version bump only for package @proteinjs/user-auth

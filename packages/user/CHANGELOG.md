@@ -3,6 +3,77 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.28.0](https://github.com/proteinjs/user/compare/@proteinjs/user@1.27.0...@proteinjs/user@1.28.0) (2026-12-20)
+
+
+### Bug Fixes
+
+* **confirm-email:** the confirm route keeps a mailed link for the one log-in that follows, and the page keeps nothing in the browser ([f87a96c](https://github.com/proteinjs/user/commit/f87a96c8d027b71fd6538f0901f3f981e3e20f08))
+* **sign-in:** a page offers a passkey only where a ceremony could start in its window, and the note of a way that cannot be used closes at a press anywhere ([6c73b9b](https://github.com/proteinjs/user/commit/6c73b9b3748c4bb8f18198ae5234f12e6e82bb2a))
+* **sign-in:** a return that took too long lands on the page it began on, with one plain line ([5d7a26e](https://github.com/proteinjs/user/commit/5d7a26e36ab949122eb5811f38ec72a2ebd608b2))
+* **user-server:** a sign-up's email must be an email address, and the sign-in pages' facts are written as values ([f465a30](https://github.com/proteinjs/user/commit/f465a302916806429444747aa573d3efe7e218bd))
+* **user-server:** Microsoft's rule on a proven email is three things, and a library that cannot load is raised ([6d647a0](https://github.com/proteinjs/user/commit/6d647a0271472980c8e4e5644ef6ee947c17da70))
+* **user-ui:** the waiting screen leaves once its session has ended somewhere else ([235557c](https://github.com/proteinjs/user/commit/235557c373811cde1ba7c28c358abb3534b5e301))
+* **user:** a GET at the sign-out path is refused with 405 and ends nothing ([9d373d5](https://github.com/proteinjs/user/commit/9d373d518e75d6f5301f5681e85d29c7d5806c96))
+* **user:** a passkey act answers without waiting for its mail; a session holds one open step per act ([0db1b35](https://github.com/proteinjs/user/commit/0db1b35f33bdab15fd3b6f5a6ebc77d88bf113d0))
+* **user:** a reset's confirmation is refused before its step is written; one owner of who may reset whose passkeys ([828979a](https://github.com/proteinjs/user/commit/828979ab22f15cf0de7a45ab5c536d5cf27460e9))
+* **user:** a scoped table's accessible scopes are for reading ([92daf88](https://github.com/proteinjs/user/commit/92daf88f653fdf6d21aac01174581ad1999316b4))
+* **user:** an administrative account's address is an admin's to change; round 1's residuals closed ([679b58b](https://github.com/proteinjs/user/commit/679b58b4287e78fdbb83444622f74555e37ee278))
+* **user:** one owner of the guard on an administrative account's identity; the catalog's third mark; the policy's one list ([b950f98](https://github.com/proteinjs/user/commit/b950f985c65e453ee352eac47c74cc96a5bb8911))
+* **user:** the user table has no generic write door on either api; the session's edges honored; the mailed tokens tightened ([53c9c1e](https://github.com/proteinjs/user/commit/53c9c1eeba4c07a3a4eb07473238696bc508f48d))
+
+
+### Features
+
+* **server:** a deletion takes one confirmation, and the list says which proofs an account may give ([1c605c8](https://github.com/proteinjs/user/commit/1c605c82d1d71403c93d5aca992e2fe933ce1400))
+* **sign-in:** the server keeps where a sign-in returns to for an account that waits, and answers it once with the confirmation ([3dd887e](https://github.com/proteinjs/user/commit/3dd887eaf5a39044546648d30db5182eb9cd2698))
+* **user-server, user-ui:** Apple is a company a person can sign in with, and a product may name the size of a company's mark ([27d554f](https://github.com/proteinjs/user/commit/27d554f3ee9b849cf919c94d726c857c296a85c7))
+* **user-server:** a log-in by a passkey alone, with nothing typed, where a product turns passkeys on for every account ([58fe637](https://github.com/proteinjs/user/commit/58fe637d1f8d4c6813a4c077b8e85e8848a3b298))
+* **user-server:** a person signs in with a company: the start, the callback and the finish ([876376a](https://github.com/proteinjs/user/commit/876376aec53678d4610041f899156a42f86087c0))
+* **user-server:** a product says which companies a person can sign in with, and the page is told their keys ([e88ed55](https://github.com/proteinjs/user/commit/e88ed5594413f8d714336243233147902985107e))
+* **user-server:** a sign-up without an invite asks an email and a password, and a signed-in request makes nothing ([698728e](https://github.com/proteinjs/user/commit/698728e7331b0fe914c5d4fee0f3751431b3da9b))
+* **user-server:** a try at signing in with a company is a row of the challenge table ([a8e80f3](https://github.com/proteinjs/user/commit/a8e80f378dfc31035c1a9cc14290020b4616695d))
+* **user-server:** an account is told by mail when a log-in joins a sign-in at a company to it ([bf60370](https://github.com/proteinjs/user/commit/bf603707c77fe37c4a17f43395eddad7e14c354e))
+* **user-server:** an account that must use a passkey logs in with it alone ([8ddc47d](https://github.com/proteinjs/user/commit/8ddc47d489968d6493682fe4eb0a663786b6bef0))
+* **user-server:** an account that need not use a passkey confirms an add or a removal with a passkey or its password ([735ef3b](https://github.com/proteinjs/user/commit/735ef3bc4210aa5d821ee40b3b3f7480412ac93f))
+* **user-server:** the email confirmation is asked of an account as it is made, and of no account made before ([230de26](https://github.com/proteinjs/user/commit/230de264e56b9aeea509474890dfc71cb3c0d608))
+* **user-server:** the endings of a sign-in with a company by name, and the joining rules ([4c120fe](https://github.com/proteinjs/user/commit/4c120fe8b7eebeefae0cda9f80bf7ff70c582da5))
+* **user-server:** the passkey list says whether a page may ask for a passkey right after a log-in ([933c46f](https://github.com/proteinjs/user/commit/933c46f808a2c1b722a484cc65274d3f3a281b51))
+* **user-server:** what a company's answer proved is kept for one log-in, as a row of the challenge table ([11e7b0c](https://github.com/proteinjs/user/commit/11e7b0c90a644e5b29b5e58b88ca0556dc4b4cd7))
+* **user-server:** what a session that waits for its email confirmation can still reach of its own account ([b9b3d73](https://github.com/proteinjs/user/commit/b9b3d7387ac559a13ee6bd98df84d081b4ed0243))
+* **user-server:** where the confirmation is asked, the link confirms only in its account's own session ([4c33807](https://github.com/proteinjs/user/commit/4c33807aeb222ad0f49ee305b43518835b34681a))
+* **user, user-server, user-ui:** a sign-in with a company confirms the deletion of an account, and the company is told ([e3b5189](https://github.com/proteinjs/user/commit/e3b51898e76e73ff0147f919f2ca457f7ad2d274))
+* **user, user-server:** a sheet of the device's own signs a person in with a company ([0d5b088](https://github.com/proteinjs/user/commit/0d5b088ff2e9230ad35e2c392cb74bd1ad56d246))
+* **user, user-server:** a sign-in with a company makes an account ([3d69e46](https://github.com/proteinjs/user/commit/3d69e46a7dff2b818b4a9809af45d48536590d69))
+* **user, user-server:** a sign-in with a company returns to the product's own app ([4e67dbd](https://github.com/proteinjs/user/commit/4e67dbd4c852d65d140151d799b482d12ae681ff))
+* **user, user-server:** a signed-in person whose account holds no password asks for the mail that sets one ([f593182](https://github.com/proteinjs/user/commit/f593182c2e4fdb4cc68b199d228cf6db3f70d4b1))
+* **user, user-server:** an account may hold no password ([5dd7788](https://github.com/proteinjs/user/commit/5dd7788287c2bdb30a2021f4a06ee3f3e5dc62ec))
+* **user, user-server:** an account that holds no password confirms its acts with a company it is tied to ([e31569f](https://github.com/proteinjs/user/commit/e31569f8834d30ce5a5f8df480bb1964eea4370d))
+* **user, user-server:** an admin's act that takes a confirmation away leaves the account not asked to confirm ([cd72031](https://github.com/proteinjs/user/commit/cd720311168f9739924aadb1b60d509f62554858))
+* **user:** a machine credential's mint writes its audit row, in one transaction with the credential ([8a4a588](https://github.com/proteinjs/user/commit/8a4a588782ac30379701ea9cc77540b7fb97fc07))
+* **user:** a page can ask whether this device itself can make a passkey ([9d31f9c](https://github.com/proteinjs/user/commit/9d31f9c1475b47d815c07ddaab732a3c25267268))
+* **user:** a person's own passkeys, and an admin's reset of another person's ([d63a406](https://github.com/proteinjs/user/commit/d63a40640e13c2c7b1c7a83cf71831e0e282205f))
+* **user:** a step that adds a passkey keeps what the device answered ([fa12f66](https://github.com/proteinjs/user/commit/fa12f66ec17c666a76e13377bb795cfebde297dc))
+* **user:** a table that ties a sign-in at a company to one account ([0096f87](https://github.com/proteinjs/user/commit/0096f877fd15d58586b99ffa5eb016d16ecd4e2f))
+* **user:** adding a passkey opens to every account where a product turns passkeys on, and the list says what a page may offer ([f38fafc](https://github.com/proteinjs/user/commit/f38fafc54baa1ea96be51aac5048ff85a9b60915))
+* **user:** an address a company does not prove still makes an account, which waits for its confirmation ([2ffa682](https://github.com/proteinjs/user/commit/2ffa68298d8baec1ede00a73a0dde6a8278f9dc6))
+* **user:** every page says at load whether sign-up is open ([4faa1ce](https://github.com/proteinjs/user/commit/4faa1ce0c16532f7014481f841e3926e5cbf4b80))
+* **user:** one home for the name of the header of a log-in made where its page showed what was kept for it ([70b8bb0](https://github.com/proteinjs/user/commit/70b8bb037b98816b52e6e0732da775b4cc57003e))
+* **user:** PasskeyCeremonies answers at once whether a passkey can start here, with the product's word ([cd3d9c3](https://github.com/proteinjs/user/commit/cd3d9c38d21233df5c89f0d212275598bf1a4ec5))
+* **user:** the admin's count answers whether the account must use a passkey and whether the caller may reset it ([260ff3a](https://github.com/proteinjs/user/commit/260ff3a32bd71e71aa6ebe8511726903e44a334e))
+* **user:** the indexes the passkey step reads by; the catalog's administrative mark pinned at its owner ([25bc18b](https://github.com/proteinjs/user/commit/25bc18ba562ab35007e4b979243f0a7383f45e54))
+* **user:** the login page runs the passkey step, and the client carries it ([66f79ec](https://github.com/proteinjs/user/commit/66f79ec2c2984c63e6a9de2fdc6902e78ce7c595))
+* **user:** the passkey and sign-in challenge tables, with no door on either api ([ddcc353](https://github.com/proteinjs/user/commit/ddcc353660b13a93e2b4c62fed248d48970a25b7))
+* **user:** the rule that keeps a return address on this site has one home, read by a page and by the server ([34d3c37](https://github.com/proteinjs/user/commit/34d3c378c9d0dcbbf6d79c184ef28b38ff5b5d36))
+* **user:** the sign-in pages' fact says where passkeys are on for every account ([125d907](https://github.com/proteinjs/user/commit/125d907bdafa11c4c01ab63c8a7f0e37c6bf02ef))
+* **user:** the WebAuthn libraries a passkey second factor is built on ([94a6d16](https://github.com/proteinjs/user/commit/94a6d16024be0e4da8be8fdec54b7f822f90bf44))
+* **user:** the words of the device's own unlock have one home ([05d10ec](https://github.com/proteinjs/user/commit/05d10ec279a32fae1e537eb48671e681aebd0cba))
+* **user:** what begins an add of a passkey is declared once, beside the service's declaration ([772c24c](https://github.com/proteinjs/user/commit/772c24ccafd19c88e979341b41444b399e37118c))
+
+
+
+
+
 # [1.27.0](https://github.com/proteinjs/user/compare/@proteinjs/user@1.26.0...@proteinjs/user@1.27.0) (2026-12-12)
 
 
