@@ -15,15 +15,23 @@ const WORDS = {
 };
 
 /**
- * The note's ground and ink: the page's own turned around, a dark note on a light page and a light
- * one on a dark page, from the grays every theme holds. The ground is whole, so nothing the note
- * lies over shows through its words.
+ * The note's ground, its ink and its edge, by the page it stands on. On a light page the page's own
+ * are turned around: a dark note with white words, from the grays every theme holds, and no edge,
+ * since its ground sets it off the page. On a dark page the note is a raised surface of the page
+ * itself and is not turned around: its ground is the theme's paper, its words are the theme's
+ * reading ink, and a fine edge of the theme's divider sets a dark note off a dark page. The arrow
+ * wears the same ground, and the edge runs on around its two outer sides, so it reads whole around
+ * the note. The ground is whole on both pages, so nothing the note lies over shows through its
+ * words. Every value is a name every theme holds.
  */
-function noteFace(theme: Theme): { ground: string; ink: string } {
+function noteFace(theme: Theme): { ground: string; ink: string; edge?: string } {
   return theme.palette.mode === 'dark'
-    ? { ground: theme.palette.grey[300], ink: theme.palette.grey[900] }
+    ? { ground: theme.palette.background.paper, ink: theme.palette.text.primary, edge: theme.palette.divider }
     : { ground: theme.palette.grey[800], ink: theme.palette.common.white };
 }
+
+/** The fine edge as a style sheet writes it, where the note wears one. */
+const edgeOf = (face: { edge?: string }) => (face.edge ? `1px solid ${face.edge}` : undefined);
 
 /**
  * The note's type: the page's small text, with a pointer and with a finger alike, in even lines set
@@ -139,9 +147,18 @@ export const DeviceUnlockNotAvailable: React.FC = () => {
             slotProps={{
               popper: NOTE_STANDS,
               tooltip: {
-                sx: (theme) => ({ ...NOTE_TYPE, color: noteFace(theme).ink, backgroundColor: noteFace(theme).ground }),
+                sx: (theme) => ({
+                  ...NOTE_TYPE,
+                  color: noteFace(theme).ink,
+                  backgroundColor: noteFace(theme).ground,
+                  border: edgeOf(noteFace(theme)),
+                }),
               },
-              arrow: { sx: (theme) => ({ color: noteFace(theme).ground }) },
+              // The arrow is a turned square of the note's ground, cut to a point by its own box: its
+              // edge is the square's, which shows on the point's two outer sides alone.
+              arrow: {
+                sx: (theme) => ({ color: noteFace(theme).ground, '&::before': { border: edgeOf(noteFace(theme)) } }),
+              },
             }}
           >
             <ButtonBase
