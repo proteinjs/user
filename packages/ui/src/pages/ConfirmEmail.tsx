@@ -157,15 +157,16 @@ class LinkInTheAddress {
  * of a link: a sign-in with a company went on as a sign-up at that address, and a mail went to it. The
  * address the screen names is the one that sign-in's door answered, and nothing else.
  *
- * What the address says of a link is read once, as the page first renders: the page takes its marks
- * off the address while it stands. The page keeps the link's value nowhere but in that one read.
+ * What the address says of a link is read once, as the page is first rendered at an address the router
+ * holds (`ConfirmEmailComponent` mounts it anew for each): the page takes its marks off the address while
+ * it stands. The page keeps the link's value nowhere but in that one read.
  *
  * EVERY ACT HERE THAT CHANGES WHO THE SESSION IS LOADS ITS DESTINATION ANEW (`window.location.replace`):
  * a confirmation loads the root, Log out loads Log in, Use a different email loads Sign up. The page's
  * fact that the session waits is written once, at load; a move inside the page would keep it, and the
  * container would send a visitor straight back here.
  */
-const ConfirmEmailComponent: React.FC = () => {
+const ConfirmEmailAtItsAddress: React.FC = () => {
   const [link] = useState(() => ({ stands: LinkInTheAddress.stands(), token: LinkInTheAddress.token() }));
   // Read on a line of its own, on every render, and chosen between afterwards: a hook is never
   // called on one side of a choice.
@@ -175,6 +176,22 @@ const ConfirmEmailComponent: React.FC = () => {
   }
 
   return link.stands ? <LinkLanding token={link.token} /> : <WithoutALink linkGone={false} />;
+};
+
+/**
+ * THE PAGE IS MOUNTED ANEW FOR EACH ADDRESS THE ROUTER HOLDS, by that address's path and query. A
+ * product's own app may hand a mailed link to the router in place, with no page loaded, while this page
+ * already stands as the waiting screen of the person who signed up there. The address then holds the
+ * link's value under a page that has read its address already, and the link would never be followed.
+ * Under a key made of the router's path and query, what the page draws is mounted anew at that address
+ * and reads it as a first render does: the link is followed there as a page opened at it follows it,
+ * once. The fragment is no part of the key. Neither are the marks the page takes off the address the
+ * browser holds: it changes that address without the router, so taking a mark off mounts nothing anew
+ * and asks the route nothing again.
+ */
+const ConfirmEmailComponent: React.FC = () => {
+  const { pathname, search } = useLocation();
+  return <ConfirmEmailAtItsAddress key={`${pathname}${search}`} />;
 };
 
 /**
