@@ -505,15 +505,22 @@ describe("the email confirmation's page", () => {
   /**
    * Opens the page at the mail's link, under React's strict mode (which runs an effect twice): the
    * route answers `state`, every POST is recorded and answered with no error. Resolves with every
-   * request the link's route was asked. `carried` is the fragment of the address the router stands
-   * at, where a case names one.
+   * request the link's route was asked. Where a case names them: `carried` is the fragment of the
+   * address the router stands at, and `returnTo` is what the route answers beside its state.
    */
-  async function openTheLink(state: VerifyEmailState, carried = ''): Promise<string[]> {
+  async function openTheLink(
+    state: VerifyEmailState,
+    { carried = '', returnTo }: { carried?: string; returnTo?: unknown } = {}
+  ): Promise<string[]> {
     const asked: string[] = [];
     (global as any).fetch = jest.fn(async (path: string, init?: { method?: string; body?: string }) => {
       if (path.startsWith(routes.verifyEmail.path)) {
         asked.push(path);
-        return { status: 200, statusText: 'OK', json: async () => ({ state }) };
+        return {
+          status: 200,
+          statusText: 'OK',
+          json: async () => (returnTo === undefined ? { state } : { state, returnTo }),
+        };
       }
       if (init?.method === 'post') {
         posts.push({ path, body: JSON.parse(init.body ?? '{}') });
@@ -553,13 +560,35 @@ describe("the email confirmation's page", () => {
     });
   }
 
-  it('with a token, the page asks once and follows the answer: confirmed loads the root; log in first shows the log-in form, and a log-in reloads the same address', async () => {
+  it('with a token, the page asks once and follows the answer: confirmed loads the root, or the place the route answered where that is a path of this site; log in first shows the log-in form, and a log-in reloads the same address', async () => {
     let asked = await openTheLink('confirmed');
 
     expect(asked).toEqual([`${routes.verifyEmail.path}?token=${TOKEN}`]);
     expect(location.replace.mock.calls).toEqual([['/']]);
     // Nothing is said, and nothing but the ground painted.
     expect(container.textContent).toBe('');
+
+    // Confirmed, with where the sign-in returns to as the route answered it: that place is loaded anew.
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    asked = await openTheLink('confirmed', { returnTo: PLACE });
+    expect(asked).toHaveLength(1);
+    expect(location.replace.mock.calls).toEqual([[PLACE]]);
+    expect(container.textContent).toBe('');
+    // What the route answers is judged as a place in an address is: anything that is no path of this
+    // site loads the root, and is never loaded as it came.
+    for (const refused of [
+      'https://evil.example/steal',
+      '//evil.example/steal',
+      'document?id=42',
+      42,
+      { path: PLACE },
+    ]) {
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      await openTheLink('confirmed', { returnTo: refused });
+      expect(location.replace.mock.calls).toEqual([['/']]);
+    }
 
     await act(async () => root.unmount());
     root = createRoot(container);
@@ -664,7 +693,7 @@ describe("the email confirmation's page", () => {
     // With a place named: Log in, with the same sentence, at an address that carries the place on.
     await act(async () => root.unmount());
     root = createRoot(container);
-    await openTheLink('invalid', GOING_THERE);
+    await openTheLink('invalid', { carried: GOING_THERE });
     expect(movedToAddress).toBe(`/${uiRoutes.auth.login}${GOING_THERE}`);
     expect(movedTo?.state).toEqual({ message: WORDS.linkGoneLogIn });
 
@@ -679,7 +708,7 @@ describe("the email confirmation's page", () => {
     // With a place named: the signed-in person goes to that place, by a move inside the page.
     await act(async () => root.unmount());
     root = createRoot(container);
-    await openTheLink('invalid', GOING_THERE);
+    await openTheLink('invalid', { carried: GOING_THERE });
     expect([movedToAddress, movedTo?.how]).toEqual([PLACE, 'REPLACE']);
     expect(location.replace).not.toHaveBeenCalled();
   });
