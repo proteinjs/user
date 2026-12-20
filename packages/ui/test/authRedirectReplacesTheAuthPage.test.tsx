@@ -2753,11 +2753,12 @@ describe('a session that waits for its email confirmation', () => {
     });
   }
 
-  it("opening any other page, one open to everyone included, is replaced to the confirmation's address before anything of that page renders", async () => {
+  it("opening any other page, one open to everyone included, is replaced to the confirmation's address before anything of that page renders, and that address carries where the person was going: the page that was asked for, with its query, or the place a sign-in page's own address names", async () => {
     pageSaysTheSessionWaits();
-    let arrived: { pathname: string; how: string } | undefined;
+    let arrived: { pathname: string; how: string; carried: string } | undefined;
     const ConfirmationProbe = () => {
-      arrived = { pathname: useLocation().pathname, how: useNavigationType() };
+      const { pathname, hash } = useLocation();
+      arrived = { pathname, how: useNavigationType(), carried: hash };
       return null;
     };
     let rendered = 0;
@@ -2771,15 +2772,19 @@ describe('a session that waits for its email confirmation', () => {
       },
     });
 
-    const pages: Array<[string, Page['auth']]> = [
-      ['settings', { allUsers: true }],
-      ['login', { public: true }],
+    /** Each page by its path, the address it was asked for at, who may see it, and what the confirmation's address carries. */
+    const pages: Array<[string, string, Page['auth'], string]> = [
+      ['settings', '/settings', { allUsers: true }, `#${ReturnTo.PARAM}=%2Fsettings`],
+      ['somewhere/42', PLACE, { public: true }, GOING_THERE],
+      // A sign-in page is never a place itself: it hands on what its own address names, or nothing.
+      ['login', '/login', { public: true }, ''],
+      ['login', `/login${GOING_THERE}`, { public: true }, GOING_THERE],
     ];
-    for (const [path, auth] of pages) {
+    for (const [path, asked, auth, carried] of pages) {
       arrived = undefined;
       await act(async () => {
         root.render(
-          <MemoryRouter key={path} initialEntries={[`/${path}`]}>
+          <MemoryRouter key={asked} initialEntries={[asked]}>
             <Routes>
               <Route path={`/${path}`} element={<AuthenticatedPageContainer page={pageAt(path, auth)} />} />
               <Route path={CONFIRMATION} element={<ConfirmationProbe />} />
@@ -2787,7 +2792,7 @@ describe('a session that waits for its email confirmation', () => {
           </MemoryRouter>
         );
       });
-      expect(arrived).toEqual({ pathname: CONFIRMATION, how: 'REPLACE' });
+      expect(arrived).toEqual({ pathname: CONFIRMATION, how: 'REPLACE', carried });
     }
     expect(rendered).toBe(0);
   });

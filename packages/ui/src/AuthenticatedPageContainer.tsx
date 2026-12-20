@@ -1,8 +1,9 @@
 import React from 'react';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { PageContainer, PageContainerProps } from '@proteinjs/ui';
 import { guestUser, UserAuth, UserRepo, uiRoutes } from '@proteinjs/user';
 import { AuthApi } from './auth/AuthApi';
+import { ReturnTo } from './auth/ReturnTo';
 import { canViewPage, waitingSessionDestination } from './pageAuth';
 import { installUserPresenceReporter } from './presence/installUserPresenceReporter';
 
@@ -19,12 +20,18 @@ export function AuthenticatedPageContainer(props: AuthenticatedPageContainerProp
     installUserPresenceReporter();
   }, []);
 
+  // The router's address: the page that was asked for. Read on a line of its own, on every render,
+  // and chosen between afterwards: a hook is never called on one side of a choice.
+  const location = useLocation();
+
   // A session whose account waits for its email address to be confirmed has one screen. Sent there,
   // replaced in history, before anything of the routed page paints — sent, not rendered in place: a
   // product reads the ROUTED page for what surrounds it, so the routed page must be the one that paints.
+  // The address it is sent to carries the page that was asked for (`ReturnTo.onto`): that is where
+  // the person was going, and the confirmation's screen hands it on from there.
   const confirmEmailAt = waitingSessionDestination(props.page);
   if (confirmEmailAt) {
-    return <Navigate to={confirmEmailAt} replace />;
+    return <Navigate to={ReturnTo.onto(confirmEmailAt, location)} replace />;
   }
 
   return (
