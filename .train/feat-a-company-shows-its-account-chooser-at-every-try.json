@@ -1,7 +1,0 @@
-{
-  "branch": "feat/a-company-shows-its-account-chooser-at-every-try",
-  "packages": ["server"],
-  "suites": ["packages/server/test/SignInProviders.test.ts"],
-  "removes": [],
-  "notes": "One more fixed pair in the address a company's description builds for a try, prompt=select_account: the company shows its own page for choosing an account at every try, also to a person who is signed in to only one account there. It carries no section: nothing calls the address yet, so a person meets nothing new until a route begins a sign-in with a company, and that route's manifest is where its line belongs. Google and Microsoft take the same value, each read from the company's own page on 2026-12-13 and named in its description's note, so it is one line in the list every description shares. A description at addresses a product handed carries the pair too, so a development provider that answers in a company's place is asked with it. One suite, changed: the built case that holds the pairs of the address to an exact set gains the pair. Needs first: feat/a-companys-description-its-check-and-the-endings, which it stands over (3866230f). Held: nothing published."
-}
