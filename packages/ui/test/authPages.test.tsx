@@ -146,6 +146,73 @@ describe('auth pages', () => {
     expect(html.toLowerCase()).toContain('autocomplete="username"');
   });
 
+  it("every line from one sign-in page to another carries where the person was going: the log-in page's lines to forgot password and to Sign up, the sign-up page's line to Log in and its closed panel's, and the reset page's way back to Log in from its form and from its answer; the product's own line carries nothing", async () => {
+    const CARRIED = `#returnTo=${encodeURIComponent('/document?id=42&invite=abc')}`;
+    const Login = loginPage.component;
+    const Signup = signupPage.component;
+    const ForgotPassword = forgotPasswordPage.component;
+    /** The addresses of the links a page renders where the router stands at `address`. */
+    const linksAt = (address: string, node: React.ReactElement) =>
+      linkTargets(renderToStaticMarkup(<MemoryRouter initialEntries={[address]}>{node}</MemoryRouter>));
+    window.history.replaceState({}, '', '/signup');
+    registered = PRODUCT;
+
+    // The log-in page: forgot password, and Sign up where sign-up is open.
+    pageSays(true);
+    expect(linksAt(`/login${CARRIED}`, <Login urlParams={{}} />)).toEqual([
+      `/login/forgot-password${CARRIED}`,
+      `/signup${CARRIED}`,
+    ]);
+    // Where sign-up is closed the second line is the product's own, as the product wrote it.
+    pageSays(false);
+    expect(linksAt(`/login${CARRIED}`, <Login urlParams={{}} />)).toEqual([
+      `/login/forgot-password${CARRIED}`,
+      PRODUCT.signupClosedLine.href,
+    ]);
+    // The sign-up page's closed panel, and, where sign-up is open, the line under its form.
+    expect(linksAt(`/signup${CARRIED}`, <Signup urlParams={{}} />)).toEqual([`/login${CARRIED}`]);
+    pageSays(true);
+    expect(linksAt(`/signup${CARRIED}`, <Signup urlParams={{}} />)).toEqual([`/login${CARRIED}`]);
+    // The reset page's way back, under its form...
+    expect(linksAt(`/login/forgot-password${CARRIED}`, <ForgotPassword urlParams={{}} />)).toEqual([
+      `/login${CARRIED}`,
+    ]);
+
+    // ... and on the answer that takes the form's place once a link was asked for.
+    (global as any).fetch = jest.fn(async () => ({
+      status: 200,
+      statusText: 'OK',
+      json: async () => ({ message: 'An answer.' }),
+    }));
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={[`/login/forgot-password${CARRIED}`]}>
+            <ForgotPassword urlParams={{}} />
+          </MemoryRouter>
+        );
+      });
+      const email = container.querySelector('input[name="email"]') as HTMLInputElement;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(email, 'ada@example.com');
+      await act(async () => {
+        container.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      expect(container.textContent).toContain('An answer.');
+      expect(Array.from(container.querySelectorAll('a')).map((link) => link.getAttribute('href'))).toEqual([
+        `/login${CARRIED}`,
+      ]);
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+      delete (global as any).fetch;
+      delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
+    }
+  });
+
   it('password reset without a token renders the invalid-link state, never the form', () => {
     const PasswordReset = passwordResetPage.component;
     const html = render(<PasswordReset urlParams={{}} />);

@@ -42,12 +42,13 @@ function arrivalLine(state: unknown, name: keyof LoginLocationState): string | u
 
 /**
  * The line under "Forgot password?" that says how to get an account: the sign-up page where the page
- * says sign-up is open; the product's own line (AuthPageProduct) where it is closed; none when closed and
- * no product registered one.
+ * says sign-up is open, at `signup`, the address the page hands it, which carries where the person was
+ * going; the product's own line (AuthPageProduct) where it is closed, as the product wrote it; none when
+ * closed and no product registered one.
  */
-function newAccountLine(): { words: string; href: string } | undefined {
+function newAccountLine(signup: string): { words: string; href: string } | undefined {
   if (SignInPageFacts.signupOpen()) {
-    return { words: 'New here? Create your account', href: `/${uiRoutes.auth.signup}` };
+    return { words: 'New here? Create your account', href: signup };
   }
   return AuthPageProducts.registered()?.signupClosedLine;
 }
@@ -102,11 +103,12 @@ const LoginComponent: React.FC = () => {
     stepLine: passkey.returnedWith,
     emptyStepLine: passkey.leave,
   });
-  const accountLine = newAccountLine();
   // Where a successful sign-in lands: the same-origin path the URL's fragment asked for, else home.
-  // The links below to forgot password and the line on how to get an account leave it behind on
-  // purpose: each starts a flow of its own that does not end in a sign-in on this page.
+  // The links below to forgot password and to the sign-up page carry it on (`ReturnTo.onto`): a
+  // person who goes there is still going where they were going. The product's own line, where
+  // sign-up is closed, is the product's, and carries nothing.
   const landing = ReturnTo.landing(location.hash);
+  const accountLine = newAccountLine(ReturnTo.onto(`/${uiRoutes.auth.signup}`, location));
   // Back from a company's page: its sign-in is finished here, and lands where a log-in lands.
   const returning = useProviderReturn({ page: 'log-in', tries, destination: landing });
 
@@ -185,7 +187,9 @@ const LoginComponent: React.FC = () => {
           inPlace={returning.inPlace}
         />
         <Box sx={{ display: 'flex', justifyContent: 'center', mt: 3 }}>
-          <AuthQuietLink href={`/${uiRoutes.auth.forgotPassword}`}>Forgot password?</AuthQuietLink>
+          <AuthQuietLink href={ReturnTo.onto(`/${uiRoutes.auth.forgotPassword}`, location)}>
+            Forgot password?
+          </AuthQuietLink>
         </Box>
         {accountLine && (
           <Box sx={{ display: 'flex', justifyContent: 'center' }}>

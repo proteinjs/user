@@ -9,6 +9,7 @@
 import React from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
+import { MemoryRouter } from 'react-router-dom';
 import { forgotPasswordPage } from '../src/pages/ForgotPassword';
 
 declare global {
@@ -42,8 +43,13 @@ function type(input: HTMLInputElement, value: string) {
 
 async function askForALink(email: string) {
   const ForgotPassword = forgotPasswordPage.component;
+  // The page renders under the app's router: its way back to the log-in page reads the router's address.
   await act(async () => {
-    root.render(<ForgotPassword urlParams={{}} />);
+    root.render(
+      <MemoryRouter>
+        <ForgotPassword urlParams={{}} />
+      </MemoryRouter>
+    );
   });
   await act(async () => {
     type(document.getElementById('auth-field-Email') as HTMLInputElement, email);

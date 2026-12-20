@@ -13,6 +13,7 @@ import { AuthApi } from '../auth/AuthApi';
 import { CreateAccountQuestion } from '../auth/CreateAccountQuestion';
 import { LoginForm } from '../auth/LoginForm';
 import { ProviderSignInAttempt } from '../auth/ProviderSignInAttempt';
+import { ReturnTo } from '../auth/ReturnTo';
 import { SignInPageFacts } from '../auth/SignInPageFacts';
 import { SignInPasskeyStep, usePasskeyStep } from '../auth/SignInPasskeyStep';
 import { SignInTries, useSignInTries } from '../auth/SignInProviderButtons';
@@ -217,6 +218,9 @@ const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
   // The one owner of what this screen last said, as on the log-in page: the line a passkey step ended
   // on and what a return from a company ended on are each written into it.
   const tries = useSignInTries({ arrival: undefined, stepLine: passkey.returnedWith, emptyStepLine: passkey.leave });
+  // The router's address of this page: where it says the person was going is where a session that
+  // no longer waits is sent on (`leftIfNoLongerWaiting`).
+  const location = useLocation();
   // The address loaded anew under the session a log-in on this screen makes, by the form, by the
   // device's own step or by a company: read from the address the browser holds as this render runs.
   const destination = LinkInTheAddress.afterALogIn();
@@ -251,7 +255,7 @@ const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
         return 'logInFirst';
       }
       // A question that cannot be answered leaves the page's fact standing.
-      if (SignInPageFacts.awaitingEmailConfirmation() && (await leftIfNoLongerWaiting().catch(() => false))) {
+      if (SignInPageFacts.awaitingEmailConfirmation() && (await leftIfNoLongerWaiting(location).catch(() => false))) {
         return undefined;
       }
       return 'linkGone';
@@ -338,12 +342,16 @@ const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
 
 /**
  * With no link to follow (none was carried, or the one carried no longer works): a signed-in person is
- * sent to the root, a waiting session sees the waiting screen, and anyone else is sent to Log in. None
- * of the three changes who the session is, so each is a move inside the page.
+ * sent to where they were going (the place this page's address names, `ReturnTo`), else the root; a
+ * waiting session sees the waiting screen; and anyone else is sent to Log in, whose address carries
+ * that place on. None of the three changes who the session is, so each is a move inside the page.
  */
 const WithoutALink: React.FC<{ linkGone: boolean }> = ({ linkGone }) => {
+  // Read on a line of its own, on every render, and chosen between afterwards: a hook is never
+  // called on one side of a choice.
+  const location = useLocation();
   if (UserAuth.isLoggedIn()) {
-    return <Navigate to='/' replace />;
+    return <Navigate to={ReturnTo.landing(location.hash)} replace />;
   }
 
   const awaiting = SignInPageFacts.awaitingEmailConfirmation();
@@ -352,7 +360,7 @@ const WithoutALink: React.FC<{ linkGone: boolean }> = ({ linkGone }) => {
   }
 
   const state: LoginLocationState | undefined = linkGone ? { message: WORDS.linkGoneLogIn } : undefined;
-  return <Navigate to={`/${uiRoutes.auth.login}`} replace state={state} />;
+  return <Navigate to={ReturnTo.onto(`/${uiRoutes.auth.login}`, location)} replace state={state} />;
 };
 
 /**
@@ -361,6 +369,10 @@ const WithoutALink: React.FC<{ linkGone: boolean }> = ({ linkGone }) => {
  * asks once each time it comes back to the front, and before it says that a re-send did not go
  * through, and leaves when the session no longer waits (the app once confirmed; Log in once the
  * session has ended somewhere else). No timer.
+ *
+ * WHERE THE PERSON WAS GOING is what the screen's own address names (`ReturnTo`, read from the router):
+ * once confirmed the app is loaded at that place, and Log in, like the screen's two quiet ways out,
+ * carries it on. With no place named each is as it was: the root, and the bare addresses.
  *
  * The screen has nothing to type, so it stands centered whole, as the question of whether an account
  * is made does (`CreateAccountQuestion`): the title and the line under it in the middle of the column,
@@ -390,6 +402,9 @@ const WaitingScreen: React.FC<{ sentTo: string; linkGone: boolean; arrived?: boo
   const [answer, setAnswer] = useState<Answer | undefined>(linkGone ? 'linkGone' : undefined);
   const [busy, setBusy] = useState(false);
   const leaving = useRef(false);
+  // The router's address of this screen. Where it says the person was going (`ReturnTo`) is where
+  // the screen sends them once the session no longer waits, and its two quiet ways out carry it on.
+  const location = useLocation();
 
   useEffect(() => {
     let asking = false;
@@ -399,7 +414,7 @@ const WaitingScreen: React.FC<{ sentTo: string; linkGone: boolean; arrived?: boo
       }
       asking = true;
       try {
-        await leftIfNoLongerWaiting(arrived);
+        await leftIfNoLongerWaiting(location, arrived);
       } catch (error) {
         // Not answered: the screen stays as it is, and asks again the next time it comes back.
       }
@@ -423,8 +438,9 @@ const WaitingScreen: React.FC<{ sentTo: string; linkGone: boolean; arrived?: boo
       if (response.sent) {
         next = 'sent';
       } else if (response.whyNot === 'alreadyConfirmed') {
-        // Confirmed somewhere else since the screen last asked: the app, loaded anew.
-        window.location.replace('/');
+        // Confirmed somewhere else since the screen last asked: the app, loaded anew, where the
+        // person was going.
+        window.location.replace(ReturnTo.landing(location.hash));
         return;
       } else {
         next = response.whyNot;
@@ -440,7 +456,7 @@ const WaitingScreen: React.FC<{ sentTo: string; linkGone: boolean; arrived?: boo
     // was painted (a visitor is refused the re-send), or its account may be gone. Asked once before
     // saying so, and the screen leaves when it no longer waits; a question that cannot be answered
     // leaves the screen as it is.
-    if (next === 'notSent' && (await leftIfNoLongerWaiting().catch(() => false))) {
+    if (next === 'notSent' && (await leftIfNoLongerWaiting(location).catch(() => false))) {
       return;
     }
     setAnswer(next);
@@ -464,8 +480,9 @@ const WaitingScreen: React.FC<{ sentTo: string; linkGone: boolean; arrived?: boo
     window.location.replace(destination);
   };
 
-  const signup = `/${uiRoutes.auth.signup}`;
-  const login = `/${uiRoutes.auth.login}`;
+  // The two quiet ways out, each carrying where the person was going.
+  const signup = ReturnTo.onto(`/${uiRoutes.auth.signup}`, location);
+  const login = ReturnTo.onto(`/${uiRoutes.auth.login}`, location);
   return (
     <>
       <Helmet>
@@ -547,18 +564,25 @@ const AnswerLine: React.FC<{ answer: Answer | undefined }> = ({ answer }) => {
 };
 
 /**
- * Asks whether this session's account still waits, and leaves when it does not: confirmed, the root is
- * loaded anew; nobody (the account is gone or deactivated, or the session has ended somewhere else),
- * Log in is. Resolves true when it left. With `onlyForItsAccount`, the screen of an arrival's: it leaves
- * only where the session answers as its account, and stays where nobody does.
+ * Asks whether this session's account still waits, and leaves when it does not. `from` is the router's
+ * address of the screen that asks, which says where the person was going (`ReturnTo`): confirmed, that
+ * place is loaded anew, else the root; nobody (the account is gone or deactivated, or the session has
+ * ended somewhere else), Log in is, carrying the place on. Resolves true when it left. With
+ * `onlyForItsAccount`, the screen of an arrival's: it leaves only where the session answers as its
+ * account, and stays where nobody does.
  */
-async function leftIfNoLongerWaiting(onlyForItsAccount = false): Promise<boolean> {
+async function leftIfNoLongerWaiting(
+  from: { pathname: string; search: string; hash: string },
+  onlyForItsAccount = false
+): Promise<boolean> {
   const { state } = await getSignupService().emailConfirmationState();
   if (state === 'waiting' || (onlyForItsAccount && state !== 'confirmed')) {
     return false;
   }
 
-  window.location.replace(state === 'confirmed' ? '/' : `/${uiRoutes.auth.login}`);
+  window.location.replace(
+    state === 'confirmed' ? ReturnTo.landing(from.hash) : ReturnTo.onto(`/${uiRoutes.auth.login}`, from)
+  );
   return true;
 }
 

@@ -479,16 +479,23 @@ describe("the email confirmation's page", () => {
   let realLocation: Location;
   /** Where the router went when the page moved inside the app (never a load anew), and how. */
   let movedTo: { pathname: string; state: unknown; how: string } | undefined;
+  /** The whole address the router went to: its path, its query and its fragment. */
+  let movedToAddress: string | undefined;
+  /** Where the person was going, and the fragment by which the page's address names it. */
+  const PLACE = '/document?id=42&invite=abc';
+  const GOING_THERE = `#returnTo=${encodeURIComponent(PLACE)}`;
 
   const ElsewhereProbe = () => {
     const there = useLocation();
     movedTo = { pathname: there.pathname, state: there.state, how: useNavigationType() };
+    movedToAddress = `${there.pathname}${there.search}${there.hash}`;
     return null;
   };
 
   beforeEach(() => {
     realLocation = window.location;
     movedTo = undefined;
+    movedToAddress = undefined;
   });
 
   afterEach(() => {
@@ -498,9 +505,10 @@ describe("the email confirmation's page", () => {
   /**
    * Opens the page at the mail's link, under React's strict mode (which runs an effect twice): the
    * route answers `state`, every POST is recorded and answered with no error. Resolves with every
-   * request the link's route was asked.
+   * request the link's route was asked. `carried` is the fragment of the address the router stands
+   * at, where a case names one.
    */
-  async function openTheLink(state: VerifyEmailState): Promise<string[]> {
+  async function openTheLink(state: VerifyEmailState, carried = ''): Promise<string[]> {
     const asked: string[] = [];
     (global as any).fetch = jest.fn(async (path: string, init?: { method?: string; body?: string }) => {
       if (path.startsWith(routes.verifyEmail.path)) {
@@ -518,7 +526,7 @@ describe("the email confirmation's page", () => {
     await act(async () => {
       root.render(
         <React.StrictMode>
-          <MemoryRouter initialEntries={[LINK]}>
+          <MemoryRouter initialEntries={[`${LINK}${carried}`]}>
             <Routes>
               <Route path={`/${uiRoutes.account.verifyEmail}`} element={<ConfirmEmail urlParams={{}} />} />
               <Route path='*' element={<ElsewhereProbe />} />
@@ -641,7 +649,7 @@ describe("the email confirmation's page", () => {
     expect(answerLine()).toBe(WORDS.answers.notSent.words);
   });
 
-  it('a link that no longer works, opened with nobody signed in, goes to Log in with the sentence for its message place; opened by a signed-in person, it goes to the root and says nothing', async () => {
+  it('a link that no longer works, opened with nobody signed in, goes to Log in with the sentence for its message place; opened by a signed-in person, it goes to the root and says nothing; where the page’s address names where the person was going, Log in’s address carries it, and the signed-in person goes to that place', async () => {
     await openTheLink('invalid');
 
     expect(movedTo).toEqual({
@@ -653,12 +661,26 @@ describe("the email confirmation's page", () => {
     expect(emailConfirmationState).not.toHaveBeenCalled();
     expect(location.replace).not.toHaveBeenCalled();
 
+    // With a place named: Log in, with the same sentence, at an address that carries the place on.
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await openTheLink('invalid', GOING_THERE);
+    expect(movedToAddress).toBe(`/${uiRoutes.auth.login}${GOING_THERE}`);
+    expect(movedTo?.state).toEqual({ message: WORDS.linkGoneLogIn });
+
     await act(async () => root.unmount());
     root = createRoot(container);
     jest.spyOn(UserAuth, 'isLoggedIn').mockReturnValue(true);
     await openTheLink('invalid');
 
     expect(movedTo).toEqual({ pathname: '/', state: null, how: 'REPLACE' });
+    expect(location.replace).not.toHaveBeenCalled();
+
+    // With a place named: the signed-in person goes to that place, by a move inside the page.
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await openTheLink('invalid', GOING_THERE);
+    expect([movedToAddress, movedTo?.how]).toEqual([PLACE, 'REPLACE']);
     expect(location.replace).not.toHaveBeenCalled();
   });
 });
