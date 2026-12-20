@@ -1,10 +1,11 @@
-import React, { ComponentType, useEffect, useRef, useState } from 'react';
+import React, { ComponentType, ReactNode, useEffect, useRef, useState } from 'react';
 import { Box, Typography } from '@mui/material';
 import { DEVICE_UNLOCK_WORDS, PasskeyCeremonies, SIGN_IN_PROVIDER_KEYS, SignInProviderKey } from '@proteinjs/user';
 import type { ProviderConfirmedAct } from '@proteinjs/user';
 import { AuthButton, AuthButtonColors } from './AuthButton';
 import { AuthPageProducts } from './AuthPageProduct';
 import type { SignInPage } from './AuthPageProduct';
+import { DeviceUnlockNotAvailable } from './DeviceUnlockNotAvailable';
 import { PasskeyLoginAttempt } from './PasskeyLoginAttempt';
 import { ProviderSignInAttempt } from './ProviderSignInAttempt';
 import type { ProviderSignInReturn, ProviderSignInRoad, ProviderSignInStart } from './ProviderSignInAttempt';
@@ -37,8 +38,12 @@ const PASSKEY = 'passkey';
  * hosts the slot under its log-in form holds, and hands to the form.
  */
 export interface SignInTries {
-  /** The one sentence for the page's message place: the last thing said to the person on this page, or none. */
-  said: string | undefined;
+  /**
+   * The one sentence for the page's message place: the last thing said to the person on this page, or
+   * none. It is words, or the part that draws its sentence with a question mark beside it, where the
+   * device said that its own unlock cannot be used here (`DeviceUnlockNotAvailable`).
+   */
+  said: ReactNode;
   /**
    * Whether what the message place says is the line of what a sign-in with a company kept for one
    * log-in (`keptForLogIn`): true only while that line is what the place draws.
@@ -46,14 +51,17 @@ export interface SignInTries {
   keptForLogInShown: boolean;
   /** The row whose try is out, by its name; none while no row's try is out. */
   out: string | undefined;
-  /** Whether a device has said, at a tap on this page, that no passkey can run here: the passkey row then stands no more. */
+  /**
+   * Whether a device has said, at a tap on this page, that no passkey can run here: the passkey row
+   * then stands no more, and the page's message place names the way that cannot be used here.
+   */
   passkeyCannotRunHere: boolean;
   /** A try begins, by the form's own button or by a row: every sentence the page was saying goes, and does not come back. */
   begin(): void;
   /** A row's try begins, as `begin`, and is out from here: the row is named, so the page shows which one is at work. */
   rowBegins(row: string): void;
   /** The row's try ended on the page: with the one sentence it ended on, or with none. Every row is free again. */
-  rowEnds(sentence?: string): void;
+  rowEnds(sentence?: ReactNode): void;
   /**
    * A sign-in with a company came back to the page where a log-in can follow it: `line` names the
    * company and stands in the message place until the person begins another try at a company.
@@ -102,7 +110,7 @@ export function useSignInTries(page: {
   /** Whether a try has begun on this page: from then on the arrival's sentence is not said again. */
   const [tried, setTried] = useState(false);
   /** The sentence the last row's try ended on. */
-  const [ended, setEnded] = useState<string | undefined>();
+  const [ended, setEnded] = useState<ReactNode>();
   /** The line of what a sign-in with a company kept for one log-in. */
   const [kept, setKept] = useState<string | undefined>(page.keptAtArrival);
   const [out, setOut] = useState<string | undefined>();
@@ -131,7 +139,7 @@ export function useSignInTries(page: {
       }
       setOut(row);
     },
-    rowEnds: (sentence?: string): void => {
+    rowEnds: (sentence?: ReactNode): void => {
       setOut(undefined);
       setEnded(sentence);
     },
@@ -304,8 +312,10 @@ export const SignInProviderRow: React.FC<{
  * THE PASSKEY'S TRY (`PasskeyLoginAttempt`). A try that opens the session loads `destination` anew,
  * replacing this page, as the form's own log-in does, and the row keeps its busy mark until then. A
  * sheet that came to nothing says nothing. Where the device says at the tap that no passkey can run
- * here, the row stands no more while the page stands, and nothing is said. Made while the page shows
- * what a sign-in with a company kept for one log-in (`keptForLogInShown`), the try says so to its door.
+ * here, the row stands no more while the page stands, and the page's message place names the way that
+ * cannot be used here, with why and where it can behind one question mark (`DeviceUnlockNotAvailable`).
+ * Made while the page shows what a sign-in with a company kept for one log-in (`keptForLogInShown`),
+ * the try says so to its door.
  *
  * The passkey row carries the product's mark for the word passkey where a product handed one
  * (`AuthPageProduct.passkeyMark`), and its words alone where none did. Its words are the product's own
@@ -396,10 +406,13 @@ export const SignInProviderButtons: React.FC<{
     }
 
     if (came.status === 'unavailable') {
+      // The button that cannot work stands no more, and the page names the way that cannot be used here.
       tries.passkeyCannotRun();
-    } else {
-      focusOwed.current = PASSKEY;
+      tries.rowEnds(<DeviceUnlockNotAvailable />);
+      return;
     }
+
+    focusOwed.current = PASSKEY;
     tries.rowEnds(came.status === 'ended' ? came.sentence : undefined);
   };
 

@@ -28,3 +28,7 @@ export * from './src/auth/ReturnTo';
 // person draws the same row with an act to confirm, and reads what the browser came back with.
 export { SignInProviderRow } from './src/auth/SignInProviderButtons';
 export * from './src/auth/ProviderSignInAttempt';
+// The one part that says the device's own unlock cannot be used where a person is, with why and
+// where it can behind its question mark: exported so a product's own page that meets the same
+// ending of a passkey's sheet says it by the same part, in the same words.
+export { DeviceUnlockNotAvailable } from './src/auth/DeviceUnlockNotAvailable';

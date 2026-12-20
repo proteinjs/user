@@ -640,12 +640,13 @@ describe('signing in with a passkey step: the page changes in place, and lands i
     expect(locationSpy.replace).toHaveBeenCalledWith('/');
   });
 
-  it('where a passkey cannot start, no button stands — only a line and the way back; when the device only finds out at the tap, the line appears above the same button', async () => {
+  it('where a passkey cannot start, no button stands — only what the step says of it and the way back; when the device only finds out at the tap, the button goes then, and the step says the same', async () => {
     mockDoor({ secondStep: STEP });
     sheet.supported.mockResolvedValue(false);
     await signInWithPassword();
-    expect(page()).toMatchObject({ fields: [], acts: 0 });
-    expect(page().line).toBeTruthy();
+    expect(page()).toMatchObject({ fields: [], acts: 0, line: null });
+    const saidAsTheStepOpened = page().seat;
+    expect(saidAsTheStepOpened).toBeTruthy();
     expect(container.querySelectorAll('[data-signin-link="other-account"]')).toHaveLength(1);
 
     await tap('[data-signin-link="other-account"]');
@@ -656,10 +657,11 @@ describe('signing in with a passkey step: the page changes in place, and lands i
     fillSilently(field('Password'), PASSWORD);
     await submit();
     await settle();
-    expect(page()).toMatchObject({ acts: 1, line: null });
+    expect(page()).toMatchObject({ acts: 1, line: null, seat: null });
     await tapTheStep();
-    expect(page().acts).toBe(1);
-    expect(page().line).toBeTruthy();
+    // No second try changes it: the button that cannot work is gone, and the way back still stands.
+    expect(page()).toMatchObject({ fields: [], acts: 0, line: null, seat: saidAsTheStepOpened });
+    expect(container.querySelectorAll('[data-signin-link="other-account"]')).toHaveLength(1);
     expect(sent).toHaveLength(1);
   });
 
@@ -789,7 +791,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       expect(landed()).toEqual([[RETURN_TO]]);
     });
 
-    it('a failure in the prompt’s own calls still lands the log-in: a question that raises, a list that fails and a refused begin ask nobody; a device that cannot after all and a service that kept nothing leave the prompt’s own line with Continue; and an answer that got no reply is sent again as it is', async () => {
+    it('a failure in the prompt’s own calls still lands the log-in: a question that raises, a list that fails and a refused begin ask nobody; a device that cannot after all leaves what the prompt says of it with Continue, in no line of its own, and a service that kept nothing leaves the prompt’s own line with Continue; and an answer that got no reply is sent again as it is', async () => {
       mockDoor({});
       const askNobody: Array<() => void> = [
         () => sheet.createsOnThisDevice.mockRejectedValue(new Error('the device’s question raised')),
@@ -804,14 +806,15 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         expect(landed()).toEqual([[RETURN_TO]]);
       }
 
-      // The device says at its sheet that it cannot make a passkey after all.
+      // The device says at its sheet that it cannot make a passkey after all: the offer's button is gone, and what the
+      // prompt says of it stands above Continue, as the page's own sentence stands above its fields.
       theAccountIsDue();
       sheet.register.mockResolvedValue({ status: 'unavailable' });
       await logIn();
       const offered = prompt().title;
       await tapThePrompt('create-passkey');
-      expect(prompt()).toMatchObject({ stands: true, acts: ['continue'], quiet: [] });
-      expect(prompt().line).toBeTruthy();
+      expect(prompt()).toMatchObject({ stands: true, acts: ['continue'], quiet: [], line: null });
+      expect(page().seat).toBeTruthy();
       expect(prompt().title).not.toBe(offered);
       expect(passkeys.finishAdd).not.toHaveBeenCalled();
       expect(landed()).toEqual([]);
@@ -1020,7 +1023,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       expect(locationSpy.replace).not.toHaveBeenCalled();
     });
 
-    it('an ending shows as one sentence in the place above the fields, with the form and the row still under it: a passkey that no account holds says the product’s own sentence where a product handed one, and what a try that did not finish says where none did; the door’s own sentence shows as it was sent; a try that got no answer says what one that did not finish says; and where the device says at the tap that no passkey can run here, the row stands no more while the page stands, and nothing is said', async () => {
+    it('an ending shows as one sentence in the place above the fields, with the form and the row still under it: a passkey that no account holds says the product’s own sentence where a product handed one, and what a try that did not finish says where none did; the door’s own sentence shows as it was sent; and a try that got no answer says what one that did not finish says', async () => {
       passkeysAreOn();
       sheet.authenticate.mockResolvedValue({ status: 'done', response: ASSERTION });
       /** A tap on the row, on a page of its own whose door answers each request in turn: what then stands on the page. */
@@ -1070,21 +1073,98 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       await renderPage(loginPage.component, '/login');
       await tapTheRow();
       expect(page()).toMatchObject({ fields: ['email', 'password'], seat: didNotFinish.seat, line: null });
+    });
 
-      // The device says at the tap that no passkey can run here: the row stands no more, and nothing is said.
-      await aFreshPage();
+    it('where a device says its own unlock cannot be used here, the button that cannot work is gone and the page says so by one part in each of its three places: above the log-in form’s fields, where the row stands no more while the page stands; in the offer of a faster log-in; and in the step of an account that must use a passkey, whether the browser says so as the step opens or the device at a tap. One question mark stands beside the sentence, and what explains is on no screen until the mark is pressed: a press shows it, and a press elsewhere closes it', async () => {
+      /** What the part draws, as a person finds it: its sentence, its question marks, whether each says its note is open, and the note where one stands. */
+      const said = () => {
+        const place = container.querySelector('[role="status"]');
+        const marks = Array.from(place?.querySelectorAll('button') ?? []);
+        return {
+          sentence: place?.textContent || null,
+          marks: marks.length,
+          open: marks.map((mark) => mark.getAttribute('aria-expanded')),
+          note: document.querySelector('[role="tooltip"]')?.textContent ?? null,
+        };
+      };
+      const pressTheMark = () => tap('[role="status"] button');
+      /** The note leaves by a short fade: waits, a little at a time, until nothing of it stands. */
+      const theNoteIsGone = async () => {
+        for (let waited = 0; waited < 1000 && document.querySelector('[role="tooltip"]'); waited += 20) {
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 20));
+          });
+        }
+        return document.querySelector('[role="tooltip"]') === null;
+      };
+
+      // THE LOG-IN PAGE. The device says at the row's tap that no passkey can run here.
+      passkeysAreOn();
       mockDoor({ options: OPTIONS });
       sheet.authenticate.mockResolvedValue({ status: 'unavailable' });
       await renderPage(loginPage.component, '/login');
       expect(row()).not.toBeNull();
       await tapTheRow();
+      // The row stands no more, the form is free, and the place above the fields says one sentence with one
+      // question mark beside it. It is this ending's own sentence: nothing explains yet.
       expect(container.querySelector('[data-signin-slot]')).toBeNull();
-      expect(page()).toMatchObject({ fields: ['email', 'password'], seat: null, line: null });
+      expect(page()).toMatchObject({ fields: ['email', 'password'], line: null });
       expect(logInButton().disabled).toBe(false);
-      // While the page stands: a later try, by the form, brings no row back.
+      const closed = said();
+      expect(closed).toEqual({ sentence: expect.any(String), marks: 1, open: ['false'], note: null });
+      const shownBeforeAPress = document.body.textContent ?? '';
+
+      // A press of the mark shows what explains, which stood nowhere on the page before the press.
+      await pressTheMark();
+      const opened = said();
+      expect(opened).toEqual({ ...closed, open: ['true'], note: expect.any(String) });
+      expect(opened.note).not.toBe(closed.sentence);
+      expect(shownBeforeAPress).not.toContain(opened.note);
+      // A press elsewhere closes it, and the sentence and its mark stand as they stood.
+      await act(async () => {
+        container.querySelector('h1')!.click();
+      });
+      expect(await theNoteIsGone()).toBe(true);
+      expect(said()).toEqual(closed);
+
+      // While the page stands: a later try, by the form, takes that sentence away as it takes every sentence, and
+      // brings no row back.
       await logInIsRefused('the door’s refusal');
-      expect(page().line).toBe('the door’s refusal');
+      expect(page()).toMatchObject({ seat: null, line: 'the door’s refusal' });
       expect(container.querySelector('[data-signin-slot]')).toBeNull();
+
+      // THE OFFER OF A FASTER LOG-IN. The device says at its sheet that it cannot make a passkey after all.
+      await aFreshPage();
+      theAccountIsDue();
+      mockDoor({});
+      sheet.register.mockResolvedValue({ status: 'unavailable' });
+      await signInWithPassword();
+      await tap('[data-signin-act="create-passkey"] button');
+      expect(prompt()).toMatchObject({ stands: true, acts: ['continue'], line: null });
+      expect(said()).toEqual(closed);
+      await pressTheMark();
+      expect(said()).toEqual(opened);
+
+      // THE STEP OF AN ACCOUNT THAT MUST USE A PASSKEY, where the browser says so as the step opens.
+      await aFreshPage();
+      mockDoor({ secondStep: STEP });
+      sheet.supported.mockResolvedValue(false);
+      await signInWithPassword();
+      expect(page()).toMatchObject({ fields: [], acts: 0, line: null });
+      expect(said()).toEqual(closed);
+      await pressTheMark();
+      expect(said()).toEqual(opened);
+
+      // The same step, where the device says so at a tap of its button: the button goes then.
+      await aFreshPage();
+      mockDoor({ secondStep: STEP });
+      sheet.supported.mockResolvedValue(true);
+      sheet.authenticate.mockResolvedValue({ status: 'unavailable' });
+      await signInWithPassword();
+      expect(page().acts).toBe(1);
+      await tapTheStep();
+      expect(page()).toMatchObject({ fields: [], acts: 0, line: null });
+      expect(said()).toEqual(closed);
     });
 
     it('a new try empties everything the page was saying, with passkeys on or off: an arrival’s sentence and the line a passkey step ended on go at a refused Log in, which leaves the form’s own line standing alone; and with the row, a tap takes the arrival’s sentence away, the sentence its try ended on goes at the next try, and a tap takes away the form’s own line and the lines under its two fields', async () => {

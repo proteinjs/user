@@ -1,0 +1,151 @@
+import React, { useState } from 'react';
+import { Box, ButtonBase, ClickAwayListener, Theme, Tooltip, tooltipClasses } from '@mui/material';
+import HelpOutline from '@mui/icons-material/HelpOutline';
+
+/**
+ * The part's own words. `sentence` names the way a person logs in with the device's own unlock, in
+ * the words the log-in page's row names it with, and says it is not available where the person is.
+ * `why` is the question mark's name, as a screen reader says it. `note` is what the question mark
+ * opens: why the way cannot be used here, and where it can.
+ */
+const WORDS = {
+  sentence: 'Face, fingerprint, or PIN isn’t available here.',
+  why: 'Why',
+  note: 'This window can’t use your face, fingerprint, or PIN. The browser that came with your phone or computer can.',
+};
+
+/**
+ * The note's ground and ink: the page's own turned around, a dark note on a light page and a light
+ * one on a dark page, from the grays every theme holds. The ground is whole, so nothing the note
+ * lies over shows through its words.
+ */
+function noteFace(theme: Theme): { ground: string; ink: string } {
+  return theme.palette.mode === 'dark'
+    ? { ground: theme.palette.grey[300], ink: theme.palette.grey[900] }
+    : { ground: theme.palette.grey[800], ink: theme.palette.common.white };
+}
+
+/** The note on the side of the mark it stands on, as a style sheet finds it. */
+const noteOn = (side: string) =>
+  `&.${tooltipClasses.popper}[data-popper-placement*="${side}"] .${tooltipClasses.tooltip}`;
+
+/**
+ * WHERE THE NOTE STANDS. Beside the mark where the window has that room, a computer's, so it lies
+ * over nothing of the page. Else above the mark, where it lies over the page's title and over
+ * nothing a person presses, so the next press can be the page's own button. Under the mark only
+ * where neither has the room. It stands 8px from the mark, with a pointer and with a finger, and
+ * keeps 8px from the window's edge.
+ */
+const NOTE_STANDS = {
+  modifiers: [
+    { name: 'flip', options: { fallbackPlacements: ['top-end', 'bottom-end'] } },
+    { name: 'preventOverflow', options: { padding: 8 } },
+  ],
+  sx: {
+    [noteOn('right')]: { marginLeft: '8px' },
+    [noteOn('top')]: { marginBottom: '8px' },
+    [noteOn('bottom')]: { marginTop: '8px' },
+  },
+};
+
+/**
+ * WHERE THE DEVICE'S OWN UNLOCK CANNOT BE USED: the one drawing of that ending, for every place a
+ * device can say it. A device says it where no passkey can run in the window a person is in at all,
+ * which no second try changes (`PasskeyCeremonies`, the outcome `unavailable`). It reaches a screen
+ * in three places, and each draws this part in its message place: the log-in page, when its passkey
+ * row was tapped; the offer of a faster log-in, when its button was tapped; and the step of an
+ * account that must use a passkey, when the step opens or its button was tapped. In each of them
+ * the button that cannot work stands no more.
+ *
+ * WHAT IT DRAWS. One sentence that names the way, in the type and the ink of the place it stands
+ * in, and beside the sentence's first line one small question mark. The sentence breaks into even
+ * lines where it is longer than its place. Nothing that explains stands on the page: why the way
+ * cannot be used here, and where it can, is a short note that the question mark opens.
+ *
+ * THE NOTE opens at a press of the question mark and stays until a press anywhere else, a second
+ * press of the mark, or Escape. On a computer it also shows for as long as a pointer rests on the
+ * mark, and for as long as the keyboard's focus is on it. It is the floating note the library's
+ * base components draw, in its own type, with a ground that is whole (`noteFace`) and a place that
+ * leaves the page's buttons free (`NOTE_STANDS`).
+ *
+ * ONE NOTE FOR EVERY CASE. The device's answer does not say which case holds (a window another app
+ * opened, a browser that cannot run a passkey, a page that may not use one for this site), so the
+ * note says what is true of all of them: this window cannot, and the device's own browser can.
+ */
+export const DeviceUnlockNotAvailable: React.FC = () => {
+  /** A press keeps the note open. */
+  const [pressed, setPressed] = useState(false);
+  /** A pointer rests on the mark: a mouse's alone, since a finger's press is its own way in. */
+  const [rested, setRested] = useState(false);
+  /** The keyboard's focus is on the mark. */
+  const [focused, setFocused] = useState(false);
+  const open = pressed || rested || focused;
+  const close = () => {
+    setPressed(false);
+    setRested(false);
+    setFocused(false);
+  };
+
+  return (
+    <Box
+      component='span'
+      data-signin-not-available=''
+      sx={{ display: 'inline-flex', alignItems: 'flex-start', gap: '6px', maxWidth: '100%', verticalAlign: 'top' }}
+    >
+      <Box component='span' sx={{ textWrap: 'balance' }}>
+        {WORDS.sentence}
+      </Box>
+      <ClickAwayListener onClickAway={close}>
+        {/* The mark's seat: one line of the sentence's own type, with the mark in its middle, so the
+            mark stands on the middle of the sentence's first line whatever the place's line height. */}
+        <Box
+          component='span'
+          sx={{ flex: 'none', display: 'inline-flex', alignItems: 'center', '&::before': { content: '"\\200b"' } }}
+        >
+          <Tooltip
+            open={open}
+            title={WORDS.note}
+            describeChild
+            arrow
+            placement='right'
+            disableHoverListener
+            disableFocusListener
+            disableTouchListener
+            onClose={close}
+            slotProps={{
+              popper: NOTE_STANDS,
+              tooltip: { sx: (theme) => ({ color: noteFace(theme).ink, backgroundColor: noteFace(theme).ground }) },
+              arrow: { sx: (theme) => ({ color: noteFace(theme).ground }) },
+            }}
+          >
+            <ButtonBase
+              aria-label={WORDS.why}
+              aria-expanded={open}
+              disableRipple
+              onClick={() => setPressed((was) => !was)}
+              onPointerEnter={(event) => {
+                if (event.pointerType === 'mouse') {
+                  setRested(true);
+                }
+              }}
+              onPointerLeave={() => setRested(false)}
+              onFocusVisible={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              sx={{
+                borderRadius: '50%',
+                color: 'text.secondary',
+                '&[aria-expanded="true"]': { color: 'text.primary' },
+                '@media (hover: hover)': { '&:hover': { color: 'text.primary' } },
+                '&.Mui-focusVisible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: '2px' },
+                // A finger's room: the mark takes a press 44px wide and 44px tall, and draws at its own size.
+                '&::after': { content: '""', position: 'absolute', inset: '-14px' },
+              }}
+            >
+              <HelpOutline sx={{ display: 'block', fontSize: '1rem' }} />
+            </ButtonBase>
+          </Tooltip>
+        </Box>
+      </ClickAwayListener>
+    </Box>
+  );
+};

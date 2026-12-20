@@ -1,6 +1,7 @@
 import React, { ComponentType, ReactNode } from 'react';
 import { Box } from '@mui/material';
 import { AuthPageProduct, AuthPageProducts, DeviceUnlock } from './AuthPageProduct';
+import { DeviceUnlockNotAvailable } from './DeviceUnlockNotAvailable';
 import { PasskeyStepAct, PasskeyStepBody } from './PasskeyStepBody';
 
 /**
@@ -63,7 +64,6 @@ const WORDS = {
   sendAgain: 'Try again',
   notNow: 'Not now',
   tryAgain: 'That didn’t work. Try again.',
-  unavailable: 'That isn’t available here.',
   notKept: 'That didn’t work. You can try again the next time you log in.',
   thisDevice: 'this device',
 };
@@ -72,11 +72,14 @@ const WORDS = {
  * One state as the prompt draws it: whether the offer still stands, its line, its button and whether
  * the quiet line stands. The button is the main one free to be tapped (`create`), the main one with
  * its busy mark (`busy`), the main one where its tap sends the device's answer again (`again`), the
- * one that goes on where the offer is over (`goOn`), or no button at all (`none`).
+ * one that goes on where the offer is over (`goOn`), or no button at all (`none`). Where the device
+ * cannot make a passkey after all, what the state says is no line of the prompt's own: it is the one
+ * part that says so wherever a device says it (`notice`, `DeviceUnlockNotAvailable`).
  */
 type PromptRow = {
   offer: boolean;
   made?: boolean;
+  notice?: ReactNode;
   message?: string;
   act: 'create' | 'busy' | 'again' | 'goOn' | 'none';
   notNow: boolean;
@@ -90,7 +93,7 @@ const ROWS: Record<PasskeyPromptState, PromptRow> = {
   // Nothing waits any more: the title says it is done, no button stands, and the app opens by itself.
   made: { offer: true, made: true, act: 'none', notNow: false },
   noReply: { offer: true, message: WORDS.tryAgain, act: 'again', notNow: false },
-  cannot: { offer: false, message: WORDS.unavailable, act: 'goOn', notNow: false },
+  cannot: { offer: false, notice: <DeviceUnlockNotAvailable />, act: 'goOn', notNow: false },
   notKept: { offer: false, message: WORDS.notKept, act: 'goOn', notNow: false },
   // The app opens by itself and nothing is said: the screen stands as at rest while it opens.
   timeUp: { offer: true, act: 'create', notNow: true },
@@ -151,6 +154,7 @@ export class PasskeyPrompt {
     return (
       <PasskeyStepBody
         step='prompt'
+        notice={row.notice}
         message={row.message}
         act={this.act(row, acts)}
         quiet={row.notNow ? { name: 'not-now', words: WORDS.notNow, onClick: acts.onNotNow } : undefined}
