@@ -4,6 +4,7 @@ import { uiRoutes, UserAuth } from '@proteinjs/user';
 import type { SignInPage } from './AuthPageProduct';
 import type { CreateAccountAsked } from './CreateAccountQuestion';
 import { ProviderSignInAttempt, ProviderSignInReturn } from './ProviderSignInAttempt';
+import { ReturnTo } from './ReturnTo';
 import type { SignInTries } from './SignInProviderButtons';
 import type { ConfirmEmailLocationState } from '../pages/ConfirmEmail';
 import type { LoginLocationState } from '../pages/Login';
@@ -56,7 +57,8 @@ export type ProviderReturnPlace = { inPlace: InPlaceHost } & (
  * - where the email is to be confirmed, the email confirmation's page takes this page's place,
  *   with the address the door answered in the state that page reads as it arrives
  *   (`ConfirmEmailLocationState`): a move inside the page, whatever the door opened, so that
- *   screen is drawn the same in every case. This page stands as it stood until then;
+ *   screen is drawn the same in every case. Its address carries where the person was going
+ *   (`ReturnTo.onto`). This page stands as it stood until then;
  * - anything else brings the page's form back with every row, and what the sign-in ended on is
  *   written into the page's tries: its one sentence, the line of what it kept for one log-in, or
  *   nothing.
@@ -76,7 +78,8 @@ export type ProviderReturnPlace = { inPlace: InPlaceHost } & (
  * A PAGE A PERSON CANNOT LOG IN ON (the sign-up page) says nothing that asks for a log-in. The line
  * of what was kept for one log-in, and the sentence of an account that logs in the way it usually
  * does, go to the log-in page with the person, replacing this page, in the state that page reads
- * as it arrives (`LoginLocationState`). Every other ending of a try that began here is said here.
+ * as it arrives (`LoginLocationState`); the log-in page's address carries where the person was
+ * going (`ReturnTo.onto`). Every other ending of a try that began here is said here.
  *
  * The door is asked once for a return: once by a page, whatever the page renders afterwards, and
  * not again by a page that is mounted anew once the mark is off the address the browser holds. A
@@ -94,9 +97,13 @@ export function useProviderReturn(host: {
   /** The address loaded anew once the session is open: the page's own landing. */
   destination: string;
 }): ProviderReturnPlace {
-  const { search } = useLocation();
+  // The router's address of the page that hosts the return: its query says whether the browser came
+  // back from a company, and its fragment names where the person was going.
+  const location = useLocation();
   const navigate = useNavigate();
-  const [finishing, setFinishing] = useState(() => !UserAuth.isLoggedIn() && ProviderSignInAttempt.cameBackTo(search));
+  const [finishing, setFinishing] = useState(
+    () => !UserAuth.isLoggedIn() && ProviderSignInAttempt.cameBackTo(location.search)
+  );
   /**
    * The question the page asks, while it stands: its one line, the line of what was kept for one
    * log-in, and whether the making of the account is out.
@@ -126,7 +133,7 @@ export function useProviderReturn(host: {
       // To the email confirmation's page with the address the door answered, replacing this page: a
       // move inside the page, whatever the door opened. This page stands as it stood until then.
       const carried: ConfirmEmailLocationState = { sentTo: came.sentTo };
-      navigate(`/${uiRoutes.account.verifyEmail}`, { replace: true, state: carried });
+      navigate(ReturnTo.onto(`/${uiRoutes.account.verifyEmail}`, location), { replace: true, state: carried });
       return;
     }
     if (host.page === 'sign-up' && (came.status === 'kept' || (came.status === 'ended' && came.asksToLogIn))) {
@@ -134,7 +141,7 @@ export function useProviderReturn(host: {
       // since no session changed. This page stands as it stood until the log-in page has taken its place.
       const carried: LoginLocationState =
         came.status === 'kept' ? { keptForLogIn: came.line } : { message: came.sentence };
-      navigate(`/${uiRoutes.auth.login}`, { replace: true, state: carried });
+      navigate(ReturnTo.onto(`/${uiRoutes.auth.login}`, location), { replace: true, state: carried });
       return;
     }
 

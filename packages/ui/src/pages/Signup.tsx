@@ -3,7 +3,7 @@ import { Box, Skeleton, Stack, Typography } from '@mui/material';
 import { Page } from '@proteinjs/ui';
 import { getSignupService, SIGNUP_CLOSED_SENTENCE, uiRoutes, UserAuth } from '@proteinjs/user';
 import { Helmet } from 'react-helmet';
-import { Navigate } from 'react-router-dom';
+import { Navigate, useLocation } from 'react-router-dom';
 import { AuthGround } from '../auth/AuthGround';
 import { AuthLayout } from '../auth/AuthLayout';
 import { AuthTextField } from '../auth/AuthTextField';
@@ -20,8 +20,17 @@ import { useProviderReturn } from '../auth/SignInProviderReturn';
 import type { InPlaceHost } from '../auth/SignInProviderReturn';
 import { AuthPageProducts } from '../auth/AuthPageProduct';
 import { AuthQuietLink } from '../auth/AuthQuietLink';
+import { ReturnTo } from '../auth/ReturnTo';
 
 type SignupField = 'name' | 'email' | 'password' | 'confirmPassword';
+
+/**
+ * Where this page's address says a person was going, as each part of the page is handed it: the
+ * address a sign-up lands on (`landing`: the place the address's fragment names, else Home), and
+ * the log-in page's address carrying that place on (`login`). Both are read from the router's
+ * address by the page's one component (`ReturnTo`), and no part reads an address itself.
+ */
+type WhereTo = { landing: string; login: string };
 
 /** The page's title, as its layout says it. */
 const TITLE = 'Create your account';
@@ -37,22 +46,38 @@ function inviteTokenFromUrl(): string {
 /**
  * Without an invite the page renders at once from what the server wrote into the page at load
  * (SignInPageFacts): the form where sign-up is open, the closed panel where it is not, with no call and
- * nothing gray first; a signed-in person is on Home instead. An invite link keeps its own road
+ * nothing gray first; a signed-in person is on the landing instead. An invite link keeps its own road
  * (InvitedSignup): the invite is checked on load.
+ *
+ * WHERE THE PERSON WAS GOING is read here once, from the router's address (`ReturnTo`), and handed to
+ * every part of the page (`WhereTo`): each ending of a sign-up lands on it, and each line to the
+ * log-in page carries it on. With no place named, each lands on Home and each line is bare.
  */
 const SignupComponent: React.FC = () => {
   const [token] = useState(inviteTokenFromUrl);
+  // Read on a line of its own, on every render, and chosen between afterwards: a hook is never
+  // called on one side of a choice.
+  const location = useLocation();
+  const whereTo: WhereTo = {
+    landing: ReturnTo.landing(location.hash),
+    login: ReturnTo.onto(`/${uiRoutes.auth.login}`, location),
+  };
   if (token) {
-    return <InvitedSignup token={token} />;
+    return <InvitedSignup token={token} whereTo={whereTo} />;
   }
-  // A signed-in person never sees this page (an invite link is the one exception, as before): Home replaces it.
+  // A signed-in person never sees this page (an invite link is the one exception, as before): the landing replaces it.
   if (UserAuth.isLoggedIn()) {
-    return <Navigate to='/' replace />;
+    return <Navigate to={whereTo.landing} replace />;
   }
   if (!SignInPageFacts.signupOpen()) {
-    return <SignupClosedPanel body={AuthPageProducts.registered()?.signupClosedSentence ?? SIGNUP_CLOSED_SENTENCE} />;
+    return (
+      <SignupClosedPanel
+        body={AuthPageProducts.registered()?.signupClosedSentence ?? SIGNUP_CLOSED_SENTENCE}
+        login={whereTo.login}
+      />
+    );
   }
-  return <OpenSignup />;
+  return <OpenSignup whereTo={whereTo} />;
 };
 
 /**
@@ -63,15 +88,15 @@ const SignupComponent: React.FC = () => {
  * another try (`useSignInTries`).
  *
  * A sign-in with a company comes back to this page, and the page finishes it (`useProviderReturn`):
- * until its door has answered the page draws its plain ground alone. A session that is open loads Home
- * anew, replacing this page, as the form's own sign-up does. What asks for a log-in is said on the
+ * until its door has answered the page draws its plain ground alone. A session that is open loads the
+ * landing anew, replacing this page, as the form's own sign-up does. What asks for a log-in is said on the
  * log-in page, where the hook sends the person; every other ending is said here, above the fields.
  * The door makes the account of a try that began here without asking first, so no question stands
  * on this page.
  */
-const OpenSignup: React.FC = () => {
+const OpenSignup: React.FC<{ whereTo: WhereTo }> = ({ whereTo }) => {
   const tries = useSignInTries({ arrival: undefined, stepLine: undefined, emptyStepLine: () => undefined });
-  const returning = useProviderReturn({ page: 'sign-up', tries, destination: '/' });
+  const returning = useProviderReturn({ page: 'sign-up', tries, destination: whereTo.landing });
 
   if (returning.shows === 'ground') {
     // Until the door has answered: the page's plain ground, and nothing on it.
@@ -85,11 +110,11 @@ const OpenSignup: React.FC = () => {
     );
   }
 
-  return <SignupForm token='' inviteEmail='' tries={tries} inPlace={returning.inPlace} />;
+  return <SignupForm token='' inviteEmail='' tries={tries} inPlace={returning.inPlace} whereTo={whereTo} />;
 };
 
 /** An invite link: the invite is checked on load (four gray bars while it is), then the form with its address fixed. */
-const InvitedSignup: React.FC<{ token: string }> = ({ token }) => {
+const InvitedSignup: React.FC<{ token: string; whereTo: WhereTo }> = ({ token, whereTo }) => {
   const [initializing, setInitializing] = useState(true);
   const [initializationError, setInitializationError] = useState<string | null>(null);
   const [inviteEmail, setInviteEmail] = useState('');
@@ -137,20 +162,18 @@ const InvitedSignup: React.FC<{ token: string }> = ({ token }) => {
   }
 
   if (initializationError) {
-    return <SignupClosedPanel body={initializationError} />;
+    return <SignupClosedPanel body={initializationError} login={whereTo.login} />;
   }
 
-  return <SignupForm token={token} inviteEmail={inviteEmail} tries={null} inPlace={null} />;
+  return <SignupForm token={token} inviteEmail={inviteEmail} tries={null} inPlace={null} whereTo={whereTo} />;
 };
 
-/** The panel for a sign-up that cannot go on: a sentence and the way back to Log in. */
-const SignupClosedPanel: React.FC<{ body: string }> = ({ body }) => (
-  <AuthMessagePanel
-    title='Sign up is not available'
-    body={body}
-    actionName='Go to log in'
-    actionHref={`/${uiRoutes.auth.login}`}
-  />
+/**
+ * The panel for a sign-up that cannot go on: a sentence and the way back to Log in, at `login`, the
+ * log-in page's address as the page hands it, carrying where the person was going.
+ */
+const SignupClosedPanel: React.FC<{ body: string; login: string }> = ({ body, login }) => (
+  <AuthMessagePanel title='Sign up is not available' body={body} actionName='Go to log in' actionHref={login} />
 );
 
 /**
@@ -165,13 +188,17 @@ const SignupClosedPanel: React.FC<{ body: string }> = ({ body }) => (
  *
  * `inPlace` is what that page hands the rows for a try that is finished on the page itself, where the
  * product's own app ran it (`useProviderReturn`): the form hands it on as it is. The invite form says `null`.
+ *
+ * `whereTo` is where the page's address says the person was going (`WhereTo`): the form's own sign-up
+ * and a company's row land on its landing, and "Have an account? Log in" leads to its log-in address.
  */
 const SignupForm: React.FC<{
   token: string;
   inviteEmail: string;
   tries: SignInTries | null;
   inPlace: InPlaceHost | null;
-}> = ({ token, inviteEmail, tries, inPlace }) => {
+  whereTo: WhereTo;
+}> = ({ token, inviteEmail, tries, inPlace, whereTo }) => {
   const [fieldErrors, setFieldErrors] = useState<AuthFieldErrors<SignupField>>({});
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
@@ -237,9 +264,10 @@ const SignupForm: React.FC<{
     // Full navigation, not a router transition: the fresh page load renders under the
     // just-established session, landing the new user in the app — never on the login form.
     // REPLACE, not assign: the signup page leaves history rather than sitting one back-forward
-    // entry behind home, where a signed-in user's back gesture from a route the app pushed after
-    // home could land on it. Replacing it makes home the base of their history.
-    window.location.replace('/');
+    // entry behind the landing, where a signed-in user's back gesture from a route the app pushed
+    // after it could land on it. Replacing it makes the landing the base of their history. The
+    // landing is where the person was going (the place the page's address names), else home.
+    window.location.replace(whereTo.landing);
   };
 
   return (
@@ -326,7 +354,7 @@ const SignupForm: React.FC<{
             // form's own sign-up lands. No line of what was kept for one log-in is said on this page.
             <SignInProviderButtons
               tries={tries}
-              destination='/'
+              destination={whereTo.landing}
               formOut={busy}
               keptForLogInShown={false}
               inPlace={inPlace}
@@ -341,7 +369,7 @@ const SignupForm: React.FC<{
         </form>
         {!token && (
           <Box sx={{ display: 'flex', justifyContent: 'center', mt: 3 }}>
-            <AuthQuietLink href={`/${uiRoutes.auth.login}`}>Have an account? Log in</AuthQuietLink>
+            <AuthQuietLink href={whereTo.login}>Have an account? Log in</AuthQuietLink>
           </Box>
         )}
       </AuthLayout>

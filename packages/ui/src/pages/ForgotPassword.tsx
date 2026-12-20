@@ -3,6 +3,7 @@ import { Box, Link } from '@mui/material';
 import { Page } from '@proteinjs/ui';
 import { uiRoutes } from '@proteinjs/user';
 import { Helmet } from 'react-helmet';
+import { useLocation } from 'react-router-dom';
 import { AuthLayout } from '../auth/AuthLayout';
 import { AuthTextField } from '../auth/AuthTextField';
 import { AuthButton } from '../auth/AuthButton';
@@ -11,12 +12,16 @@ import { AuthMessagePanel } from '../auth/AuthMessagePanel';
 import { AuthApi } from '../auth/AuthApi';
 import { AuthFormFields } from '../auth/AuthFormFields';
 import { AuthFieldErrors, AuthValidation } from '../auth/AuthValidation';
+import { ReturnTo } from '../auth/ReturnTo';
 
 const ForgotPasswordComponent: React.FC = () => {
   const [fieldErrors, setFieldErrors] = useState<AuthFieldErrors<'email'>>({});
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState<string | undefined>();
+  // The way back to the log-in page, carrying where the person was going (the place this page's
+  // address names), so a person who came here from the log-in page goes back still going there.
+  const login = ReturnTo.onto(`/${uiRoutes.auth.login}`, useLocation());
 
   const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -43,14 +48,7 @@ const ForgotPasswordComponent: React.FC = () => {
   // The door's own sentence: it gives the same one for every address, so the page never claims
   // a mail was sent (it cannot know, and must not seem to).
   if (answer) {
-    return (
-      <AuthMessagePanel
-        title='Check your email'
-        body={answer}
-        actionName='Back to log in'
-        actionHref={`/${uiRoutes.auth.login}`}
-      />
-    );
+    return <AuthMessagePanel title='Check your email' body={answer} actionName='Back to log in' actionHref={login} />;
   }
 
   return (
@@ -79,7 +77,7 @@ const ForgotPasswordComponent: React.FC = () => {
         </form>
         <Box sx={{ display: 'flex', justifyContent: 'center', mt: 3 }}>
           <Link
-            href={`/${uiRoutes.auth.login}`}
+            href={login}
             underline='hover'
             sx={{ fontSize: '0.875rem', color: 'text.secondary', py: '13px', px: 2 }}
           >
