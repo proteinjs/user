@@ -99,6 +99,8 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const initializeSignup = jest.fn<Promise<InitializeSignupResponse>, [string | undefined]>();
 const emailConfirmationState = jest.fn<Promise<EmailConfirmationStateResponse>, []>();
 const resendEmailVerification = jest.fn<Promise<ResendEmailVerificationResponse>, []>();
+/** The keep of where a sign-in returns to, as the waiting screen reaches it: every place it was handed. */
+const keepReturnTo = jest.fn<Promise<void>, [string]>();
 
 /**
  * The device's passkey sheet, as the page reaches it: what each ceremony came to is set per case. It
@@ -123,7 +125,7 @@ const passkeys = {
 
 jest.mock('@proteinjs/user', () => ({
   ...jest.requireActual('@proteinjs/user'),
-  getSignupService: () => ({ initializeSignup, emailConfirmationState, resendEmailVerification }),
+  getSignupService: () => ({ initializeSignup, emailConfirmationState, resendEmailVerification, keepReturnTo }),
   getPasskeysService: () => passkeys,
   PasskeyCeremonies: function PasskeyCeremonies() {
     return sheet;
@@ -166,6 +168,8 @@ beforeEach(() => {
   initializeSignup.mockReset();
   emailConfirmationState.mockReset();
   resendEmailVerification.mockReset();
+  keepReturnTo.mockReset();
+  keepReturnTo.mockResolvedValue(undefined);
   Object.values(sheet).forEach((ceremony) => ceremony.mockReset());
   Object.values(passkeys).forEach((call) => call.mockReset());
   sheet.supported.mockResolvedValue(true);
@@ -2863,6 +2867,65 @@ describe('a session that waits for its email confirmation', () => {
         .click();
     });
     expect(locationSpy.replace.mock.calls).toEqual([[PLACE]]);
+  });
+
+  it('as it stands, the waiting screen hands the server where the person was going, once, however often it draws again; it hands nothing where its address names no place; and where the hand-over cannot be made the screen stays as it is, says nothing and loads nothing', async () => {
+    const answerLine = () => container.querySelector('[role="status"], [role="alert"]')?.textContent ?? null;
+    const settle = async () => {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+
+    // AT AN ADDRESS THAT NAMES A PLACE: the place is handed as the screen stands, in the form a landing reads.
+    await openTheWaitingScreen(GOING_THERE);
+    expect(keepReturnTo.mock.calls).toEqual([[PLACE]]);
+    // The screen draws again, for a re-send's answer and on coming back to the front: nothing more is handed,
+    // and the one line under the button says the re-send's answer and nothing of the hand-over.
+    resendEmailVerification.mockResolvedValue({ sent: true });
+    emailConfirmationState.mockResolvedValue({ state: 'waiting' });
+    await act(async () => {
+      Array.from(container.querySelectorAll('button'))
+        .find((button) => button.textContent === WORDS.resend)!
+        .click();
+    });
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await settle();
+    expect(keepReturnTo).toHaveBeenCalledTimes(1);
+    expect(answerLine()).toBe(WORDS.answers.sent.words);
+
+    // AT AN ADDRESS THAT NAMES NO PLACE (none, Home, or a way off this site): nothing is handed.
+    for (const carried of [
+      '',
+      `#${ReturnTo.PARAM}=%2F`,
+      `#${ReturnTo.PARAM}=${encodeURIComponent('https://evil.example/steal')}`,
+    ]) {
+      keepReturnTo.mockClear();
+      await openTheWaitingScreen(carried);
+      await settle();
+      expect(keepReturnTo).not.toHaveBeenCalled();
+    }
+
+    // THE HAND-OVER CANNOT BE MADE, by a call that fails and by one that cannot be made at all: the
+    // screen stands as it stood, with nothing said under its button, and nothing is loaded.
+    for (const failure of [
+      () => Promise.reject(new Error('The call failed')),
+      () => {
+        throw new Error('The call could not be made');
+      },
+    ]) {
+      keepReturnTo.mockReset();
+      keepReturnTo.mockImplementationOnce(failure);
+      await openTheWaitingScreen(GOING_THERE);
+      await settle();
+      expect(keepReturnTo).toHaveBeenCalledTimes(1);
+      expect(container.querySelector('h1')?.textContent).toBe(WORDS.title);
+      expect(answerLine()).toBe('');
+      expect(locationSpy.replace).not.toHaveBeenCalled();
+    }
   });
 
   it('where the door of a sign-in with a company answers that the email is to be confirmed, the confirmation’s page takes the place of the log-in page and of the sign-up page, inside its own container, at an address that carries where the person was going where the page’s address names it, and shows the waiting screen for the address the door answered, whatever the page says of the session; on that screen Resend shows one same line whatever the re-send answered, and the screen leaves only for a session that answers as its account: brought back to the front it stays where the session waits and where nobody is signed in, and loads the app anew once the address is confirmed', async () => {

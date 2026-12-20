@@ -14,16 +14,18 @@ import {
   SignInProviderKey,
   UserSignup,
   VERIFY_EMAIL_KEPT,
-  VerifyEmailState,
+  VerifyEmailAnswer,
   routes,
 } from '@proteinjs/user';
 
 /**
- * What the confirm route answered a page, or `nothingKept`: the page asked with no token, for the
- * link the route keeps for this browser, and the route keeps none (its ten minutes passed, or the
- * browser carried nothing). `nothingKept` is this package's own word: it is not on the wire.
+ * What the confirm route answered a page, in the route's own shape (`VerifyEmailAnswer`: its state
+ * and, with a confirmation, where the sign-in returns to where the server kept a place for the
+ * account), or the state `nothingKept`: the page asked with no token, for the link the route keeps
+ * for this browser, and the route keeps none (its ten minutes passed, or the browser carried
+ * nothing). `nothingKept` is this package's own word: it is not on the wire.
  */
-export type ConfirmEmailAnswer = VerifyEmailState | 'nothingKept';
+export type ConfirmEmailAnswer = VerifyEmailAnswer | { state: 'nothingKept' };
 
 /**
  * The passkey step the sign-in door answers IN PLACE OF a session, for an account that must use
@@ -450,10 +452,12 @@ export class AuthApi {
 
   /**
    * Asks the route to confirm the address from the token a mailed link carried, and resolves with what
-   * it answered (`VerifyEmailState`) for the page to follow. With no token, it asks for the link the
-   * route keeps for this browser (a link that was opened where a log-in came first): the request
-   * carries one member that says so and nothing of the link, and the route's refusal of it means that
-   * nothing is kept (`nothingKept`).
+   * it answered (`VerifyEmailAnswer`, the one shape the route writes) for the page to follow: the
+   * state, and with a confirmation the place the sign-in returns to, where the route answered one.
+   * The place is handed on as it came: the page judges it before it goes there (`ReturnTo.answered`).
+   * With no token, it asks for the link the route keeps for this browser (a link that was opened
+   * where a log-in came first): the request carries one member that says so and nothing of the
+   * link, and the route's refusal of it means that nothing is kept (`nothingKept`).
    */
   async confirmEmail(token?: string): Promise<ConfirmEmailAnswer> {
     const asked = token ? `token=${encodeURIComponent(token)}` : `${VERIFY_EMAIL_KEPT}=1`;
@@ -461,10 +465,10 @@ export class AuthApi {
       method: routes.verifyEmail.method,
     });
     if (!token && response.status === 400) {
-      return 'nothingKept';
+      return { state: 'nothingKept' };
     }
-    const body = await response.json();
-    return body.state;
+    const answer: VerifyEmailAnswer = await response.json();
+    return answer;
   }
 
   /** Ends the session. The caller decides where the person goes next. */

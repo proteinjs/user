@@ -162,9 +162,10 @@ class LinkInTheAddress {
  * off the address while it stands. The page keeps the link's value nowhere but in that one read.
  *
  * EVERY ACT HERE THAT CHANGES WHO THE SESSION IS LOADS ITS DESTINATION ANEW (`window.location.replace`):
- * a confirmation loads the root, Log out loads Log in, Use a different email loads Sign up. The page's
- * fact that the session waits is written once, at load; a move inside the page would keep it, and the
- * container would send a visitor straight back here.
+ * a confirmation loads where the person was going, or the root where no place is named; Log out loads
+ * Log in and Use a different email loads Sign up, each carrying that place on. The page's fact that the
+ * session waits is written once, at load; a move inside the page would keep it, and the container would
+ * send a visitor straight back here.
  */
 const ConfirmEmailComponent: React.FC = () => {
   const [link] = useState(() => ({ stands: LinkInTheAddress.stands(), token: LinkInTheAddress.token() }));
@@ -183,7 +184,10 @@ const ConfirmEmailComponent: React.FC = () => {
  * value where the address carried it, and empty where the route keeps the link. The route is asked
  * once, with that value or with none, and nothing but the bare ground paints until it has answered (no
  * screen shows and then goes):
- * - confirmed: the root is loaded anew, and nothing is said;
+ * - confirmed: where the person was going is loaded anew, and nothing is said. That place is the one
+ *   the route answers with the confirmation, where the server kept one for the account while it
+ *   waited (the waiting screen hands it over); it is judged as a place in an address is
+ *   (`ReturnTo.answered`), and with none the root is loaded;
  * - log in first (nobody signed in, or another account): the log-in form under its own title. After the
  *   log-in the address the browser holds is loaded anew where it carries the link, so the link is asked
  *   again in that session; where it does not, this page's path is loaded with the mark that the route
@@ -240,18 +244,20 @@ const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
 
     const follow = async (): Promise<LinkOutcome | undefined> => {
       // With the link's value where the address carried it, and with none for the link the route keeps.
-      const state = await new AuthApi().confirmEmail(token || undefined);
+      const answer = await new AuthApi().confirmEmail(token || undefined);
       // The route has answered: the mark that it keeps the link comes off the address.
       LinkInTheAddress.takeTheMarkOff();
-      if (state === 'nothingKept') {
+      if (answer.state === 'nothingKept') {
         // The route keeps no link for this browser: on as with no link, and nothing is said.
         return 'unanswered';
       }
-      if (state === 'confirmed') {
-        window.location.replace('/');
+      if (answer.state === 'confirmed') {
+        // Where the person was going, as the route answered it for the account (the mail's link
+        // carries no place of its own): judged as a place in an address is, and the root with none.
+        window.location.replace(ReturnTo.answered(answer.returnTo));
         return undefined;
       }
-      if (state === 'logInFirst') {
+      if (answer.state === 'logInFirst') {
         return 'logInFirst';
       }
       // A question that cannot be answered leaves the page's fact standing.
@@ -372,7 +378,10 @@ const WithoutALink: React.FC<{ linkGone: boolean }> = ({ linkGone }) => {
  *
  * WHERE THE PERSON WAS GOING is what the screen's own address names (`ReturnTo`, read from the router):
  * once confirmed the app is loaded at that place, and Log in, like the screen's two quiet ways out,
- * carries it on. With no place named each is as it was: the root, and the bare addresses.
+ * carries it on. With no place named each is as it was: the root, and the bare addresses. As it
+ * stands, the screen also hands that place to the server, once and with nothing shown of it
+ * (`handOver`): the tab, the browser or the device the mail's link opens in holds nothing of this
+ * address, and the page there lands on the place the server answers with the confirmation.
  *
  * The screen has nothing to type, so it stands centered whole, as the question of whether an account
  * is made does (`CreateAccountQuestion`): the title and the line under it in the middle of the column,
@@ -405,6 +414,23 @@ const WaitingScreen: React.FC<{ sentTo: string; linkGone: boolean; arrived?: boo
   // The router's address of this screen. Where it says the person was going (`ReturnTo`) is where
   // the screen sends them once the session no longer waits, and its two quiet ways out carry it on.
   const location = useLocation();
+  /** Whether the place was handed to the server: once for a screen, also where its effects run twice. */
+  const handedOver = useRef(false);
+
+  // THE PLACE IS HANDED TO THE SERVER ONCE, AS THE SCREEN STANDS. The mail's link opens in a tab, a
+  // browser or a device that holds nothing of this screen's address, so the server keeps the place
+  // for the account and answers it to the page that confirms the address
+  // (`SignupService.keepReturnTo`). Nothing is handed where the address names no place. Nothing of
+  // the answer is shown, and a hand-over that cannot be made leaves the screen as it is: the tab
+  // that confirms then lands on the root, as it did.
+  useEffect(() => {
+    const place = ReturnTo.landing(location.hash);
+    if (handedOver.current || place === ReturnTo.HOME) {
+      return;
+    }
+    handedOver.current = true;
+    void handOver(place);
+  }, []);
 
   useEffect(() => {
     let asking = false;
@@ -562,6 +588,19 @@ const AnswerLine: React.FC<{ answer: Answer | undefined }> = ({ answer }) => {
     </Box>
   );
 };
+
+/**
+ * Hands the server where the person was going, for the session's waiting account
+ * (`SignupService.keepReturnTo`). The server answers nothing, and nothing here waits on it: a call
+ * that cannot be made, or that fails, changes nothing on the screen.
+ */
+async function handOver(place: string): Promise<void> {
+  try {
+    await getSignupService().keepReturnTo(place);
+  } catch (error) {
+    // Not kept: the screen stays as it is, and the tab that confirms lands on the root.
+  }
+}
 
 /**
  * Asks whether this session's account still waits, and leaves when it does not. `from` is the router's
