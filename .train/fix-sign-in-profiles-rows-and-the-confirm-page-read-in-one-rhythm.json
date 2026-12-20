@@ -1,0 +1,24 @@
+{
+  "branch": "fix/sign-in-profiles-rows-and-the-confirm-page-read-in-one-rhythm",
+  "packages": [
+    "ui"
+  ],
+  "suites": [
+    "packages/ui/test/authFormsReadTheirFields.test.tsx",
+    "packages/ui/test/authPages.test.tsx",
+    "packages/ui/test/authRedirectReplacesTheAuthPage.test.tsx",
+    "packages/ui/test/loginHonoursReturnTo.test.tsx",
+    "packages/ui/test/loginMessageSeat.test.tsx",
+    "packages/ui/test/signupAutofill.test.tsx"
+  ],
+  "removes": [],
+  "section": {
+    "heading": "## Sign-in — a log-in with face, fingerprint, or PIN that cannot be used says so by name",
+    "text": "- **A log-in that cannot be used here is named.** Where a device says its own face, fingerprint, or PIN cannot be used in the window a person is in, the button goes and the page says so by name, with a question mark that opens why and where it works.\n- **Confirm your email stands centered.** The screen that waits for an address to be confirmed stands centered whole, with even room between its parts.",
+    "smoke": [
+      "- NOT RUN: On a local copy opened by its number address (127.0.0.1 in place of localhost), tap Use face, fingerprint, or PIN on Log in: the button goes, the page says Face, fingerprint, or PIN isn’t available here, and a tap on its question mark opens a short note that a tap elsewhere closes.",
+      "- NOT RUN: Sign up with an address that still waits to be confirmed: the Confirm your email screen stands centered."
+    ]
+  },
+  "notes": "Two changes of the sign-in pages, each one a person meets. (1) WHERE THE DEVICE'S OWN UNLOCK CANNOT BE USED. A device can say that no passkey can run in the window a person is in at all, which no second try changes. Three places of packages/ui/src/auth met that ending in three ways: the log-in page's row went with nothing said, the offer of a faster log-in said one sentence, and the step of an account that must use a passkey said another, which named the way by a word the pages' other words do not use, and kept its button after a tap. WHAT CHANGES: one new part, DeviceUnlockNotAvailable, draws the ending for all three. It is one sentence that names the way in the row's own words, and beside its first line one question mark: a button that opens a short floating note (the base components' Tooltip, opened by a press, by a pointer that rests on it or by the keyboard's focus, closed by a press elsewhere or Escape) which says why the way cannot be used here and where it can. Nothing that explains stands on the page. The log-in page says it in its message place, through the page's one owner of what it last said (SignInTries.said and rowEnds carry words or a part). The offer and the step say it above where their button stood, through one new property of the step's body (PasskeyStepBody.notice), drawn as the message place draws a sentence. In the step the button now goes where the device says so at a tap, as it already did where the browser says so as the step opens. The part is exported from the package's index, so a product's own page that meets the same ending can say it by the same part. No door, no request and nothing of the common package changes. CASES: one new case of authRedirectReplacesTheAuthPage walks the three places and holds what a person would notice (the button gone, one sentence with one question mark, nothing that explains on the page until a press, a press shows it and a press elsewhere closes it, the same part in each place); the cases of the step and of the offer follow by the least edit. None quotes a sentence. (2) CONFIRM YOUR EMAIL, the commit before it: the waiting screen stands centered whole (packages/ui/src/pages/ConfirmEmail.tsx), a change of look with no word and no case changed. SUITES: the six the two changes reach from the line the branch stands over. NEEDS FIRST: chore/the-line-with-both-parts-1217, which it stands over. HELD: nothing published. The look of the first change is shown by pictures of the library's own parts and is owed a look on a product's local copy."
+}
