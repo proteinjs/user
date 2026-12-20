@@ -63,7 +63,7 @@
 import React from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { act } from 'react-dom/test-utils';
-import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate, useNavigationType } from 'react-router-dom';
 import { SourceRepository } from '@proteinjs/reflection';
 import type { Page } from '@proteinjs/ui';
 import {
@@ -3120,5 +3120,68 @@ describe('a session that waits for its email confirmation', () => {
     emailConfirmationState.mockResolvedValueOnce({ state: 'confirmed' });
     await broughtToTheFront();
     expect(locationSpy.replace.mock.calls).toEqual([['/']]);
+  });
+
+  it('a mailed link that is handed to the router in place while the waiting screen stands, by a move that adds a history entry and by one that replaces it, is followed as a page opened at the link follows it: the confirm route is asked once, with the link’s value, and the app is loaded anew', async () => {
+    const VALUE = 'c0ffee'.padEnd(64, '0');
+    const LINK = `${CONFIRMATION}?token=${VALUE}`;
+    const settle = async () => {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+    // The stand-in for the browser's address answers its parts as the browser holds them.
+    for (const part of ['pathname', 'search', 'hash'] as const) {
+      Object.defineProperty(locationSpy, part, { configurable: true, get: () => realLocation[part] });
+    }
+
+    for (const how of ['push', 'replace'] as const) {
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      locationSpy.replace.mockClear();
+      pageSaysTheSessionWaits();
+      // The route confirms every link it is asked for, and every request is kept.
+      const asked: string[] = [];
+      (global as any).fetch = jest.fn(async (path: string) => {
+        asked.push(path);
+        return { status: 200, statusText: 'OK', json: async () => ({ state: 'confirmed' }) };
+      });
+      let move: ReturnType<typeof useNavigate> | undefined;
+      const Mover = () => {
+        move = useNavigate();
+        return null;
+      };
+      window.history.replaceState({}, '', CONFIRMATION);
+      await act(async () => {
+        root.render(
+          <MemoryRouter key={how} initialEntries={[CONFIRMATION]}>
+            <Mover />
+            <Routes>
+              <Route path={CONFIRMATION} element={<AuthenticatedPageContainer page={confirmEmailPage} />} />
+            </Routes>
+          </MemoryRouter>
+        );
+      });
+      await settle();
+      // The waiting screen stands, and has asked the route nothing.
+      expect(container.querySelector('h1')?.textContent).toBe(WORDS.title);
+      expect(asked).toEqual([]);
+
+      // THE LINK IS HANDED IN PLACE: the address the browser holds and the router's both become the
+      // link's, and no page is loaded.
+      await act(async () => {
+        if (how === 'push') {
+          window.history.pushState({}, '', LINK);
+        } else {
+          window.history.replaceState({}, '', LINK);
+        }
+        move!(LINK, { replace: how === 'replace' });
+      });
+      await settle();
+
+      // The link is followed, once: the route is asked with its value, and what a confirmation loads is loaded.
+      expect(asked).toEqual([`${routes.verifyEmail.path}?token=${VALUE}`]);
+      expect(locationSpy.replace.mock.calls).toEqual([['/']]);
+    }
   });
 });
