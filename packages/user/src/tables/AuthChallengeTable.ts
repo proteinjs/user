@@ -5,8 +5,9 @@ import { Moment } from 'moment';
  * What a challenge is for: a passkey's registration, a passkey's sign-in assertion, a try at
  * signing in with a company, which is of one kind until the company's answer is taken and of the
  * other after, what a company's answer proved of a person, kept for one log-in, the
- * confirmation that a sign-in with a company earned a signed-in person for one act, or a try at
- * signing in with a company through a sheet of the device's own.
+ * confirmation that a sign-in with a company earned a signed-in person for one act, a try at
+ * signing in with a company through a sheet of the device's own, or where a sign-in returns to,
+ * kept for an account until its email address is confirmed.
  */
 export const AUTH_CHALLENGE_KINDS = [
   'webauthn_register',
@@ -16,6 +17,7 @@ export const AUTH_CHALLENGE_KINDS = [
   'kept_for_log_in',
   'provider_confirmation',
   'provider_sheet',
+  'kept_for_confirmation',
 ] as const;
 export type AuthChallengeKind = (typeof AUTH_CHALLENGE_KINDS)[number];
 
@@ -25,6 +27,15 @@ export type AuthChallengeKind = (typeof AUTH_CHALLENGE_KINDS)[number];
  * stamps `consumedAt` once, and only while the row is unexpired and of the kind the claim names;
  * expired rows are swept. What a step needs to remember between its two requests rides in
  * `payload`, never in a new column.
+ *
+ * ONE KIND IS NO CHALLENGE AND IS NOT SHORT-LIVED: `kept_for_confirmation`, where a sign-in returns
+ * to, kept for an account while its email address waits to be confirmed. Its row names the account,
+ * holds the place as text in `payload`, and lives seven days from the last keep. No client holds a
+ * token for it: the value its `tokenHash` was made from is dropped as the row is written, so
+ * nothing that is presented claims it. It is read by its account alone, by the server, which
+ * answers the place only while the row is unexpired and removes the row as it does (user-server
+ * `AuthChallenges.keepForConfirmation`). A row never answered is swept once it has expired, like
+ * any other.
  *
  * A plain record, not a scoped one: a challenge can be minted before any account is signed in, and
  * it outlives nothing — the sweep removes it whatever account it named. No door on either api, the

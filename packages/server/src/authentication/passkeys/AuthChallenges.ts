@@ -198,6 +198,15 @@ export type KeptForLogInPayload = {
   name?: string;
 };
 
+/**
+ * The row's `payload` for where a sign-in returns to, kept for an account until its email address
+ * is confirmed: the place, as text, and nothing else.
+ */
+type KeptForConfirmationPayload = {
+  /** The place: a path of this site with its query, as the one that kept it judged it. */
+  returnTo: string;
+};
+
 /** Who a challenge made inside a session is for: the account, the session it was made in, and the purpose. */
 export type SessionChallengeHolder = { userId: string; sessionId: string; purpose: SessionChallengePurpose };
 
@@ -300,6 +309,17 @@ export type ClaimedSessionChallenge = SessionChallengeMemo & { challenge: string
  * nothing later moves that time. `claimProviderSheet` is THE claim, by that token, so a try takes
  * one answer: the nonce a claim hands on is the claimed row's own and no other row's. None of the
  * methods above answers a row of this kind, and this pair answers no row of theirs.
+ *
+ * WHERE A SIGN-IN RETURNS TO, KEPT FOR AN ACCOUNT UNTIL ITS EMAIL ADDRESS IS CONFIRMED
+ * (`keepForConfirmation`), is a row that names its account, in a kind of its own. It is no
+ * challenge, and nothing is presented for it. It holds the place as text and nothing else, an
+ * account holds one of them, the last one kept, and it lives seven days from its keep. It is
+ * written by the class's own insert, and the token that insert resolves to is dropped: no token of
+ * the row exists anywhere, so no claim by a token answers it. `claimKeptForConfirmation` is THE
+ * claim, by the account: it answers the place only of a row that has not lapsed, and it removes
+ * the account's rows of the kind, so a place is answered once. `dropKeptForConfirmation` removes
+ * them and answers nothing. None of the methods above answers a row of this kind, and these three
+ * answer no row of theirs.
  */
 export class AuthChallenges {
   /** The life of a challenge made inside a session, from its minting. */
@@ -323,6 +343,14 @@ export class AuthChallenges {
   private static readonly PROVIDER_CONFIRMATION: AuthChallengeKind = 'provider_confirmation';
   /** The kind of a try at signing in with a company through a sheet of the device's own. */
   private static readonly PROVIDER_SHEET: AuthChallengeKind = 'provider_sheet';
+  /**
+   * The life of where a sign-in returns to, kept for an account until its address is confirmed,
+   * from its keep: seven days, the life of the mailed link that confirms the address
+   * (`EmailVerificationToken.LIFETIME_DAYS`).
+   */
+  private static readonly KEPT_FOR_CONFIRMATION_LIFE_DAYS = 7;
+  /** The kind of where a sign-in returns to, kept for an account until its address is confirmed. */
+  private static readonly KEPT_FOR_CONFIRMATION: AuthChallengeKind = 'kept_for_confirmation';
 
   /** Mint a challenge; resolves to its token — the only time the token exists on the server. */
   async mint(challenge: AuthChallengeMint): Promise<string> {
@@ -760,6 +788,57 @@ export class AuthChallenges {
   }
 
   /**
+   * Keep where a sign-in returns to (`returnTo`) for the account `userId`, until its email address
+   * is confirmed. In one transaction the account's rows of this kind are removed and one is
+   * written, so an account holds one place, the last one kept: both happen, or neither. The row is
+   * written by the class's own insert, and the token it resolves to is dropped here: nothing holds
+   * it. It lives seven days from here. The caller has judged the place; nothing of it is read here.
+   */
+  async keepForConfirmation(userId: string, returnTo: string): Promise<void> {
+    const payload: KeptForConfirmationPayload = { returnTo };
+    await getDbAsSystem().runTransaction(async () => {
+      await this.dropKeptForConfirmation(userId);
+      await this.insert(
+        AuthChallenges.KEPT_FOR_CONFIRMATION,
+        userId,
+        payload,
+        moment().add(AuthChallenges.KEPT_FOR_CONFIRMATION_LIFE_DAYS, 'days')
+      );
+    });
+  }
+
+  /**
+   * Claim what was kept for the account's confirmation: resolves to the place of a row that has
+   * not lapsed, and removes the account's rows of this kind, in one transaction, so a place is
+   * answered once. Resolves to undefined where nothing is kept for the account, and where what
+   * was kept has lapsed and the sweep has not reached it yet: a lapsed row is removed here all the
+   * same, and never answered.
+   */
+  async claimKeptForConfirmation(userId: string): Promise<string | undefined> {
+    const db = getDbAsSystem();
+    const kept = await db.runTransaction(async () => {
+      const rows = await db.query(tables.AuthChallenge, this.keptForConfirmationOf(userId));
+      if (rows.length > 0) {
+        await db.delete(tables.AuthChallenge, this.keptForConfirmationOf(userId));
+      }
+      return rows;
+    });
+    const now = moment();
+    const standing = kept.find((row) => moment(row.expiresAt).isAfter(now));
+    const returnTo = (standing?.payload as Partial<KeptForConfirmationPayload> | undefined)?.returnTo;
+    return typeof returnTo === 'string' ? returnTo : undefined;
+  }
+
+  /**
+   * Remove what is kept for the account's confirmation, answered or not, lapsed or not. It opens
+   * no transaction of its own: a caller that removes it together with other writes does so inside
+   * the one it holds.
+   */
+  async dropKeptForConfirmation(userId: string): Promise<void> {
+    await getDbAsSystem().delete(tables.AuthChallenge, this.keptForConfirmationOf(userId));
+  }
+
+  /**
    * Void every challenge of `kind` still open for the account — the ones a claim has not taken:
    * what an account's first enrollment does to its other register challenges, so one handed out
    * before the account enrolled opens nothing after. Resolves to the number voided.
@@ -857,6 +936,14 @@ export class AuthChallenges {
     return new QueryBuilderFactory()
       .getQueryBuilder<AuthChallenge>(tables.AuthChallenge)
       .condition({ field: 'consumedAt', operator: 'IS NULL' });
+  }
+
+  /** The account's rows of where a sign-in returns to, kept for its confirmation: every one, lapsed or not. */
+  private keptForConfirmationOf(userId: string) {
+    return new QueryBuilderFactory()
+      .getQueryBuilder<AuthChallenge>(tables.AuthChallenge)
+      .condition({ field: 'userId', operator: '=', value: userId })
+      .condition({ field: 'kind', operator: '=', value: AuthChallenges.KEPT_FOR_CONFIRMATION });
   }
 
   /** The unclaimed row of an answered try, by its second value: what is kept of an answer is written to it. */

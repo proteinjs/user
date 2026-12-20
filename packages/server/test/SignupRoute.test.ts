@@ -60,6 +60,7 @@ import { EmailVerificationToken } from '../src/authentication/EmailVerificationT
 import { MailedTokenValue } from '../src/authentication/MailedTokenValue';
 import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { PasswordSession } from '../src/authentication/PasswordSession';
+import { AuthChallenges } from '../src/authentication/passkeys/AuthChallenges';
 import { UserPasskeys } from '../src/authentication/passkeys/UserPasskeys';
 import { LinkedIdentities } from '../src/authentication/providers/LinkedIdentities';
 import { signup } from '../src/routes/signup';
@@ -705,11 +706,13 @@ describe('signup route — auto-login after signup', () => {
       expect(plain.text).toMatch(new RegExp(`${uiRoutes.account.verifyEmail}\\?token=[0-9a-f]{64}`));
     });
 
-    it('a sign-up for an address held by a waiting account starts it over: the new password logs in, the old does not, a session made before it is ended, and no tie to a sign-in with a company and no passkey of the earlier try stays on it; a second one inside five minutes sends no second mail; and where a removal fails the start-over fails, and the account is as it was', async () => {
+    it('a sign-up for an address held by a waiting account starts it over: the new password logs in, the old does not, a session made before it is ended, and no tie to a sign-in with a company, no passkey of the earlier try and nothing it kept of where its sign-in returns to stays on it; a second one inside five minutes sends no second mail; and where a removal fails the start-over fails, and the account is as it was', async () => {
       const db = getDbAsSystem();
       await invokeSignup({ email: 'start.over@test.local', password: 'pw-first-1' });
       const first = await getUserRow('start.over@test.local');
       await leaveATieAndAPasskey(first!.id);
+      // What the first try kept of where its sign-in returns to, while it waited.
+      await new AuthChallenges().keepForConfirmation(first!.id, '/document?id=42&invite=abc');
       // A session of the first sign-up, as the session store keeps one; and another account's.
       const expires = moment().add(1, 'day').toDate();
       await db.insert(tables.Session, {
@@ -747,6 +750,8 @@ describe('signup route — auto-login after signup', () => {
           event.value,
         ])
       ).toEqual([[first!.id, 'passkeys', 'reset']]);
+      // Nothing the earlier try kept of where its sign-in returns to is answered to the account's new holder.
+      expect(await new AuthChallenges().claimKeptForConfirmation(first!.id)).toBeUndefined();
       // One link at each: the first sign-up's, and the start-over's, which replaces it.
       expect(sendEmail).toHaveBeenCalledTimes(2);
       expect(sendEmail.mock.calls[1][0]).toMatchObject({

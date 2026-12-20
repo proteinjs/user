@@ -82,6 +82,21 @@ export interface SignupService extends Service {
    */
   emailConfirmationState(): Promise<EmailConfirmationStateResponse>;
   /**
+   * Keeps where a sign-in returns to (`returnTo`, a path of this site with its query) for the
+   * session's own account, while that account waits for its address to be confirmed. The
+   * confirmation's screen hands it once as it stands: the mailed link opens in a tab, a browser or
+   * a device that holds nothing of where the person was going, so the server keeps the place for
+   * the account, for seven days at most, and the route that confirms the address answers it once,
+   * in the account's own session (`routes.verifyEmail`, `VerifyEmailAnswer`). A later keep
+   * replaces an earlier one.
+   *
+   * Anyone may ask, and nothing is answered, so the answer tells nothing. A place is kept only for
+   * a session whose account waits, and only where the return rule reads it as a path of this site
+   * (`ReturnPath`) of at most 2,048 characters. Every other ask keeps nothing: a visitor's, a
+   * signed-in account's, a value that is no text, one the rule refuses, and one over the bound.
+   */
+  keepReturnTo(returnTo: string): Promise<void>;
+  /**
    * Initializes signup process, validating invite configuration and token if provided.
    * Invite configuration defaults to invite optional.
    * @see `DefaultInviteConfigFactory` for configuring invite setting
