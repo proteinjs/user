@@ -182,6 +182,61 @@ describe('PasskeyCeremonies', () => {
       delete registered[PRODUCT];
     }
   });
+
+  it('a page opened by a number address is offered no passkey, and a name, or a page with no host to read, is judged by the browser alone', async () => {
+    const olderTest = jest.fn<Promise<boolean>, []>().mockResolvedValue(true);
+    device({});
+    Object.assign(platform.PublicKeyCredential as object, { isUserVerifyingPlatformAuthenticatorAvailable: olderTest });
+    const ceremonies = new PasskeyCeremonies();
+    const registered = (SourceRepository.get() as unknown as { objectCache: Record<string, unknown[]> }).objectCache;
+    const PRODUCT = '@proteinjs/user/PasskeySupport';
+    /** The page stands at `address`: its host, as the platform itself reads it out of the address. */
+    const openedAt = (address: string) => {
+      platform.location = { hostname: new URL(address).hostname };
+    };
+    /** What a page that asks at once is answered, and what one that waits is answered. */
+    const offered = async () => [ceremonies.canStartHere(), await ceremonies.supported()];
+    try {
+      // A product that says yes to both of its questions, over a browser whose own test of the device says yes.
+      registered[PRODUCT] = [{ canStartHere: () => true, createsOnThisDevice: () => true }];
+
+      // A number address, however it was written: four numbers, one number, a short form, and the bracketed kind.
+      for (const address of [
+        'http://127.0.0.1:5580/',
+        'http://192.0.2.7/',
+        'http://2130706433/',
+        'http://127.1/',
+        'http://[::1]:5580/',
+      ]) {
+        openedAt(address);
+        expect([address, ...(await offered()), await ceremonies.createsOnThisDevice()]).toEqual([
+          address,
+          false,
+          false,
+          false,
+        ]);
+      }
+
+      // A name: with a port, of a site, with no dot in it, and one whose first parts are numbers.
+      for (const address of [
+        'http://localhost:5580/',
+        'https://app.example.test/',
+        'https://intranet/',
+        'https://1.2.3.4.example.test/',
+      ]) {
+        openedAt(address);
+        expect([address, ...(await offered())]).toEqual([address, true, true]);
+      }
+
+      // No host to read (a file's address), and no location at all: not judged here, as before.
+      openedAt('file:///a/page.html');
+      expect(await offered()).toEqual([true, true]);
+      platform.location = undefined;
+      expect(await offered()).toEqual([true, true]);
+    } finally {
+      delete registered[PRODUCT];
+    }
+  });
 });
 
 /**

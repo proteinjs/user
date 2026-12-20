@@ -82,11 +82,14 @@ const NOTE_STANDS = {
  * lines where it is longer than its place. Nothing that explains stands on the page: why the way
  * cannot be used here, and where it can, is a short note that the question mark opens.
  *
- * THE NOTE opens at a press of the question mark and stays until a press anywhere else, a second
+ * THE NOTE opens at a press of the question mark and stays until a press anywhere else, the next
  * press of the mark, or Escape. On a computer it also shows for as long as a pointer rests on the
- * mark, and for as long as the keyboard's focus is on it. It is the floating note the library's
- * base components draw, in the page's small type (`NOTE_TYPE`), with a ground that is whole
- * (`noteFace`) and a place that leaves the page's buttons free (`NOTE_STANDS`).
+ * mark, and for as long as the keyboard's focus is on it. The note itself takes no pointer: a press
+ * on it lands on what lies under it, so it is a press elsewhere and closes the note, and the room
+ * between the mark and the note is the mark's, so a pointer that rests there holds the note still.
+ * A press of the mark closes a note that a press keeps open, whatever else holds it open. It is the
+ * floating note the library's base components draw, in the page's small type (`NOTE_TYPE`), with a
+ * ground that is whole (`noteFace`) and a place that leaves the page's buttons free (`NOTE_STANDS`).
  *
  * ONE NOTE FOR EVERY CASE. The device's answer does not say which case holds (a window another app
  * opened, a browser that cannot run a passkey, a page that may not use one for this site), so the
@@ -128,6 +131,7 @@ export const DeviceUnlockNotAvailable: React.FC = () => {
             describeChild
             arrow
             placement='right'
+            disableInteractive
             disableHoverListener
             disableFocusListener
             disableTouchListener
@@ -144,7 +148,7 @@ export const DeviceUnlockNotAvailable: React.FC = () => {
               aria-label={WORDS.why}
               aria-expanded={open}
               disableRipple
-              onClick={() => setPressed((was) => !was)}
+              onClick={() => (pressed ? close() : setPressed(true))}
               onPointerEnter={(event) => {
                 if (event.pointerType === 'mouse') {
                   setRested(true);
