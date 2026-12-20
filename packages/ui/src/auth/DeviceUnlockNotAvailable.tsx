@@ -25,26 +25,46 @@ function noteFace(theme: Theme): { ground: string; ink: string } {
     : { ground: theme.palette.grey[800], ink: theme.palette.common.white };
 }
 
+/**
+ * The note's type: the page's small text, with a pointer and with a finger alike, in even lines set
+ * to the note's middle, so no word stands alone on its last line.
+ */
+const NOTE_TYPE = {
+  padding: '8px 16px',
+  fontSize: '0.875rem',
+  lineHeight: '16px',
+  fontWeight: 400,
+  textAlign: 'center',
+  textWrap: 'balance',
+} as const;
+
 /** The note on the side of the mark it stands on, as a style sheet finds it. */
 const noteOn = (side: string) =>
   `&.${tooltipClasses.popper}[data-popper-placement*="${side}"] .${tooltipClasses.tooltip}`;
 
 /**
+ * As wide as the column of a sign-in page at most (`AuthLayout`: 352px of words, and on a phone the
+ * window less 24px a side): what the note is where it stands above the mark or under it.
+ */
+const AS_WIDE_AS_THE_COLUMN = 'min(352px, calc(100vw - 48px))';
+
+/**
  * WHERE THE NOTE STANDS. Beside the mark where the window has that room, a computer's, so it lies
- * over nothing of the page. Else above the mark, where it lies over the page's title and over
+ * over nothing of the page. Else above the mark, as wide as the page's column and on the column's
+ * own edges on a phone: it lies over the page's title whole, never over a part of a line, and over
  * nothing a person presses, so the next press can be the page's own button. Under the mark only
  * where neither has the room. It stands 8px from the mark, with a pointer and with a finger, and
- * keeps 8px from the window's edge.
+ * keeps 24px from the window's edge, as the column does.
  */
 const NOTE_STANDS = {
   modifiers: [
-    { name: 'flip', options: { fallbackPlacements: ['top-end', 'bottom-end'] } },
-    { name: 'preventOverflow', options: { padding: 8 } },
+    { name: 'flip', options: { fallbackPlacements: ['top-end', 'bottom-end'], padding: 24 } },
+    { name: 'preventOverflow', options: { padding: 24 } },
   ],
   sx: {
     [noteOn('right')]: { marginLeft: '8px' },
-    [noteOn('top')]: { marginBottom: '8px' },
-    [noteOn('bottom')]: { marginTop: '8px' },
+    [noteOn('top')]: { marginBottom: '8px', maxWidth: AS_WIDE_AS_THE_COLUMN },
+    [noteOn('bottom')]: { marginTop: '8px', maxWidth: AS_WIDE_AS_THE_COLUMN },
   },
 };
 
@@ -65,8 +85,8 @@ const NOTE_STANDS = {
  * THE NOTE opens at a press of the question mark and stays until a press anywhere else, a second
  * press of the mark, or Escape. On a computer it also shows for as long as a pointer rests on the
  * mark, and for as long as the keyboard's focus is on it. It is the floating note the library's
- * base components draw, in its own type, with a ground that is whole (`noteFace`) and a place that
- * leaves the page's buttons free (`NOTE_STANDS`).
+ * base components draw, in the page's small type (`NOTE_TYPE`), with a ground that is whole
+ * (`noteFace`) and a place that leaves the page's buttons free (`NOTE_STANDS`).
  *
  * ONE NOTE FOR EVERY CASE. The device's answer does not say which case holds (a window another app
  * opened, a browser that cannot run a passkey, a page that may not use one for this site), so the
@@ -114,7 +134,9 @@ export const DeviceUnlockNotAvailable: React.FC = () => {
             onClose={close}
             slotProps={{
               popper: NOTE_STANDS,
-              tooltip: { sx: (theme) => ({ color: noteFace(theme).ink, backgroundColor: noteFace(theme).ground }) },
+              tooltip: {
+                sx: (theme) => ({ ...NOTE_TYPE, color: noteFace(theme).ink, backgroundColor: noteFace(theme).ground }),
+              },
               arrow: { sx: (theme) => ({ color: noteFace(theme).ground }) },
             }}
           >
