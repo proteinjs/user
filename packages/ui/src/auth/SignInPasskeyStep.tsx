@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  DEVICE_UNLOCK_WORDS,
   getPasskeysService,
   PasskeyAddAttempt,
   PasskeyAddStep,
@@ -33,14 +34,16 @@ export type PasskeyStep =
 /**
  * The words of the two steps of an account that must use a passkey. A refusal's line is the door's
  * and is shown as it arrives; `tryAgain` is the line for what never reaches the door — a sheet the
- * person closed, a request that failed — and the rest are the steps' titles and acts. Where no
- * passkey can run here the steps say no words of their own: they draw the one part that says so
- * wherever a device says it (`DeviceUnlockNotAvailable`). The prompt's words are its own
- * (`PasskeyPrompt`).
+ * person closed, a request that failed — and the rest are the steps' titles and acts. The act that
+ * asks for a passkey the account holds says how a person confirms, in the library's one set of
+ * words for the device's own unlock (`DEVICE_UNLOCK_WORDS`); the step that adds an account's first
+ * passkey names what it adds. Where no passkey can run here the steps say no words of their own:
+ * they draw the one part that says so wherever a device says it (`DeviceUnlockNotAvailable`). The
+ * prompt's words are its own (`PasskeyPrompt`).
  */
 const WORDS = {
   confirmTitle: 'Confirm it’s you',
-  usePasskey: 'Use passkey',
+  usePasskey: DEVICE_UNLOCK_WORDS,
   addTitle: 'Add a passkey',
   addPasskey: 'Add passkey',
   otherAccount: 'Use a different account',
