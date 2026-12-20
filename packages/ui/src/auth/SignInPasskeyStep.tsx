@@ -10,6 +10,7 @@ import {
   PasskeyView,
 } from '@proteinjs/user';
 import { AuthApi, SignInSecondStep, SignInSecondStepAnswer } from './AuthApi';
+import { DeviceUnlockNotAvailable } from './DeviceUnlockNotAvailable';
 import { PasskeyPrompt, PasskeyPromptHeading, PasskeyPromptState } from './PasskeyPrompt';
 import { PasskeyStepBody } from './PasskeyStepBody';
 
@@ -18,8 +19,9 @@ import { PasskeyStepBody } from './PasskeyStepBody';
  *
  * Two of them stand after a correct password for an account that must use a passkey, with no
  * session yet, and are told apart by the step the door answered (a passkey the account holds is
- * asked for, or its first is added): the step, the address just typed, and whether this browser
- * can run a passkey at all (asked once, when the step opens — where it cannot, no button stands).
+ * asked for, or its first is added): the step, the address just typed, and whether a passkey can
+ * run here at all (asked of the browser when the step opens, and learned again where the device
+ * says at a tap that none can — where it cannot, no button stands).
  *
  * The third is the prompt, for a person who has just logged in and may add a passkey: the add step
  * the form began under the new session, the page's prompt, and the state the prompt stands in.
@@ -30,9 +32,11 @@ export type PasskeyStep =
 
 /**
  * The words of the two steps of an account that must use a passkey. A refusal's line is the door's
- * and is shown as it arrives; these are the lines for what never reaches the door — a sheet the
- * person closed, a browser that cannot run one — and the steps' titles and acts. The prompt's words
- * are its own (`PasskeyPrompt`).
+ * and is shown as it arrives; `tryAgain` is the line for what never reaches the door — a sheet the
+ * person closed, a request that failed — and the rest are the steps' titles and acts. Where no
+ * passkey can run here the steps say no words of their own: they draw the one part that says so
+ * wherever a device says it (`DeviceUnlockNotAvailable`). The prompt's words are its own
+ * (`PasskeyPrompt`).
  */
 const WORDS = {
   confirmTitle: 'Confirm it’s you',
@@ -41,7 +45,6 @@ const WORDS = {
   addPasskey: 'Add passkey',
   otherAccount: 'Use a different account',
   tryAgain: 'That didn’t work. Try again.',
-  unavailable: 'Passkeys aren’t available here. Log in from another browser or device.',
 };
 
 /** How long the prompt stands: its add step is good for five minutes, and the prompt ends half a minute before it. */
@@ -99,11 +102,14 @@ export function usePasskeyStep() {
  * button, with no line that explains passkeys standing on the page.
  *
  * THE TWO STEPS OF AN ACCOUNT THAT MUST USE A PASSKEY. A sheet the person closes makes no request,
- * and the same button presents the same step again. A refusal arrives from the door with a new
- * step and its line (`onAgain`). When the step is over (five minutes, a third refusal, a failure)
- * the page returns to the password form with the door's line (`onLeave`). A request that never
- * reached the door (no network) is a line above the same button, and the next tap tries again.
- * When the step passes, `destination` is loaded anew.
+ * and the same button presents the same step again. Where no passkey can run here at all — the
+ * browser says so when the step opens, or the device says so at a tap — no second try changes it:
+ * no button stands, the step says so by the one part that names the way and keeps why behind its
+ * question mark (`DeviceUnlockNotAvailable`), and the way back stands under it. A refusal arrives
+ * from the door with a new step and its line (`onAgain`). When the step is over (five minutes, a
+ * third refusal, a failure) the page returns to the password form with the door's line
+ * (`onLeave`). A request that never reached the door (no network) is a line above the same button,
+ * and the next tap tries again. When the step passes, `destination` is loaded anew.
  *
  * The step that adds a passkey tries again with what the device already answered: the passkey is
  * made once, the same registration is sent again as it is, and no second sheet is raised
@@ -124,12 +130,13 @@ export function usePasskeyStep() {
  * says it is done and `destination` is loaded anew. "Not now" sends nothing and loads it anew. A
  * sheet the person closes says nothing: the prompt stands, and the next tap raises the sheet
  * again. A request that got no answer is a line above the same button, which sends the same
- * answer again. Where the device cannot make a passkey after all, or the service kept nothing,
- * the prompt's own line stands with "Continue", which loads `destination` anew; the service's own
- * words are never shown. The title takes the focus when the prompt arrives, so Enter presses no
- * button until one is chosen. Four and a half minutes after it arrived the prompt ends by itself:
- * a sheet that is still up is ended, and `destination` is loaded anew. Once `destination` is
- * being loaded, a late tap, a late sheet and a late reply change nothing, and nothing is sent.
+ * answer again. Where the device cannot make a passkey after all, the part that says so stands
+ * with "Continue", and where the service kept nothing, the prompt's own line does; "Continue"
+ * loads `destination` anew, and the service's own words are never shown. The title takes the
+ * focus when the prompt arrives, so Enter presses no button until one is chosen. Four and a half
+ * minutes after it arrived the prompt ends by itself: a sheet that is still up is ended, and
+ * `destination` is loaded anew. Once `destination` is being loaded, a late tap, a late sheet and a
+ * late reply change nothing, and nothing is sent.
  */
 export const SignInPasskeyStep: React.FC<{
   step: PasskeyStep;
@@ -139,9 +146,7 @@ export const SignInPasskeyStep: React.FC<{
   onAgain: (next: PasskeyStep) => void;
   onLeave: (line?: string) => void;
 }> = ({ step, destination, onAgain, onLeave }) => {
-  const [error, setError] = useState<string | undefined>(
-    'begun' in step || step.available ? undefined : WORDS.unavailable
-  );
+  const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   /**
    * The tap whose outcome the page is waiting for, while one is out — held as the handle that
@@ -201,9 +206,13 @@ export const SignInPasskeyStep: React.FC<{
     }
 
     awaited.current = undefined;
-    if (outcome === 'cancelled' || outcome === 'unavailable' || outcome === 'failed') {
+    if (outcome === 'unavailable') {
+      // The device says no passkey can run here at all, which no second try changes: the step stands
+      // with no button from here, and says so.
+      onAgain({ ...step, available: false });
+    } else if (outcome === 'cancelled' || outcome === 'failed') {
       // Nothing came of it: the same step stands, and the same button presents it again.
-      setError(outcome === 'unavailable' ? WORDS.unavailable : WORDS.tryAgain);
+      setError(WORDS.tryAgain);
     } else if (outcome.status === 'done') {
       enter();
       return;
@@ -321,6 +330,7 @@ export const SignInPasskeyStep: React.FC<{
   return (
     <PasskeyStepBody
       step={adding ? 'add' : 'confirm'}
+      notice={step.available ? undefined : <DeviceUnlockNotAvailable />}
       message={error}
       act={
         step.available

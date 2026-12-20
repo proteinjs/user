@@ -1,7 +1,8 @@
-import React, { ComponentType } from 'react';
+import React, { ComponentType, ReactNode } from 'react';
 import { Box, Link } from '@mui/material';
 import { AuthButton } from './AuthButton';
 import { AuthFormError } from './AuthFormError';
+import { AuthMessageLine } from './AuthMessageLine';
 import { authQuietLinkSx } from './AuthQuietLink';
 
 /** The one button of a passkey step: its words, an optional mark before them, and what its tap does. */
@@ -27,6 +28,12 @@ export interface PasskeyStepQuietLine {
 export interface PasskeyStepBodyProps {
   /** Which step this is, as a suite or a script finds it. */
   step: string;
+  /**
+   * What the step says that is no refusal and no failure of a try: drawn above the step's line as a
+   * log-in page draws the sentence above its fields (`AuthMessageLine`). It is words, or a part that
+   * draws its sentence with something beside it. With none nothing is drawn and no room is kept.
+   */
+  notice?: ReactNode;
   /** The line in the message place. With none the place is empty and takes no room. */
   message?: string;
   /** The step's one button. With none, no button stands. */
@@ -43,15 +50,23 @@ export interface PasskeyStepBodyProps {
  * before an account is made stands in a form's place as a step does, and is drawn through it too
  * (`CreateAccountQuestion`).
  *
+ * Above the message place it draws what the step says that is no refusal (`notice`), as a log-in
+ * page draws the sentence above its fields. Where the device's own unlock cannot be used, the steps
+ * hand it the one part that says so (`DeviceUnlockNotAvailable`), so that ending reads the same
+ * above a step's button as above a form's fields. Where no button stands, what the step says is the
+ * last thing above the quiet line and keeps no room of its own under it: the quiet line stands
+ * under it as it stands under a button.
+ *
  * The mark and the words stand together in the middle of the button, the mark 8px before the words,
  * each on the middle of the button's line.
  */
 export function PasskeyStepBody(props: PasskeyStepBodyProps) {
-  const { step, message, act, quiet } = props;
+  const { step, notice, message, act, quiet } = props;
   const Mark = act?.mark;
   return (
     <>
-      <Box data-signin-step={step}>
+      <Box data-signin-step={step} sx={act ? undefined : { '& > :last-child': { mb: 0 } }}>
+        <AuthMessageLine message={notice} />
         <AuthFormError message={message} />
         {act && (
           <Box data-signin-act={act.name}>
