@@ -2725,6 +2725,68 @@ describe('a signed-in person never sees the log-in or sign-up page', () => {
   });
 });
 
+describe('a page that needs a session, opened with nobody signed in', () => {
+  it('is replaced by the log-in page at an address that carries the page that was asked for, by the ui library’s own container, so a log-in there lands on it; on a page open to everyone, that container’s Login leads to the bare address', async () => {
+    const PLACE = '/somewhere/42?tab=notes';
+    /** Where the router stands once it has come to the log-in page, and how it came. */
+    let arrived: { at: string; how: string } | undefined;
+    const LogInProbe = () => {
+      const { pathname, hash } = useLocation();
+      arrived = { at: `${pathname}${hash}`, how: useNavigationType() };
+      return null;
+    };
+    let rendered = 0;
+    const pageFor = (auth: Page['auth']): Page => ({
+      name: 'Somewhere',
+      path: 'somewhere/42',
+      auth,
+      component: () => {
+        rendered++;
+        return null;
+      },
+    });
+    /** The page, for whoever `auth` admits, opened at its address with nobody signed in, inside the package's container. */
+    const open = async (auth: Page['auth']) => {
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      arrived = undefined;
+      rendered = 0;
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={[PLACE]}>
+            <Routes>
+              <Route path='/somewhere/42' element={<AuthenticatedPageContainer page={pageFor(auth)} />} />
+              <Route path={`/${uiRoutes.auth.login}`} element={<LogInProbe />} />
+            </Routes>
+          </MemoryRouter>
+        );
+      });
+    };
+
+    // A page for signed-in people: nothing of it renders, and the log-in page takes its place, carrying it.
+    await open({ allUsers: true });
+    expect(arrived).toEqual({
+      at: `/${uiRoutes.auth.login}#${ReturnTo.PARAM}=${encodeURIComponent(PLACE)}`,
+      how: 'REPLACE',
+    });
+    expect(rendered).toBe(0);
+    // What is carried is what the log-in page lands on.
+    expect(ReturnTo.landing(arrived!.at.split('#')[1])).toBe(PLACE);
+
+    // A page open to everyone renders, nobody is sent anywhere, and the container's own Login leads to
+    // the log-in page's bare address.
+    await open({ public: true });
+    expect(rendered).toBeGreaterThan(0);
+    expect(arrived).toBeUndefined();
+    await act(async () => {
+      Array.from(container.querySelectorAll('button'))
+        .find((button) => button.textContent === 'Login')!
+        .click();
+    });
+    expect(arrived).toEqual({ at: `/${uiRoutes.auth.login}`, how: 'PUSH' });
+  });
+});
+
 describe('a session that waits for its email confirmation', () => {
   const WORDS = CONFIRM_EMAIL_WORDS;
   const CONFIRMATION = `/${uiRoutes.account.verifyEmail}`;
