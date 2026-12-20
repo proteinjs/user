@@ -39,7 +39,12 @@ export function AuthenticatedPageContainer(props: AuthenticatedPageContainerProp
       auth={{
         isLoggedIn,
         canViewPage,
-        login: uiRoutes.auth.login,
+        // The log-in page's address, as the ui library's container is handed it. Where the page that
+        // was asked for cannot be seen, the container sends a person with no session there: the
+        // address then carries that page (`ReturnTo.onto`), so they land on it once they are signed
+        // in. Where the page can be seen, the address is read by the container's own Login alone,
+        // and is the bare one. The address a log-out lands on, below, is bare on purpose.
+        login: canViewPage(props.page) ? uiRoutes.auth.login : ReturnTo.onto(uiRoutes.auth.login, location),
         logout: async () => {
           await new AuthApi().logout();
           new UserRepo().setUser(guestUser);
