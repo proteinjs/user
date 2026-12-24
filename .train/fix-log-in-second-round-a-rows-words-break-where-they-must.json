@@ -1,0 +1,25 @@
+{
+  "branch": "fix/log-in-second-round-a-rows-words-break-where-they-must",
+  "packages": [
+    "ui"
+  ],
+  "suites": [
+    "packages/ui/test/authFormsReadTheirFields.test.tsx",
+    "packages/ui/test/authPages.test.tsx",
+    "packages/ui/test/authRedirectReplacesTheAuthPage.test.tsx",
+    "packages/ui/test/forgotPasswordAnswer.test.tsx",
+    "packages/ui/test/loginHonoursReturnTo.test.tsx",
+    "packages/ui/test/loginMessageSeat.test.tsx",
+    "packages/ui/test/passwordResetAutofill.test.tsx",
+    "packages/ui/test/signupAutofill.test.tsx"
+  ],
+  "removes": [],
+  "section": {
+    "heading": "## Sign-in — a sign-in button's words break onto a second line in a narrow window",
+    "text": "- **Button words break in a narrow window.** In a window too narrow for a sign-in button's words, the words now break onto a second line and the button grows, where they ran past the button's end and were cut.",
+    "smoke": [
+      "- NOT RUN: On a computer, narrow the browser's window to about 320 wide on Log in: the first button's words stand whole on two lines beside its mark."
+    ]
+  },
+  "notes": "WHAT CHANGES, in the page package alone. AuthButton: the words of a button that carries a mark say for themselves that they break where they do not fit (white-space: normal). A host theme may keep a button's text on one line, and the words then ran past the button's end and were cut by the pill, which the rule of the branch this stands over says never happens. AuthLayout: the row above a title is 36px tall at the least, the height the column's room counts, so a product's mark that draws a part of a pixel shorter leaves the title exactly where it stood. Login: one note made true, that a browser keeps a history entry's state through a reload. FOUND BY the run in a driven browser on a product's local copy, after the branch this stands over was on its origin: in a computer's window 320 wide the first button's words stood on one line, 206px in a room of 166px, and ran 30px past the button's end. CASES: none added and none changed: no case may read a style, and the proof is the run's numbers before the change and after it. SUITES: the 8 the house's walker reaches from the change. NEEDS FIRST: feat/log-in-second-round-email-first-rows-and-top, which it stands over. HELD: nothing published."
+}
