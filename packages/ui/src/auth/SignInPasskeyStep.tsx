@@ -310,12 +310,7 @@ export const SignInPasskeyStep: React.FC<{
       return undefined;
     }
 
-    const title = document.querySelector<HTMLElement>('h1');
-    if (title) {
-      title.tabIndex = -1;
-      title.style.outline = 'none';
-      title.focus();
-    }
+    PageTitleFocus.take();
     const time = setTimeout(() => endPrompt('timeUp'), PROMPT_STANDS_MS);
     return () => clearTimeout(time);
     // Once, when the prompt arrives: what ends it reads nothing that a later render changes.
@@ -349,6 +344,25 @@ export const SignInPasskeyStep: React.FC<{
     />
   );
 };
+
+/**
+ * THE FOCUS A PAGE'S TITLE TAKES WHEN A SCREEN ARRIVES IN A FORM'S PLACE: the offer of a faster
+ * log-in, the step for one log-in (`KeptForLogInStep`), and the first screen that step's way back
+ * brings. A screen reader then says the title of the screen that arrived, and Enter presses no button
+ * until one is chosen. The title is the page's one heading, and it takes the focus with no ring of
+ * its own. The one place that does this.
+ */
+export class PageTitleFocus {
+  /** Hands the title of the page that stands now the keyboard's focus. With no title drawn nothing happens. */
+  static take(): void {
+    const title = document.querySelector<HTMLElement>('h1');
+    if (title) {
+      title.tabIndex = -1;
+      title.style.outline = 'none';
+      title.focus();
+    }
+  }
+}
 
 /** The step's own heading: the prompt's for the state it stands in, or the step's title, with the address just typed under it while a passkey the account holds is asked for. */
 function headingOf(step: PasskeyStep): PasskeyPromptHeading {

@@ -13,8 +13,23 @@ import type { InPlaceHost } from './SignInProviderReturn';
 type LoginField = 'email' | 'password';
 
 /**
- * The log-in form: Email, Password, the form's own error line and Log in. The one form every page that
- * logs a person in renders: the log-in page, and the email confirmation's page under its own title.
+ * The form's own words, each kept here and nowhere else: the labels of its two fields, and what its
+ * one button reads. `next` is the button of a form that draws its Password field second, while that
+ * field is not up yet: its press sends nothing. `logIn` is the button whose press logs a person in.
+ */
+export const LOGIN_FORM_WORDS = {
+  email: 'Email',
+  password: 'Password',
+  next: 'Continue',
+  logIn: 'Log in',
+} as const;
+
+const WORDS = LOGIN_FORM_WORDS;
+
+/**
+ * The log-in form: Email, Password, the form's own error line and its one button. The one form every
+ * page that logs a person in renders: the log-in page, and the email confirmation's page under its
+ * own title.
  *
  * `destination` is the address loaded once the log-in has made the session. LOADED ANEW, replacing this
  * page in history: a full navigation (the fresh load renders under the just-established session), but
@@ -45,12 +60,13 @@ type LoginField = 'email' | 'password';
  * then draws the slot before its fields, with the divider under the rows, and its own button is still
  * the one a press of Enter in a field submits. With none said the slot stands under the form's button.
  *
- * `keptForLogInShown` is whether the page shows, above the fields, the line of what a sign-in with a
- * company kept for one log-in (`SignInTries.keptForLogInShown`): true only while that line is what the
- * page's message place draws. A log-in made while it is, by the form's own button or by the passkey
- * row, says so to its door with the request that logs the person in, and no other request says it. A
- * page that shows no such line says `false`. Every page that renders the form says which it is: the
- * property is not optional.
+ * `keptForLogInShown` is whether the page shows the line of what a sign-in with a company kept for
+ * one log-in (`SignInTries.keptForLogInShown`): true only while that line is what the page's step for
+ * one log-in shows under its title (`KeptForLogInStep`). A log-in made while it is, by the form's own
+ * button, says so to its door with the request that logs the person in, and no other request says
+ * it. The slot is handed the same fact for its passkey row, and no screen draws a row while the line
+ * shows. A page that shows no such line says `false`. Every page that renders the form says which it
+ * is: the property is not optional.
  *
  * `inPlace` is what a page that hosts the slot hands its rows for a try that is finished on the page
  * itself, where the product's own app ran it and the browser never left: which page it is, and the one
@@ -61,6 +77,16 @@ type LoginField = 'email' | 'password';
  * `companiesAlone` is said by a page whose slot is the companies' rows alone, with no row that logs a
  * person in with a passkey alone (`SignInProviderButtons`): the email confirmation's page, on the
  * screen a mailed link opens. With none said the slot is the log-in page's.
+ *
+ * `passwordSecond` is said by a page whose form draws its Password field second: the log-in page.
+ * The form then first paints with the Email field alone, and no field for a password stands in the
+ * page, shown or hidden. The first press of its button, or of Enter in the Email field, sends
+ * nothing and begins no try, so whatever the page says above its rows stays: with no address the
+ * Email field is marked and holds the cursor, and with one the Password field is drawn under it with
+ * the cursor in it, beside the Email field as it was. From there the form is the form of every other
+ * page. The one fact the form keeps of this is whether the Password field is drawn: once drawn it
+ * stays for the form's life, and a form that is mounted anew stands at its first paint again. With
+ * none said both fields stand from the first paint.
  */
 export function LoginForm({
   destination,
@@ -71,6 +97,7 @@ export function LoginForm({
   inPlace,
   companiesAlone,
   aboveFields,
+  passwordSecond,
 }: {
   destination: string;
   onSecondStep: (secondStep: SignInSecondStep, address: string) => Promise<void>;
@@ -80,10 +107,13 @@ export function LoginForm({
   inPlace: InPlaceHost | null;
   companiesAlone?: boolean;
   aboveFields?: boolean;
+  passwordSecond?: boolean;
 }) {
   const [fieldErrors, setFieldErrors] = useState<AuthFieldErrors<LoginField>>({});
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
+  /** Whether the Password field is drawn: from the first paint, or from the first press where it comes second. */
+  const [passwordUp, setPasswordUp] = useState(!passwordSecond);
 
   const clearFieldError = (name: LoginField) =>
     setFieldErrors((errors) => (errors[name] ? { ...errors, [name]: undefined } : errors));
@@ -100,6 +130,20 @@ export function LoginForm({
     const form = event.currentTarget;
     const { email, password } = AuthFormFields.read(form, ['email', 'password'] as const);
     const invalid = AuthValidation.login({ email, password });
+    if (!passwordUp) {
+      // The first press of a form that draws its Password field second: only the Email field
+      // stands, so only its mark is read. Nothing is sent and no try begins.
+      const noAddress = invalid?.email ? { email: invalid.email } : undefined;
+      setFieldErrors(noAddress ?? {});
+      if (noAddress) {
+        AuthFormFields.focusFirstInvalid(form, noAddress);
+        return;
+      }
+
+      setPasswordUp(true);
+      return;
+    }
+
     setFieldErrors(invalid ?? {});
     if (invalid) {
       AuthFormFields.focusFirstInvalid(form, invalid);
@@ -157,7 +201,7 @@ export function LoginForm({
       {/* 'username' (not 'email'): this is the credential identifier password managers
           fill from the saved login; type='email' still gives the email keyboard. */}
       <AuthTextField
-        label='Email'
+        label={WORDS.email}
         name='email'
         onChange={() => clearFieldError('email')}
         error={fieldErrors.email}
@@ -165,19 +209,23 @@ export function LoginForm({
         autoComplete='username'
         disabled={busy}
       />
-      <AuthTextField
-        label='Password'
-        name='password'
-        onChange={() => clearFieldError('password')}
-        error={fieldErrors.password}
-        password
-        autoComplete='current-password'
-        disabled={busy}
-      />
+      {/* Where it comes second it is drawn by the first press and takes the cursor as it arrives. */}
+      {passwordUp && (
+        <AuthTextField
+          label={WORDS.password}
+          name='password'
+          onChange={() => clearFieldError('password')}
+          error={fieldErrors.password}
+          password
+          autoComplete='current-password'
+          autoFocus={passwordSecond}
+          disabled={busy}
+        />
+      )}
       <AuthFormError message={error} />
       {/* While a row's try is out the button takes no tap and shows no busy mark: the row shows it. */}
       <AuthButton busy={busy} disabled={!!tries?.out}>
-        Log in
+        {passwordUp ? WORDS.logIn : WORDS.next}
       </AuthButton>
       {!aboveFields && slot}
     </form>

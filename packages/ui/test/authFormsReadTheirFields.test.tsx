@@ -179,13 +179,24 @@ function fieldError(input: HTMLInputElement): string | null {
   return describedBy ? document.getElementById(describedBy)?.textContent ?? null : null;
 }
 
+/**
+ * The log-in page's Password field. That page draws it second: where it does not stand yet, the
+ * form's own button is pressed once, which brings it up.
+ */
+async function passwordField(): Promise<HTMLInputElement> {
+  if (!document.getElementById('auth-field-Password')) {
+    await submit();
+  }
+  return field('Password');
+}
+
 describe('sign-in form', () => {
   it('an autofill that fires no event reaches the server with the values', async () => {
     mockServer();
     await renderPage(loginPage.component, '/login');
 
     fillSilently(field('Email'), EMAIL);
-    fillSilently(field('Password'), PASSWORD);
+    fillSilently(await passwordField(), PASSWORD);
     await submit();
 
     expect(posts).toEqual([{ path: routes.login.path, body: { email: EMAIL, password: PASSWORD } }]);
@@ -196,7 +207,7 @@ describe('sign-in form', () => {
     await renderPage(loginPage.component, '/login');
 
     fillSilently(field('Email'), EMAIL);
-    fillSilently(field('Password'), PASSWORD);
+    fillSilently(await passwordField(), PASSWORD);
     // The person taps into the password field, then taps the button: the field gains and then
     // loses focus, and the text field re-renders its focus ring each time.
     act(() => field('Password').focus());
@@ -212,34 +223,56 @@ describe('sign-in form', () => {
     await renderPage(loginPage.component, '/login');
 
     fillWithChangeOnly(field('Email'), EMAIL);
-    fillWithChangeOnly(field('Password'), PASSWORD);
+    fillWithChangeOnly(await passwordField(), PASSWORD);
     await submit();
 
     expect(posts).toEqual([{ path: routes.login.path, body: { email: EMAIL, password: PASSWORD } }]);
   });
 
-  it('typed values reach the server', async () => {
+  it('typed values reach the server: the first press sends nothing and brings the Password field up with the cursor in it, beside the Email field as it was, and the next press sends both', async () => {
     mockServer();
     await renderPage(loginPage.component, '/login');
 
-    type(field('Email'), EMAIL);
+    const email = field('Email');
+    type(email, EMAIL);
+    expect(document.getElementById('auth-field-Password')).toBeNull();
+    await submit();
+
+    // The press sent nothing. The Password field arrived with the cursor in it, and the Email field
+    // is the element it was, holding what was written into it.
+    expect(posts).toEqual([]);
+    expect(document.activeElement).toBe(field('Password'));
+    expect(field('Email')).toBe(email);
+    expect(email.value).toBe(EMAIL);
+
     type(field('Password'), PASSWORD);
     await submit();
 
     expect(posts).toEqual([{ path: routes.login.path, body: { email: EMAIL, password: PASSWORD } }]);
   });
 
-  it('a blank submit never leaves the page: each empty field is marked', async () => {
+  it('a blank submit never leaves the page: each press marks the one field that stands empty', async () => {
     mockServer();
     await renderPage(loginPage.component, '/login');
 
+    // Nothing typed: the Email field is marked, and no Password field is drawn.
     await submit();
 
     expect(posts).toEqual([]);
     expect(fieldError(field('Email'))).toBe('Enter your email');
-    expect(fieldError(field('Password'))).toBe('Enter your password');
-    // The first marked field takes the focus, so the keyboard opens where the person must type.
+    expect(document.getElementById('auth-field-Password')).toBeNull();
+    // The marked field takes the focus, so the keyboard opens where the person must type.
     expect(document.activeElement).toBe(field('Email'));
+
+    // With an address the press brings the Password field up, and the press after it marks that field alone.
+    fillSilently(field('Email'), EMAIL);
+    await passwordField();
+    await submit();
+
+    expect(posts).toEqual([]);
+    expect(fieldError(field('Email'))).toBeNull();
+    expect(fieldError(field('Password'))).toBe('Enter your password');
+    expect(document.activeElement).toBe(field('Password'));
   });
 
   it('a submit with only the password blank marks only the password', async () => {
@@ -247,6 +280,7 @@ describe('sign-in form', () => {
     await renderPage(loginPage.component, '/login');
 
     fillSilently(field('Email'), EMAIL);
+    await passwordField();
     await submit();
 
     expect(posts).toEqual([]);
@@ -258,7 +292,12 @@ describe('sign-in form', () => {
     mockServer();
     await renderPage(loginPage.component, '/login');
 
+    // Both fields stand, and both are marked: the address is taken out again once the Password field is up.
+    fillSilently(field('Email'), EMAIL);
+    await passwordField();
+    fillSilently(field('Email'), '');
     await submit();
+    expect(fieldError(field('Email'))).not.toBeNull();
     type(field('Email'), EMAIL);
 
     expect(fieldError(field('Email'))).toBeNull();
@@ -437,7 +476,7 @@ describe('the fields own their values (what the fix rests on)', () => {
     await renderPage(loginPage.component, '/login');
 
     fillSilently(field('Email'), EMAIL);
-    fillSilently(field('Password'), PASSWORD);
+    fillSilently(await passwordField(), PASSWORD);
     // The reveal toggle re-renders the field with type='text': the same input, its value kept.
     await act(async () => {
       (container.querySelector('button[aria-label="Show password"]') as HTMLButtonElement).click();
@@ -455,9 +494,9 @@ describe('the fields own their values (what the fix rests on)', () => {
       mockServer();
       await renderPage(loginPage.component, '/login');
 
-      await submit(); // refused: both fields marked
+      await submit(); // refused: the one field that stands is marked
       type(field('Email'), EMAIL); // the mark clears
-      fillSilently(field('Password'), PASSWORD);
+      fillSilently(await passwordField(), PASSWORD); // the press that brings the Password field up
       await submit(); // sent; `busy` flips the fields disabled and back
 
       expect(posts).toHaveLength(1);

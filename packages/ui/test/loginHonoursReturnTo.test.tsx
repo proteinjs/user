@@ -106,11 +106,17 @@ function fillSilently(input: HTMLInputElement, value: string) {
 }
 
 async function signIn() {
+  const press = () =>
+    act(async () => {
+      (container.querySelector('button[type="submit"]') as HTMLButtonElement).click();
+    });
   fillSilently(field('Email'), EMAIL);
+  // The page draws its Password field second: where it is not up yet, one press brings it.
+  if (!document.getElementById('auth-field-Password')) {
+    await press();
+  }
   fillSilently(field('Password'), PASSWORD);
-  await act(async () => {
-    (container.querySelector('button[type="submit"]') as HTMLButtonElement).click();
-  });
+  await press();
 }
 
 /** The one navigation the sign-in made, as an outcome: what `replace` received. */
