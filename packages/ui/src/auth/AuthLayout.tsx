@@ -102,7 +102,9 @@ export function AuthLayout(props: AuthLayoutProps) {
           // The row above the title, in the column's middle: each picture 36px tall and as wide as
           // its own drawing, in the title's ink, 16px apart, the title 24px under the row. A picture
           // of what the title says, or the product's own mark, so a screen reader passes over it. The
-          // row draws no frame around what it holds, and a mark that moves is the product's own.
+          // row draws no frame around what it holds, and a mark that moves is the product's own. The
+          // row is the 36px tall the column's room counts, also over a mark that draws a part of a
+          // pixel shorter, so the title stands exactly where it stands with no picture.
           <Box
             aria-hidden
             data-auth-marks=''
@@ -111,6 +113,7 @@ export function AuthLayout(props: AuthLayoutProps) {
               alignItems: 'center',
               justifyContent: 'center',
               gap: 2,
+              minHeight: `${PICTURE.tall}px`,
               fontSize: `${PICTURE.tall}px`,
               color: 'text.primary',
               mb: `${PICTURE.toTheTitle}px`,

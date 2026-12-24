@@ -32,6 +32,9 @@ import { ReturnTo } from '../auth/ReturnTo';
  * renders, and then takes it out of the history entry's state: a reload of the page, and a return to
  * its entry, show the first screen with no line.
  *
+ * A browser keeps an entry's state through a reload of the page, so a sentence the arrival carried
+ * is said again after one, and the line would be too if the page left it there.
+ *
  * Where the sign-in should land travels separately, in the URL's fragment (`#returnTo=<path>`,
  * `ReturnTo`): the fragment is part of the address, and state belongs to one history entry alone.
  */
