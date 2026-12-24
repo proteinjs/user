@@ -33,17 +33,22 @@
  * passkey made, a failure, the prompt's own time — ends where the log-in lands. The passkey service
  * is a stand-in at the package boundary, as the device's sheet is.
  *
- * THE ROW UNDER THE FORM'S BUTTON logs a person in with a passkey alone, with nothing typed, and
- * lands where the form's own log-in lands. Its try and the form's are one page's tries: one at a
- * time, and what the page says above its fields is the last thing said, which goes when another try
+ * THE LOG-IN PAGE DRAWS ITS PASSWORD SECOND: its first screen holds the Email field alone, the first
+ * press of the form's own button sends nothing and brings the Password field up, and the form then
+ * logs a person in as it always has. A form that is mounted anew stands at its first paint again.
+ *
+ * THE FIRST ROW ABOVE THE FORM'S FIELDS logs a person in with a passkey alone, with nothing typed,
+ * and lands where the form's own log-in lands. Its try and the form's are one page's tries: one at a
+ * time, and what the page says above its rows is the last thing said, which goes when another try
  * begins.
  *
- * A ROW FOR EACH COMPANY stands above that row. Its tap asks the door for the company's own page and
+ * A ROW FOR EACH COMPANY stands under that row. Its tap asks the door for the company's own page and
  * the browser goes there; the company sends the browser back to the page the tap was made on, and
  * that page finishes the sign-in before it shows anything of its form. A sign-in that opened the
  * session lands where a log-in lands. One that reached no account, and that a log-in can follow,
- * leaves a line above the fields that names the company, and a log-in made at that line says so to
- * its door. The door is a stand-in here too: no company's page is opened.
+ * brings the step for one log-in in the form's place: the page's own title, a line under it that
+ * names the company, both fields and no row, and a log-in made at that step says so to its door.
+ * The door is a stand-in here too: no company's page is opened.
  *
  * THE SAME ROW, DRAWN BY A PRODUCT'S OWN PAGE for a signed-in person with an act to confirm, asks
  * the door with that act, and what the browser comes back with is read by the same class: the
@@ -87,7 +92,7 @@ import { ReturnTo } from '../src/auth/ReturnTo';
 import { SignInEndings } from '../src/auth/SignInEndings';
 import { SignInProviderRow } from '../src/auth/SignInProviderButtons';
 import { CONFIRM_EMAIL_WORDS, confirmEmailPage } from '../src/pages/ConfirmEmail';
-import { loginPage } from '../src/pages/Login';
+import { LOGIN_WORDS, loginPage } from '../src/pages/Login';
 import { signupPage } from '../src/pages/Signup';
 
 declare global {
@@ -235,13 +240,28 @@ async function submit() {
   });
 }
 
+/**
+ * The Password field. The log-in page draws it second: where it is not up yet, one press of the form's
+ * own button brings it up, with whatever stands in the Email field, and sends nothing. On a screen that
+ * draws both fields at once it is there, and nothing is pressed.
+ */
+async function passwordField(): Promise<HTMLInputElement> {
+  if (!document.getElementById('auth-field-Password')) {
+    await submit();
+  }
+  return field('Password');
+}
+
+/** The fields of the log-in page's first screen as it first paints: the Email field alone. */
+const FIRST_PAINT = ['email'];
+
 describe('signing in lands in the app by replacing the login page', () => {
   it('replaces `/login` with home — never pushes home on top of it', async () => {
     mockServerAccepts();
     await renderPage(loginPage.component, '/login');
 
     fillSilently(field('Email'), EMAIL);
-    fillSilently(field('Password'), PASSWORD);
+    fillSilently(await passwordField(), PASSWORD);
     await submit();
 
     // The login page left history: a signed-in person's back stack begins at home.
@@ -288,7 +308,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
   async function signInWithPassword() {
     await renderPage(loginPage.component, '/login');
     fillSilently(field('Email'), EMAIL);
-    fillSilently(field('Password'), PASSWORD);
+    fillSilently(await passwordField(), PASSWORD);
     await submit();
     await settle();
   }
@@ -307,7 +327,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
 
   async function typeThePasswordAgain() {
     fillSilently(field('Email'), EMAIL);
-    fillSilently(field('Password'), PASSWORD);
+    fillSilently(await passwordField(), PASSWORD);
     await submit();
     await settle();
   }
@@ -427,13 +447,14 @@ describe('signing in with a passkey step: the page changes in place, and lands i
     expect(locationSpy.replace).toHaveBeenCalledWith('/');
   });
 
-  it('restart shows the password form again, with the door’s line in the message seat; so does a step the door did not answer; "use a different account" goes back with no line', async () => {
+  it('restart shows the first screen again as it first paints, the Email field alone, with the door’s line in the message seat; so does a step the door did not answer; "use a different account" goes back with no line', async () => {
     mockDoor({ secondStep: STEP }, { error: 'the door’s line for the end', restart: true });
     sheet.authenticate.mockResolvedValue({ status: 'done', response: ASSERTION });
     await signInWithPassword();
     await tapTheStep();
 
-    expect(page()).toMatchObject({ fields: ['email', 'password'], acts: 0, seat: 'the door’s line for the end' });
+    // The form is mounted anew once the step is over, so it stands at its first paint: the Password field is not up.
+    expect(page()).toMatchObject({ fields: FIRST_PAINT, acts: 0, seat: 'the door’s line for the end' });
     expect(locationSpy.replace).not.toHaveBeenCalled();
 
     // A step that failed on the server: no 200, no JSON.
@@ -447,23 +468,23 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         },
       });
     fillSilently(field('Email'), EMAIL);
-    fillSilently(field('Password'), PASSWORD);
+    fillSilently(await passwordField(), PASSWORD);
     await submit();
     await settle();
     expect(page()).toMatchObject({ fields: [], acts: 1, seat: null });
     await tapTheStep();
-    expect(page().fields).toEqual(['email', 'password']);
+    expect(page().fields).toEqual(FIRST_PAINT);
     expect(page().seat).toBeTruthy();
     expect(locationSpy.replace).not.toHaveBeenCalled();
 
     // The person's own way back.
     mockDoor({ secondStep: STEP });
     fillSilently(field('Email'), EMAIL);
-    fillSilently(field('Password'), PASSWORD);
+    fillSilently(await passwordField(), PASSWORD);
     await submit();
     await settle();
     await tap('[data-signin-link="other-account"]');
-    expect(page()).toMatchObject({ fields: ['email', 'password'], acts: 0, seat: null, line: null });
+    expect(page()).toMatchObject({ fields: FIRST_PAINT, acts: 0, seat: null, line: null });
   });
 
   it('a step whose request never reaches the door — no network at the tap — is a line above the same button, which is free again; nothing is thrown, nobody is in the app, and the next tap tries again', async () => {
@@ -526,7 +547,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
   });
 
   it('"use a different account" pressed while a tap is still out, on either step: the password form is free at once and the request the person walked away from is cancelled, and what the tap comes to afterwards changes nothing — an open session lands nobody in the app, a new step is not put back, a request that fails writes no line on the form, and a sheet that answers late is handed to nobody', async () => {
-    const thePasswordFormFree = { fields: ['email', 'password'], acts: 0, seat: null, line: null };
+    const thePasswordFormFree = { fields: FIRST_PAINT, acts: 0, seat: null, line: null };
     sheet.authenticate.mockResolvedValue({ status: 'done', response: ASSERTION });
     sheet.register.mockResolvedValue({ status: 'done', response: REGISTRATION });
     await renderPage(loginPage.component, '/login');
@@ -610,7 +631,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       // The second tap's own answer is the one the page takes: here, the end of its step.
       door.answer(1, { error: 'the door’s line for the end', restart: true });
       await settle();
-      expect(page()).toMatchObject({ fields: ['email', 'password'], acts: 0, seat: 'the door’s line for the end' });
+      expect(page()).toMatchObject({ fields: FIRST_PAINT, acts: 0, seat: 'the door’s line for the end' });
       expect(locationSpy.replace).not.toHaveBeenCalled();
     }
 
@@ -658,7 +679,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
     sheet.supported.mockResolvedValue(true);
     sheet.authenticate.mockResolvedValue({ status: 'unavailable' });
     fillSilently(field('Email'), EMAIL);
-    fillSilently(field('Password'), PASSWORD);
+    fillSilently(await passwordField(), PASSWORD);
     await submit();
     await settle();
     expect(page()).toMatchObject({ acts: 1, line: null, seat: null });
@@ -689,7 +710,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
     sheet.authenticate.mockResolvedValue({ status: 'done', response: ASSERTION });
     await renderPage(loginPage.component, `/login#${ReturnTo.PARAM}=${encodeURIComponent(RETURN_TO)}`);
     fillSilently(field('Email'), EMAIL);
-    fillSilently(field('Password'), PASSWORD);
+    fillSilently(await passwordField(), PASSWORD);
     await submit();
     await settle();
     expect(locationSpy.replace).not.toHaveBeenCalled();
@@ -708,7 +729,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       await aFreshPage();
       await renderPage(loginPage.component, `/login#${ReturnTo.PARAM}=${encodeURIComponent(RETURN_TO)}`);
       fillSilently(field('Email'), EMAIL);
-      fillSilently(field('Password'), PASSWORD);
+      fillSilently(await passwordField(), PASSWORD);
       await submit();
       await settle();
     }
@@ -959,7 +980,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         json: async () => ({ error: line }),
       }));
       fillSilently(field('Email'), EMAIL);
-      fillSilently(field('Password'), PASSWORD);
+      fillSilently(await passwordField(), PASSWORD);
       await submit();
       await settle();
     }
@@ -977,13 +998,14 @@ describe('signing in with a passkey step: the page changes in place, and lands i
 
       await tapTheRow();
       expect(door.sent).toEqual([{}]);
-      // While the row's try is out the row and Log in take no tap, and a submit of the form begins nothing.
+      // While the row's try is out the row and the form's button take no tap, and a submit of the form begins
+      // nothing: it sends nothing, and it brings no Password field up.
       expect([row()!.disabled, logInButton().disabled]).toEqual([true, true]);
       fillSilently(field('Email'), EMAIL);
-      fillSilently(field('Password'), PASSWORD);
       await act(async () => {
         container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
       });
+      expect(page().fields).toEqual(FIRST_PAINT);
       await tapTheRow();
       expect(door.sent).toEqual([{}]);
       expect(sheet.authenticate).not.toHaveBeenCalled();
@@ -1006,7 +1028,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       const formsDoor = doorHoldingItsAnswers();
       await renderPage(loginPage.component, '/login');
       fillSilently(field('Email'), EMAIL);
-      fillSilently(field('Password'), PASSWORD);
+      fillSilently(await passwordField(), PASSWORD);
       await submit();
       expect(row()!.disabled).toBe(true);
       await tapTheRow();
@@ -1022,7 +1044,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       await renderPage(loginPage.component, '/login');
       await tapTheRow();
       expect(sent).toEqual([{}]);
-      expect(page()).toMatchObject({ fields: ['email', 'password'], seat: null, line: null });
+      expect(page()).toMatchObject({ fields: FIRST_PAINT, seat: null, line: null });
       expect([row()!.disabled, logInButton().disabled]).toEqual([false, false]);
       expect(locationSpy.replace).not.toHaveBeenCalled();
     });
@@ -1042,7 +1064,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       // A try that did not finish: one sentence above the fields and none in the form's own line, with
       // the form and the row under it, both free.
       const didNotFinish = await tapEndsOn({ options: OPTIONS }, { ending: 'did-not-finish' });
-      expect(didNotFinish).toMatchObject({ fields: ['email', 'password'], line: null });
+      expect(didNotFinish).toMatchObject({ fields: FIRST_PAINT, line: null });
       expect(didNotFinish.seat).toBeTruthy();
       const seat = container.querySelector('[role="status"]')!;
       const under = (element: Element) =>
@@ -1076,7 +1098,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       });
       await renderPage(loginPage.component, '/login');
       await tapTheRow();
-      expect(page()).toMatchObject({ fields: ['email', 'password'], seat: didNotFinish.seat, line: null });
+      expect(page()).toMatchObject({ fields: FIRST_PAINT, seat: didNotFinish.seat, line: null });
     });
 
     it('where a device says its own unlock cannot be used here, the button that cannot work is gone and the page says so by one part in each of its three places: above the log-in form’s fields, where the row stands no more while the page stands; in the offer of a faster log-in; and in the step of an account that must use a passkey, whether the browser says so as the step opens or the device at a tap. One question mark stands beside the sentence, and what explains is on no screen until the mark is pressed: a press shows it, and a press elsewhere closes it', async () => {
@@ -1112,7 +1134,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       // The row stands no more, the form is free, and the place above the fields says one sentence with one
       // question mark beside it. It is this ending's own sentence: nothing explains yet.
       expect(container.querySelector('[data-signin-slot]')).toBeNull();
-      expect(page()).toMatchObject({ fields: ['email', 'password'], line: null });
+      expect(page()).toMatchObject({ fields: FIRST_PAINT, line: null });
       expect(logInButton().disabled).toBe(false);
       const closed = said();
       expect(closed).toEqual({ sentence: expect.any(String), marks: 1, open: ['false'], note: null });
@@ -1212,7 +1234,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       sheet.authenticate.mockResolvedValue({ status: 'done', response: ASSERTION });
       await signInWithPassword();
       await tapTheStep();
-      expect(page()).toMatchObject({ fields: ['email', 'password'], seat: 'the door’s line for the end', line: null });
+      expect(page()).toMatchObject({ fields: FIRST_PAINT, seat: 'the door’s line for the end', line: null });
       await logInIsRefused('the door’s refusal');
       expect(page()).toMatchObject({ seat: null, line: 'the door’s refusal' });
 
@@ -1330,7 +1352,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       /** A log-in by the form, with whatever the door answers it next. */
       async function logIn() {
         fillSilently(field('Email'), EMAIL);
-        fillSilently(field('Password'), PASSWORD);
+        fillSilently(await passwordField(), PASSWORD);
         await submit();
         await settle();
       }
@@ -1362,11 +1384,11 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         await tapTheCompanysRow('google');
         await tapTheRow();
         fillSilently(field('Email'), EMAIL);
-        fillSilently(field('Password'), PASSWORD);
         await act(async () => {
           container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
         });
         expect(held.sent).toHaveLength(1);
+        expect(page().fields).toEqual(FIRST_PAINT);
 
         // The browser goes to the address the door answered, as it was answered. This page is not replaced,
         // and its rows wait until the browser has left it.
@@ -1400,7 +1422,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
           return page();
         };
         expect(await startEndsOn({ body: { error: 'the door’s own sentence' } })).toMatchObject({
-          fields: ['email', 'password'],
+          fields: FIRST_PAINT,
           seat: 'the door’s own sentence',
           line: null,
         });
@@ -1484,7 +1506,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         wholeOrNothing.disconnect();
         expect(titleStoodAlone).not.toContain(true);
         expect(container.querySelector('h1')).not.toBeNull();
-        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: DID_NOT_FINISH, line: null });
+        expect(page()).toMatchObject({ fields: FIRST_PAINT, seat: DID_NOT_FINISH, line: null });
         expect(rows()).toEqual(['passkey', 'google', 'microsoft']);
 
         // A reload, which opens the address as the browser now holds it: the plain page, and the door is asked nothing.
@@ -1493,7 +1515,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         const asked = door({ body: {} });
         await renderPage(loginPage.component, reloaded);
         await settle();
-        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: null, line: null });
+        expect(page()).toMatchObject({ fields: FIRST_PAINT, seat: null, line: null });
         expect(rows()).toEqual(['passkey', 'google', 'microsoft']);
         expect(asked).toEqual([]);
 
@@ -1512,7 +1534,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         await settle();
         expect(theAddress()).toBe(LOG_IN);
         expect(askedAnew).toEqual([]);
-        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: null, line: null });
+        expect(page()).toMatchObject({ fields: FIRST_PAINT, seat: null, line: null });
 
         // A signed-in person who is sent back here is sent on as on any day: nothing is asked and no form is painted.
         await aFreshPage();
@@ -1524,7 +1546,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         expect(container.querySelector('form')).toBeNull();
       });
 
-      it('what a return ended on stands in the place above the fields with the form and every row under it: where a log-in can follow, a line that names the company, with the email address the company shared where the door carried one, which stays through a log-in that is refused and goes when the person begins another try at a company; at any other ending that ending’s own sentence, in the product’s words where it handed them, which goes at the next try; and nothing where the person declined. A log-in made while the line stands says so to its door, by the form’s button or by the passkey row, and no other request does. And a return whose mark says the sign-in had lapsed asks the door nothing: the library’s one sentence for it stands there, and the mark is off the address', async () => {
+      it('what a return ended on: where a log-in can follow, the step for one log-in stands in the form’s place, under the page’s own title, with the line under it that names the company, and the email address the company shared where the door carried one, both fields and no row; the step stays through a log-in that is refused, and each log-in made at it says so to its door; Log in another way brings the first screen back with nothing above its rows and its title holding the focus, and a log-in made then says nothing of it; at any other ending that ending’s own sentence stands above the first screen’s rows, in the product’s words where it handed them, and goes at the next try; and nothing where the person declined. And a return whose mark says the sign-in had lapsed asks the door nothing: the library’s one sentence for it stands there, and the mark is off the address', async () => {
         const THE_PRODUCTS = (ending: string, company?: string) =>
           ending === 'no-email'
             ? `The product’s own sentence for a company that shared no address: ${company}.`
@@ -1538,31 +1560,37 @@ describe('signing in with a passkey step: the page changes in place, and lands i
             .filter((request) => request.path !== routes.providerSignIn.path)
             .map((request) => [request.path, Object.keys(request.body).join(), request.saysWhatWasKeptWasShown]);
 
-        // AN ENDING THAT CARRIES THE ADDRESS THE COMPANY SHARED: the line names the company and that address, above
-        // the fields, with the form and every row under it.
+        // AN ENDING THAT CARRIES THE ADDRESS THE COMPANY SHARED: the step for one log-in, in the form's place. The
+        // page's own title, the line under it with its status role, which names the company and that address,
+        // both fields under the line, and no row. Its title holds the keyboard's focus as it arrives.
         let requests = await backFromACompany(
           { body: { ending: 'no-account', provider: 'google', sharedEmail: SHARED } },
           REFUSAL,
           REFUSAL,
-          { body: { error: 'the door’s own sentence at a start' } },
           REFUSAL
         );
         const line = page().seat!;
         expect(line).toContain(SIGN_IN_PROVIDER_NAMES.google);
         expect(line).toContain(SHARED);
+        expect(container.querySelector('h1')?.textContent).toBe(LOGIN_WORDS.title);
         expect(page()).toMatchObject({ fields: ['email', 'password'], line: null });
+        expect(rows()).toEqual([]);
         const seat = container.querySelector('[role="status"]')!;
         const under = (element: Element) =>
           (seat.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-        expect(
-          [field('Email'), logInButton(), companysRow('google')!, companysRow('microsoft')!, row()!].map(under)
-        ).toEqual([true, true, true, true, true]);
-        expect(waiting()).toEqual([false, false, false, false]);
+        expect([container.querySelector('h1')!, field('Email'), field('Password'), logInButton()].map(under)).toEqual([
+          false,
+          true,
+          true,
+          true,
+        ]);
+        expect(document.activeElement).toBe(container.querySelector('h1'));
 
-        // The line stays through a log-in that is refused, with the refusal in the form's own line, and each
-        // log-in made while it stands says so to the door.
+        // The step stays through a log-in that is refused, with the refusal in the form's own line and what was
+        // typed in both fields, and each log-in made at it says so to the door.
         await logIn();
-        expect(page()).toMatchObject({ seat: line, line: 'the door’s refusal' });
+        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: line, line: 'the door’s refusal' });
+        expect([field('Email').value, field('Password').value, rows()]).toEqual([EMAIL, PASSWORD, []]);
         await logIn();
         expect(page()).toMatchObject({ seat: line, line: 'the door’s refusal' });
         expect(logIns(requests)).toEqual([
@@ -1570,63 +1598,33 @@ describe('signing in with a passkey step: the page changes in place, and lands i
           [routes.login.path, 'email,password', true],
         ]);
 
-        // It goes when the person begins another try at a company, and that try's own request says nothing of it.
-        // The sentence that try ended on stands alone, and the line does not come back when it goes in its turn:
-        // a log-in made after the line has gone says nothing of it either.
-        await tapTheCompanysRow('microsoft');
-        expect(page()).toMatchObject({ seat: 'the door’s own sentence at a start', line: null });
-        expect(requests[requests.length - 1]).toMatchObject({
-          path: routes.providerSignIn.path,
-          body: { provider: 'microsoft' },
-          saysWhatWasKeptWasShown: false,
-        });
+        // LOG IN ANOTHER WAY brings the first screen back as it first paints, with every row and nothing above
+        // them, and its title holds the keyboard's focus. The line does not come back: a log-in made after it
+        // has gone says nothing of it to the door.
+        await tap('[data-signin-link="log-in-another-way"]');
+        expect(page()).toMatchObject({ fields: FIRST_PAINT, seat: null, line: null });
+        expect(rows()).toEqual(['passkey', 'google', 'microsoft']);
+        expect(waiting()).toEqual([false, false, false, false]);
+        expect(document.activeElement).toBe(container.querySelector('h1'));
         await logIn();
         expect(page()).toMatchObject({ seat: null, line: 'the door’s refusal' });
         expect(logIns(requests).slice(2)).toEqual([[routes.login.path, 'email,password', false]]);
 
-        // The passkey row at the line: the request that logs the person in says so, and the one that begins does not.
-        requests = await backFromACompany(
-          { body: { ending: 'not-joined', provider: 'microsoft', sharedEmail: SHARED } },
-          { body: { options: OPTIONS } },
-          { body: {} }
-        );
-        expect(page().seat).toContain(SIGN_IN_PROVIDER_NAMES.microsoft);
-        expect(page().seat).toContain(SHARED);
-        await tapTheRow();
-        expect(logIns(requests)).toEqual([
-          [routes.passkeyLogin.path, '', false],
-          [routes.passkeyLogin.path, 'passkey', true],
-        ]);
-        expect(locationSpy.replace.mock.calls).toEqual([[RETURN_TO]]);
-
-        // Only while the line is what the place draws: where the passkey row's try ended on a sentence of its own,
-        // that sentence stands in the line's place, and a log-in made then says nothing to its door of what was kept.
-        requests = await backFromACompany(
-          { body: { ending: 'no-account', provider: 'google', sharedEmail: SHARED } },
-          { body: { error: 'the passkey door’s own sentence' } },
-          REFUSAL
-        );
-        await tapTheRow();
-        expect(page()).toMatchObject({ seat: 'the passkey door’s own sentence', line: null });
-        await logIn();
-        expect(logIns(requests)).toEqual([
-          [routes.passkeyLogin.path, '', false],
-          [routes.login.path, 'email,password', false],
-        ]);
-
-        // THE ENDING WHOSE ADDRESS THE COMPANY DOES NOT PROVE carries none: the line names the company alone, and
-        // a log-in at it says so to the door all the same.
+        // THE ENDING WHOSE ADDRESS THE COMPANY DOES NOT PROVE carries none: the step's line names the company
+        // alone, and a log-in at it says so to the door all the same.
         requests = await backFromACompany({ body: { ending: 'email-not-proven', provider: 'google' } }, REFUSAL);
         expect(page().seat).toContain(SIGN_IN_PROVIDER_NAMES.google);
         expect(page().seat).not.toContain('@');
         expect(page().seat).not.toBe(DID_NOT_FINISH);
+        expect([page().fields, rows()]).toEqual([['email', 'password'], []]);
         await logIn();
         expect(logIns(requests)).toEqual([[routes.login.path, 'email,password', true]]);
 
-        // ANY OTHER ENDING says its own sentence, and a log-in after it says nothing to the door of what was kept.
-        // Where the company shared no address: the product's sentence, which was handed the company's key.
+        // ANY OTHER ENDING says its own sentence above the first screen's rows, and a log-in after it says nothing
+        // to the door of what was kept. Where the company shared no address: the product's sentence, which was
+        // handed the company's key.
         requests = await backFromACompany({ body: { ending: 'no-email', provider: 'microsoft' } }, REFUSAL);
-        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: THE_PRODUCTS('no-email', 'microsoft') });
+        expect(page()).toMatchObject({ fields: FIRST_PAINT, seat: THE_PRODUCTS('no-email', 'microsoft') });
         expect(rows()).toEqual(['passkey', 'google', 'microsoft']);
         // That sentence goes at the next try, by the form's own button, and its refusal stands alone.
         await logIn();
@@ -1644,7 +1642,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         // A return the door finds no sign-in for names no company, and says what a try that did not finish says;
         // so does an ending nobody has a sentence for. The door's own sentence shows as it was sent.
         await backFromACompany({ body: { ending: 'did-not-finish' } });
-        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: DID_NOT_FINISH });
+        expect(page()).toMatchObject({ fields: FIRST_PAINT, seat: DID_NOT_FINISH });
         await backFromACompany({ body: { ending: 'no-account', provider: 'google' } });
         expect(page().seat).toBe(DID_NOT_FINISH);
         await backFromACompany({ body: { error: 'the door’s own sentence' } });
@@ -1652,7 +1650,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
 
         // The person declined on the company's own page: the form with every row, and nothing said.
         await backFromACompany({ body: { ending: 'cancelled', provider: 'google' } });
-        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: null, line: null });
+        expect(page()).toMatchObject({ fields: FIRST_PAINT, seat: null, line: null });
         expect(rows()).toEqual(['passkey', 'google', 'microsoft']);
         expect(waiting()).toEqual([false, false, false, false]);
 
@@ -1673,7 +1671,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         );
         await settle();
         expect(askedAfterItLapsed).toEqual([]);
-        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: tookTooLong, line: null });
+        expect(page()).toMatchObject({ fields: FIRST_PAINT, seat: tookTooLong, line: null });
         const itsPlace = container.querySelector('[role="status"]')!;
         expect(
           [field('Email'), logInButton(), companysRow('google')!, companysRow('microsoft')!, row()!].map(
@@ -1695,7 +1693,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
           const requests = await backFromACompany(answer);
           expect([answer, page()]).toEqual([
             answer,
-            expect.objectContaining({ fields: ['email', 'password'], seat: says, line: null }),
+            expect.objectContaining({ fields: FIRST_PAINT, seat: says, line: null }),
           ]);
           expect(rows()).toEqual(['google', 'microsoft']);
           expect(waiting()).toEqual([false, false, false]);
@@ -1727,7 +1725,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         expect(waiting()).toEqual([true, true, true, true]);
         await shown(true);
         expect(waiting()).toEqual([false, false, false, false]);
-        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: null, line: null });
+        expect(page()).toMatchObject({ fields: FIRST_PAINT, seat: null, line: null });
 
         // And a new tap begins a new try.
         await tapTheCompanysRow('microsoft');
@@ -1871,7 +1869,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         ]);
       });
 
-      it('where the door ends a return on the name that says an account may be made, the log-in page asks first: under a title of its own a line that names the company, Create account and Log in another way, with none of the form, and the door is asked nothing more; Create account asks the door once, with the one member that says so and nothing else, and waits with no other act standing until the door’s own empty answer loads the landing anew, replacing the page; Log in another way brings the form back with every row under the line of what was kept, and a log-in made at it says so to its door', async () => {
+      it('where the door ends a return on the name that says an account may be made, the log-in page asks first: under a title of its own a line that names the company, Create account and Log in another way, with none of the form, and the door is asked nothing more; Create account asks the door once, with the one member that says so and nothing else, and waits with no other act standing until the door’s own empty answer loads the landing anew, replacing the page; Log in another way brings the step for one log-in in the question’s place, with the line of what was kept and no row, and a log-in made at it says so to its door', async () => {
         companiesAreOn({ passkeys: true });
         const MAY_BE_MADE = { ending: 'can-create-account', provider: 'google', sharedEmail: SHARED };
         const CREATE = '[data-signin-act="create-account"] button';
@@ -1925,20 +1923,23 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         expect([...locationSpy.assign.mock.calls, ...locationSpy.hrefSets]).toEqual([]);
         expect(requests).toHaveLength(2);
 
-        // LOG IN ANOTHER WAY, on a page of its own: the form is back under the page's own title, with
-        // every row free under the line of what was kept, which names the company and the company
-        // account. Nothing was asked of the door for it, and a log-in made at that line says so.
+        // LOG IN ANOTHER WAY, on a page of its own: the step for one log-in takes the question's place, under
+        // the page's own title, with the line of what was kept, which names the company and the company
+        // account, both fields and no row. Nothing was asked of the door for it, and a log-in made at it says so.
         const another = await backFromACompany(
           { body: MAY_BE_MADE },
           { status: 401, body: { error: 'the door’s refusal' } }
         );
         await tap('[data-signin-link="log-in-another-way"]');
         expect(page()).toMatchObject({ fields: ['email', 'password'], line: null });
-        expect(container.querySelector('h1')?.textContent).not.toBe(questionsTitle);
+        expect([
+          container.querySelector('h1')?.textContent === questionsTitle,
+          container.querySelector('h1')?.textContent,
+        ]).toEqual([false, LOGIN_WORDS.title]);
         expect(page().seat).toContain(SIGN_IN_PROVIDER_NAMES.google);
         expect(page().seat).toContain(SHARED);
-        expect(rows()).toEqual(['passkey', 'google', 'microsoft']);
-        expect(waiting()).toEqual([false, false, false, false]);
+        expect(rows()).toEqual([]);
+        expect(waiting()).toEqual([false]);
         await logIn();
         expect(asked(another)).toEqual([
           [routes.providerSignIn.path, {}, false],
@@ -1946,7 +1947,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         ]);
       });
 
-      it('a page a company sent the browser back to, where the try began on the sign-up page: it asks the door once and draws no heading and none of its form until the door has answered; an open session loads Home anew, replacing the page; an ending that asks for no log-in says its sentence above the fields, with the form and every row under it; and what asks for a log-in is said on the log-in page, which takes the page’s place: the line of what was kept, at which a log-in says so to its door, and the sentence of an account that logs in the way it usually does, at which a log-in says nothing of it; and a return whose mark says the sign-in had lapsed says the library’s one sentence for it above the form that makes an account, with the door asked nothing; and where the page’s address names where the person was going, an open session loads that place, by the return and by a row, and the log-in page that takes the page’s place carries it', async () => {
+      it('a page a company sent the browser back to, where the try began on the sign-up page: it asks the door once and draws no heading and none of its form until the door has answered; an open session loads Home anew, replacing the page; an ending that asks for no log-in says its sentence above the fields, with the form and every row under it; and what asks for a log-in is said on the log-in page, which takes the page’s place: the step for one log-in, under the line of what was kept, standing at its first paint with that line out of the history entry’s state, at which a log-in says so to its door, and the sentence of an account that logs in the way it usually does, at which a log-in says nothing of it; and a return whose mark says the sign-in had lapsed says the library’s one sentence for it above the form that makes an account, with the door asked nothing; and where the page’s address names where the person was going, an open session loads that place, by the return and by a row, and the log-in page that takes the page’s place carries it', async () => {
         companiesAreOn();
         const BACK_AT_SIGN_UP = '/signup?provider-return';
         /** Where the person was going, as the sign-up page's address names it. */
@@ -1956,9 +1957,13 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         /** How the router came to the log-in page, once it has, and the fragment of the address it came to. */
         let cameToLogIn: string | undefined;
         let carriedToLogIn: string | undefined;
+        /** The line of what was kept for one log-in, as the log-in page's history entry carries it in its state. */
+        let keptInTheEntry: unknown = 'not read';
         const LogInArrival = () => {
+          const arrival = useLocation();
           cameToLogIn = useNavigationType();
-          carriedToLogIn = useLocation().hash;
+          carriedToLogIn = arrival.hash;
+          keptInTheEntry = (arrival.state as { keptForLogIn?: unknown } | null)?.keptForLogIn;
           return null;
         };
         /**
@@ -1969,6 +1974,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
           await aFreshPage();
           cameToLogIn = undefined;
           carriedToLogIn = undefined;
+          keptInTheEntry = 'not read';
           window.history.replaceState({}, '', address);
           const Signup = signupPage.component;
           const Login = loginPage.component;
@@ -2072,14 +2078,17 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         expect(waiting()).toEqual([false, false, false]);
 
         // WHAT ASKS FOR A LOG-IN is said where a person can log in. The address has an account that is
-        // not joined to the sign-in: the log-in page takes this page's place, with the line of what
-        // was kept above its fields, and a log-in made at it says so to its door.
+        // not joined to the sign-in: the log-in page takes this page's place with the step for one log-in
+        // standing at its first paint, under the line of what was kept, with both fields and no row. The
+        // history entry's state no longer carries that line once the page has read it, so a reload shows
+        // the first screen. A log-in made at the step says so to its door.
         let asked = door({ body: { ending: 'not-joined', provider: 'google', sharedEmail: SHARED } }, REFUSAL);
         await backAtSignUp();
         expect([signUpsForm(), cameToLogIn]).toEqual([false, 'REPLACE']);
         expect(page()).toMatchObject({ fields: ['email', 'password'], line: null });
         expect(page().seat).toContain(SIGN_IN_PROVIDER_NAMES.google);
         expect(page().seat).toContain(SHARED);
+        expect([rows(), keptInTheEntry]).toEqual([[], undefined]);
         await logIn();
         expect(logIns(asked)).toEqual([[routes.login.path, true]]);
 
@@ -2219,22 +2228,26 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         ]);
         expect(page().seat).toContain(SIGN_IN_PROVIDER_NAMES.google);
         expect(page().seat).not.toBe(DID_NOT_FINISH);
-        expect([page().fields, waiting()]).toEqual([
-          ['email', 'password'],
-          [false, false, false],
-        ]);
+        expect([page().fields, waiting()]).toEqual([FIRST_PAINT, [false, false, false]]);
         expect(document.activeElement).toBe(companysRow('google'));
-        // Where a log-in can follow: the line that names the company account, with every row free again.
+        // Where a log-in can follow: the step for one log-in, under the line that names the company account,
+        // with both fields and no row. The row that was tapped stands no more, and the step's title holds
+        // the keyboard's focus.
         await aTry(HANDED, { body: { ending: 'no-account', provider: 'google', sharedEmail: SHARED } });
         expect(page().seat).toContain(SHARED);
-        expect(waiting()).toEqual([false, false, false]);
-        // Where an account may be made: the question, in the form's place. Log in another way brings the form
-        // back with every row free under the line of what was kept.
+        expect([page().fields, rows(), waiting(), document.activeElement === container.querySelector('h1')]).toEqual([
+          ['email', 'password'],
+          [],
+          [false],
+          true,
+        ]);
+        // Where an account may be made: the question, in the form's place. Log in another way brings the step
+        // for one log-in, under the line of what was kept.
         await aTry(HANDED, { body: { ending: 'can-create-account', provider: 'google', sharedEmail: SHARED } });
         expect([prompt().acts, prompt().quiet]).toEqual([['create-account'], ['log-in-another-way']]);
         await tap('[data-signin-link="log-in-another-way"]');
         expect(page().seat).toContain(SHARED);
-        expect(waiting()).toEqual([false, false, false]);
+        expect([page().fields, rows(), waiting()]).toEqual([['email', 'password'], [], [false]]);
         // On the sign-up page the try is finished as that page's: an ending says the sentence it has for a
         // person who is making an account, and not the line the log-in page says at the same ending.
         await aTry(HANDED, { body: { ending: 'email-not-proven', provider: 'google' } }, signupPage);
@@ -2243,7 +2256,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
 
         // A WINDOW THE PERSON CLOSED says nothing: the door is asked nothing more, and every row is free again.
         expect(await aTry({ status: 'closed' })).toEqual([]);
-        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: null, line: null });
+        expect(page()).toMatchObject({ fields: FIRST_PAINT, seat: null, line: null });
         expect(waiting()).toEqual([false, false, false]);
 
         // A WINDOW THAT FAILED says what a try that did not finish says, with the door asked nothing more and
@@ -2251,7 +2264,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         // to nothing the product answers.
         for (const failed of [{ status: 'failed' }, new Error('the window did not open'), { status: 'handed' }]) {
           expect([failed, await aTry(failed)]).toEqual([failed, []]);
-          expect(page()).toMatchObject({ fields: ['email', 'password'], seat: DID_NOT_FINISH, line: null });
+          expect(page()).toMatchObject({ fields: FIRST_PAINT, seat: DID_NOT_FINISH, line: null });
           expect(waiting()).toEqual([false, false, false]);
         }
         expect([...locationSpy.assign.mock.calls, ...locationSpy.hrefSets]).toEqual([]);
@@ -2332,11 +2345,11 @@ describe('signing in with a passkey step: the page changes in place, and lands i
 
         // A SHEET THE PERSON CLOSED says nothing: the door is asked nothing more, and every row is free again.
         expect(await aTry({ status: 'closed' })).toEqual([]);
-        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: null, line: null });
+        expect(page()).toMatchObject({ fields: FIRST_PAINT, seat: null, line: null });
         expect(waiting()).toEqual([false, false, false]);
         // A SHEET THAT FAILED says what a try that did not finish says, with the door asked nothing more.
         expect(await aTry({ status: 'failed' })).toEqual([]);
-        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: DID_NOT_FINISH, line: null });
+        expect(page()).toMatchObject({ fields: FIRST_PAINT, seat: DID_NOT_FINISH, line: null });
         expect(waiting()).toEqual([false, false, false]);
 
         // A START THE DOOR ANSWERS NO SHEET'S ASKING FOR raises no sheet. Where the door answers as a path that
@@ -2344,7 +2357,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         // the door's own empty answer the landing is loaded anew.
         expect(await aTry(undefined, undefined, { status: 404 })).toEqual([]);
         expect(theSheet.askedWith).toEqual([]);
-        expect(page()).toMatchObject({ fields: ['email', 'password'], seat: DID_NOT_FINISH, line: null });
+        expect(page()).toMatchObject({ fields: FIRST_PAINT, seat: DID_NOT_FINISH, line: null });
         expect(waiting()).toEqual([false, false, false]);
         expect(await aTry(undefined, undefined, { body: {} })).toEqual([]);
         expect([theSheet.askedWith, locationSpy.replace.mock.calls]).toEqual([[], [[RETURN_TO]]]);
@@ -2444,7 +2457,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
       await renderPage(confirmEmailPage.component, LINK);
       await settle();
       fillSilently(field('Email'), EMAIL);
-      fillSilently(field('Password'), PASSWORD);
+      fillSilently(await passwordField(), PASSWORD);
       await submit();
       await settle();
       return sent;
@@ -2565,6 +2578,8 @@ describe('signing in with a passkey step: the page changes in place, and lands i
             (way) => (formsButton.compareDocumentPosition(way) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
           )
         ).toEqual([true, true]);
+        // Only the log-in page draws the password second: on this screen both fields stand at the first paint.
+        expect(page().fields).toEqual(['email', 'password']);
         expect(theTabKeeps()).toEqual([]);
 
         // A TAP ON A COMPANY'S ROW: nothing is written into the tab. The address the browser holds is
@@ -2596,6 +2611,20 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         expect([prompt().acts, prompt().quiet]).toEqual([['create-account'], ['log-in-another-way']]);
         expect(container.querySelectorAll('form, input, [data-signin-slot]')).toHaveLength(0);
         expect(asked).toHaveLength(1);
+
+        // Where the door ends the return on the line of what was kept for one log-in, on a page of its own: the
+        // step for one log-in stands on this screen too, under this page's own title, with the line that names
+        // the company, both fields and no row.
+        await aFreshPage();
+        theServer('confirmed', { ending: 'no-account', provider: 'google', sharedEmail: EMAIL });
+        await renderPage(confirmEmailPage.component, BACK_FROM_A_COMPANY);
+        await settle();
+        expect([title(), page().fields, rows()]).toEqual([
+          CONFIRM_EMAIL_WORDS.logInFirstTitle,
+          ['email', 'password'],
+          [],
+        ]);
+        expect(page().seat).toContain(SIGN_IN_PROVIDER_NAMES.google);
 
         // An open session, on a page of its own: the page's path is loaded with the mark.
         await aFreshPage();

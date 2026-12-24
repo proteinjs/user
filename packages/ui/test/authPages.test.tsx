@@ -99,22 +99,23 @@ describe('auth pages', () => {
     jest.restoreAllMocks();
   });
 
-  it('login renders email + password fields, the submit action, and the forgot-password link', () => {
+  it('login renders one field at its first paint, the email’s, with the one submit action and the forgot-password link, and no password field stands in the page', () => {
     const Login = loginPage.component;
-    const html = render(<Login urlParams={{}} />);
-    expect(html).toContain('Email');
-    expect(html).toContain('Password');
-    expect(html).toContain('Log in');
-    expect(html).toContain('href="/login/forgot-password"');
-    // Real submit semantics: Enter submits the form.
-    expect(html).toContain('type="submit"');
+    const html = render(<Login urlParams={{}} />).toLowerCase();
+    const fields = html.match(/<input [^>]*>/g) ?? [];
+    expect(fields).toHaveLength(1);
     // Mobile keyboards + autofill: proper autocomplete tokens (HTML attribute names are
     // case-insensitive; SSR emits the camelCase form). The identifier field is tagged
     // `username` — the token password managers fill from the stored credential — while
     // type="email" keeps the email keyboard.
-    expect(html.toLowerCase()).toContain('autocomplete="username"');
-    expect(html.toLowerCase()).toContain('type="email"');
-    expect(html.toLowerCase()).toContain('autocomplete="current-password"');
+    expect(fields[0]).toContain('autocomplete="username"');
+    expect(fields[0]).toContain('type="email"');
+    // The password comes second on this page: no field for one stands before the first press, shown or hidden.
+    expect(html).not.toContain('type="password"');
+    expect(html).not.toContain('autocomplete="current-password"');
+    // Real submit semantics: Enter submits the form, by its one button.
+    expect(html.match(/type="submit"/g) ?? []).toHaveLength(1);
+    expect(html).toContain('href="/login/forgot-password"');
   });
 
   it("the log-in page's title and its last line are for logging in and signing up both where the page says sign-up is open and a company's row stands, and for logging in alone where sign-up is open with no company's row and where it is closed: the open line opens the sign-up page under either title, the product's closed line stands when closed, and no line when closed with none registered", () => {
@@ -468,6 +469,42 @@ describe('auth pages', () => {
     expect(page.html).not.toContain('data-auth-marks');
     expect(page.title).toBe(plain);
     expect(page.underTitle).toContain('this device');
+  });
+
+  it("a page's layout draws the product's own mark above its title where the product hands one, the page's own pictures in its place where the page hands some, and nothing where neither is handed, with no row kept for one", () => {
+    // Drawings of the test's own making: the library holds no product's mark.
+    const productsMark = () => <svg data-product-top-mark='' />;
+    const picture = () => <svg data-page-picture='' />;
+    /** What stands in the row above the title: whether the row stands there, the product's mark and how many of the page's own pictures. */
+    const top = (pictures?: React.ComponentType[]) => {
+      const html = render(
+        <AuthLayout title='A title' marks={pictures}>
+          <p>The page</p>
+        </AuthLayout>
+      );
+      const row = html.indexOf('data-auth-marks');
+      const above = row > -1 ? html.slice(row, html.indexOf('<h1')) : '';
+      return {
+        row: row > -1 && row < html.indexOf('<h1'),
+        productsMark: above.includes('data-product-top-mark'),
+        pagesPictures: (above.match(/data-page-picture/g) ?? []).length,
+      };
+    };
+    const NOTHING = { row: false, productsMark: false, pagesPictures: 0 };
+
+    // The product hands a mark: it stands above the title of a page that hands no picture of its own.
+    registered = { ...PRODUCT, productMark: () => productsMark };
+    expect(top()).toEqual({ row: true, productsMark: true, pagesPictures: 0 });
+    // The page hands pictures of its own: they stand there, and the product's mark does not.
+    expect(top([picture, picture])).toEqual({ row: true, productsMark: false, pagesPictures: 2 });
+
+    // The product offers no mark here, has no such member, or none is registered: the page's own
+    // pictures stand where it hands some, and otherwise nothing is drawn and no row is kept.
+    for (const product of [{ ...PRODUCT, productMark: () => undefined }, PRODUCT, undefined]) {
+      registered = product;
+      expect(top([picture])).toEqual({ row: true, productsMark: false, pagesPictures: 1 });
+      expect(top()).toEqual(NOTHING);
+    }
   });
 
   it("the log-in page shows the row that logs a person in with a passkey alone at its first paint, where the page says passkeys are on for every account, the browser has passkeys and the product's word is not no; the row carries the mark a product registered, and its words alone where none did; where a product hands words of its own for the row the row carries them beside the mark it handed with them, or its passkey mark where it handed none; where the product's word is no, or the page says off, no row, no divider and nothing of the slot stands", () => {

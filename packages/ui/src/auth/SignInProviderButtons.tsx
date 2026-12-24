@@ -49,6 +49,12 @@ export interface SignInTries {
    * log-in (`keptForLogIn`): true only while that line is what the place draws.
    */
   keptForLogInShown: boolean;
+  /**
+   * Whether the page holds the line of what a sign-in with a company kept for one log-in, whatever the
+   * message place says meanwhile: a page draws its step for one log-in while this is so
+   * (`KeptForLogInStep`), so that step does not give way to a later sentence and come back.
+   */
+  keptHeld: boolean;
   /** The row whose try is out, by its name; none while no row's try is out. */
   out: string | undefined;
   /**
@@ -64,9 +70,12 @@ export interface SignInTries {
   rowEnds(sentence?: ReactNode): void;
   /**
    * A sign-in with a company came back to the page where a log-in can follow it: `line` names the
-   * company and stands in the message place until the person begins another try at a company.
+   * company, and the page holds it until the person leaves it (`leaveKept`) or begins another try at
+   * a company.
    */
   keptForLogIn(line: string): void;
+  /** The person chose another way to log in: the held line is emptied, and nothing else changes. */
+  leaveKept(): void;
   /** The device said, at a tap, that no passkey can run here. */
   passkeyCannotRun(): void;
 }
@@ -83,11 +92,13 @@ export interface SignInTries {
  * earlier try's sentence. A try's own ending then stands alone, so the page never shows two loose
  * sentences, and none that has stopped being true. The sentence that came last is the one that shows.
  *
- * THE LINE OF WHAT WAS KEPT FOR ONE LOG-IN is not such a sentence. It asks for a log-in, so it stays
- * while the person logs in, through a log-in that is refused too, and goes only when they begin
- * another try at a company. A sentence that came after it stands in its place while that sentence
- * stands. The page tells the form whether the line is what the place draws (`keptForLogInShown`),
- * and a log-in made while it is says so to its door.
+ * THE LINE OF WHAT WAS KEPT FOR ONE LOG-IN is not such a sentence. It asks for a log-in, so the page
+ * holds it while the person logs in, through a log-in that is refused too. While it is held
+ * (`keptHeld`) the page draws a step of its own in its form's place, with the line under its title
+ * and no row (`KeptForLogInStep`). The line goes when the person chooses another way to log in
+ * there (`leaveKept`), and when they begin another try at a company. A sentence that came after it
+ * stands in its place while that sentence stands. The page tells the form whether the line is what
+ * is shown (`keptForLogInShown`), and a log-in made while it is says so to its door.
  *
  * A sign-in with a company that came back to a page a person cannot log in on is sent on to the
  * log-in page with that line, and the arrival carries it (`keptAtArrival`): it stands there from
@@ -129,6 +140,7 @@ export function useSignInTries(page: {
   return {
     said: cameLast ?? kept ?? (tried ? undefined : page.arrival),
     keptForLogInShown: cameLast === undefined && kept !== undefined,
+    keptHeld: kept !== undefined,
     out,
     passkeyCannotRunHere,
     begin,
@@ -144,6 +156,7 @@ export function useSignInTries(page: {
       setEnded(sentence);
     },
     keptForLogIn: (line: string): void => setKept(line),
+    leaveKept: (): void => setKept(undefined),
     passkeyCannotRun: (): void => setPasskeyCannotRunHere(true),
   };
 }
@@ -314,8 +327,9 @@ export function signInCompanyRows(): { key: SignInProviderKey; mark: ComponentTy
  * can start, narrowed by the product's word for the shell its pages run in).
  *
  * So a row stands at the first paint or not at all. Where no row stands the part draws nothing and
- * keeps no room. Nothing is asked of a door before a tap. In every row the mark and the row's own
- * words stand together in the middle of the row. Where the product named the size of a mark
+ * keeps no room. Nothing is asked of a door before a tap. In every row the mark stands in its seat at
+ * the row's left end, so the marks of the column stand on one line, and the row's own words stand in
+ * the middle of the row (`AuthButton`). Where the product named the size of a mark
  * (`AuthPageProduct.signInProviderMarkSize`), every row keeps the room of the largest after its
  * mark's seat, so no row's words begin inside a mark.
  *

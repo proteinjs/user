@@ -71,9 +71,9 @@ export type ProviderReturnPlace = { inPlace: InPlaceHost } & (
  * THE QUESTION'S TWO ACTS are this hook's. Create account makes the account
  * (`ProviderSignInAttempt.create`): the question says while the making is out, so its button waits
  * and no other act stands, and what the making came to is followed in the one place. Log in another
- * way ends the question as a sign-in that kept something for one log-in ends: the form is back,
- * with that line above its fields. The question lives in the page's memory alone, so a reload shows
- * the plain page.
+ * way ends the question as a sign-in that kept something for one log-in ends: the page holds that
+ * line and draws its step for one log-in (`KeptForLogInStep`). The question lives in the page's
+ * memory alone, so a reload shows the plain page.
  *
  * A PAGE A PERSON CANNOT LOG IN ON (the sign-up page) says nothing that asks for a log-in. The line
  * of what was kept for one log-in, and the sentence of an account that logs in the way it usually
@@ -147,7 +147,7 @@ export function useProviderReturn(host: {
 
     if (came.status === 'kept') {
       // Every row is free again: a sign-in that was finished on this page left its row at work. The
-      // line of what was kept then stands above the fields.
+      // page then holds the line of what was kept, and draws its step for one log-in.
       host.tries.rowEnds();
       host.tries.keptForLogIn(came.line);
     } else {

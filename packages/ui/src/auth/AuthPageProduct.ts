@@ -15,18 +15,30 @@ import type { ProviderSheetAsk, SignInProviderKey } from '@proteinjs/user';
  * browser the same way a product's `RecordFormCustomization` is found by db-ui.
  *
  * Its shape: one object, members added as the pages need them, each read by the one page that shows it.
- * Today the closed state's words, the sign-up page's agreement sentence, the sign-up's timing token, the
- * mark for the word passkey, how the device a person is on unlocks, the sentence of a sign-in's ending,
- * the mark of a company's button with its size and, for a product whose pages also run inside an app of
- * its own, the window that app opens for a sign-in with a company and the sheet of the device's own it
- * raises for one. With no registration the pages show only the library's own words, no mark and no
- * company's button, and a sign-up carries no timing token.
+ * Today the closed state's words, the product's own mark for the top of a page, the sign-up page's
+ * agreement sentence, the sign-up's timing token, the mark for the word passkey, how the device a
+ * person is on unlocks, the sentence of a sign-in's ending, the mark of a company's button with its
+ * size and, for a product whose pages also run inside an app of its own, the window that app opens
+ * for a sign-in with a company and the sheet of the device's own it raises for one. With no
+ * registration the pages show only the library's own words, no mark and no company's button, and a
+ * sign-up carries no timing token.
  */
 export interface AuthPageProduct extends Loadable {
   /** The line under "Forgot password?" while sign-up is closed: its words and the address it opens. */
   signupClosedLine: { words: string; href: string };
   /** The sentence on the sign-up page's closed panel. */
   signupClosedSentence: string;
+  /**
+   * The product's own mark for the top of a page, or none: what every page that is drawn through the
+   * pages' one layout shows above its title, in the middle of the column (`AuthLayout`). It draws at a
+   * size of its own, 36px tall to stand in the room the layout keeps for it, and in colors of its own
+   * for a light page and a dark one; where it moves, it is the product's to hold it still for a person
+   * who asked for less motion. A page that hands pictures of its own above its title shows those in
+   * its place. None means the product offers no mark here: so a product also answers none where
+   * something of its own around the page already shows its mark. The layout asks once, while it first
+   * renders. With none registered nothing is drawn above a title and no room is kept.
+   */
+  productMark?: () => ComponentType | undefined;
   /**
    * The sentence above the sign-up page's Sign up button (without an invite), rendered by the product so
    * that the words a person taps open the product's own pages. The page sets its type size and color;

@@ -5,12 +5,13 @@ import { getSignupService, uiRoutes, UserAuth, VERIFY_EMAIL_KEPT } from '@protei
 import { Helmet } from 'react-helmet';
 import { Navigate, useLocation } from 'react-router-dom';
 import { AuthGround } from '../auth/AuthGround';
-import { AuthLayout } from '../auth/AuthLayout';
+import { AuthLayout, AuthLayoutProps } from '../auth/AuthLayout';
 import { AuthButton } from '../auth/AuthButton';
 import { AuthMessageLine } from '../auth/AuthMessageLine';
 import { AuthQuietLink } from '../auth/AuthQuietLink';
 import { AuthApi } from '../auth/AuthApi';
 import { CreateAccountQuestion } from '../auth/CreateAccountQuestion';
+import { KeptForLogInStep } from '../auth/KeptForLogInStep';
 import { LoginForm } from '../auth/LoginForm';
 import { ProviderSignInAttempt } from '../auth/ProviderSignInAttempt';
 import { ReturnTo } from '../auth/ReturnTo';
@@ -231,8 +232,13 @@ const ConfirmEmailComponent: React.FC = () => {
  *   value: the link the route keeps confirms, or no longer works, as above;
  * - where an account may be made, the question takes the form's place (`CreateAccountQuestion`), with
  *   its two acts, as on the log-in page;
- * - every other ending is said above the fields, and the line of what was kept for one log-in stands
- *   there while the person logs in.
+ * - where a log-in can follow the sign-in, the screen holds the line of what was kept for one log-in
+ *   and draws the step for one log-in in the form's place (`KeptForLogInStep`), under this screen's
+ *   own title, while the person logs in; its one quiet line brings the form back, with the
+ *   companies' rows under its button;
+ * - every other ending is said above the fields.
+ * The question, a passkey step, the step for one log-in and the form are drawn through one layout,
+ * in one place of the page.
  */
 const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
   const passkey = usePasskeyStep();
@@ -303,18 +309,6 @@ const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
     return <AuthGround />;
   }
   if (outcome === 'logInFirst') {
-    if (returning.shows === 'question') {
-      // No account uses the company's sign-in, and one may be made: the question, in the form's place.
-      return (
-        <>
-          <Helmet>
-            <title>{WORDS.logInFirstTitle}</title>
-          </Helmet>
-          <CreateAccountQuestion question={returning.question} />
-        </>
-      );
-    }
-
     const hosted: SignInTries = {
       ...tries,
       rowBegins: (row: string) => {
@@ -325,27 +319,47 @@ const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
         tries.rowBegins(row);
       },
     };
-    return (
-      <>
-        <Helmet>
-          <title>{WORDS.logInFirstTitle}</title>
-        </Helmet>
-        {passkey.step ? (
-          <AuthLayout title={WORDS.logInFirstTitle} subtitle={passkey.heading?.subtitle}>
-            <SignInPasskeyStep
-              step={passkey.step}
-              destination={destination}
-              onAgain={passkey.again}
-              onLeave={passkey.leave}
-            />
-          </AuthLayout>
-        ) : (
-          <AuthLayout title={WORDS.logInFirstTitle}>
+    // Every screen of the log-in first screen's place is drawn through one layout, as on the log-in
+    // page: the question, a passkey step, the step for one log-in and the form each hand it a heading
+    // and a body, and each body is its own.
+    const keptStep = new KeptForLogInStep(tries);
+    let screen: { name: string; heading: Omit<AuthLayoutProps, 'children'>; body: React.ReactNode };
+    if (returning.shows === 'question') {
+      // No account uses the company's sign-in, and one may be made: the question, in the form's place.
+      const question = new CreateAccountQuestion(returning.question);
+      screen = { name: 'question', heading: question.heading(), body: question.body() };
+    } else if (passkey.step) {
+      screen = {
+        name: 'passkey-step',
+        heading: { title: WORDS.logInFirstTitle, subtitle: passkey.heading?.subtitle },
+        body: (
+          <SignInPasskeyStep
+            step={passkey.step}
+            destination={destination}
+            onAgain={passkey.again}
+            onLeave={passkey.leave}
+          />
+        ),
+      };
+    } else if (keptStep.stands()) {
+      // The screen holds the line of what a sign-in with a company kept for one log-in: its step, in
+      // the form's place, under this screen's own title. Its one quiet line is the way back to the form.
+      screen = {
+        name: 'kept-for-log-in',
+        heading: { title: WORDS.logInFirstTitle, subtitle: keptStep.line() },
+        body: keptStep.body({ destination, onSecondStep: passkey.open, onPasskeyPrompt: null }),
+      };
+    } else {
+      screen = {
+        name: 'form',
+        heading: { title: WORDS.logInFirstTitle },
+        body: (
+          <>
             <AuthMessageLine message={tries.said} />
-            {/* This page shows no passkey prompt: the person came to confirm an address. Its form hosts
-                the companies' rows alone, says whether the place above the fields draws the line of
-                what a sign-in with a company kept for one log-in, and hands the rows what a try that is
-                finished on this screen needs of it. */}
+            {/* This page shows no passkey prompt: the person came to confirm an address. Its form
+                draws both fields from the first paint, hosts the companies' rows alone, says whether
+                the screen shows the line of what a sign-in with a company kept for one log-in, and
+                hands the rows what a try that is finished on this screen needs of it. */}
             <LoginForm
               destination={destination}
               onSecondStep={passkey.open}
@@ -355,8 +369,19 @@ const LinkLanding: React.FC<{ token: string }> = ({ token }) => {
               inPlace={returning.inPlace}
               companiesAlone
             />
-          </AuthLayout>
-        )}
+          </>
+        ),
+      };
+    }
+
+    return (
+      <>
+        <Helmet>
+          <title>{WORDS.logInFirstTitle}</title>
+        </Helmet>
+        <AuthLayout {...screen.heading}>
+          <React.Fragment key={screen.name}>{screen.body}</React.Fragment>
+        </AuthLayout>
       </>
     );
   }
