@@ -214,6 +214,10 @@ export function AuthButton(props: AuthButtonProps) {
                 display: 'block',
                 lineHeight: `${WORDS_LINE}px`,
                 textAlign: 'center',
+                // The words say for themselves that they break where they do not fit: a host theme may
+                // keep a button's text on one line, and words kept on one line would run past the
+                // button's end and be cut there.
+                whiteSpace: 'normal',
                 overflowWrap: 'anywhere',
                 ...(busy ? { visibility: 'hidden' } : undefined),
               }}
