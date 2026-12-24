@@ -36,10 +36,14 @@ type LoginField = 'email' | 'password';
  * Every page that renders the form says which it is: the property is not optional.
  *
  * `tries` is what a page that hosts the slot of other ways to log in holds of its tries
- * (`useSignInTries`): the form draws the slot under its button (`SignInProviderButtons`), tells the page
- * when its own submit begins, so that whatever the page was saying goes, and takes no submit while a
- * row's try is out. A page that hosts no slot says so with `null`, and its form is the two fields and
- * the one button. Every page that renders the form says which it is: the property is not optional.
+ * (`useSignInTries`): the form draws the slot (`SignInProviderButtons`), tells the page when its own
+ * submit begins, so that whatever the page was saying goes, and takes no submit while a row's try is
+ * out. A page that hosts no slot says so with `null`, and its form is the two fields and the one
+ * button. Every page that renders the form says which it is: the property is not optional.
+ *
+ * `aboveFields` is said by a page whose rows stand above the form's fields: the log-in page. The form
+ * then draws the slot before its fields, with the divider under the rows, and its own button is still
+ * the one a press of Enter in a field submits. With none said the slot stands under the form's button.
  *
  * `keptForLogInShown` is whether the page shows, above the fields, the line of what a sign-in with a
  * company kept for one log-in (`SignInTries.keptForLogInShown`): true only while that line is what the
@@ -66,6 +70,7 @@ export function LoginForm({
   keptForLogInShown,
   inPlace,
   companiesAlone,
+  aboveFields,
 }: {
   destination: string;
   onSecondStep: (secondStep: SignInSecondStep, address: string) => Promise<void>;
@@ -74,6 +79,7 @@ export function LoginForm({
   keptForLogInShown: boolean;
   inPlace: InPlaceHost | null;
   companiesAlone?: boolean;
+  aboveFields?: boolean;
 }) {
   const [fieldErrors, setFieldErrors] = useState<AuthFieldErrors<LoginField>>({});
   const [error, setError] = useState<string | undefined>();
@@ -127,8 +133,27 @@ export function LoginForm({
     }
   };
 
+  // The slot of other ways to log in, where the page hosts one.
+  const slot = tries && inPlace && (
+    <SignInProviderButtons
+      tries={tries}
+      destination={destination}
+      formOut={busy}
+      keptForLogInShown={keptForLogInShown}
+      inPlace={inPlace}
+      companiesAlone={companiesAlone}
+      aboveFields={aboveFields}
+      onTry={() => {
+        // A row's try takes away the form's own line and the lines under its two fields.
+        setError(undefined);
+        setFieldErrors({});
+      }}
+    />
+  );
+
   return (
     <form onSubmit={onSubmit} noValidate>
+      {aboveFields && slot}
       {/* 'username' (not 'email'): this is the credential identifier password managers
           fill from the saved login; type='email' still gives the email keyboard. */}
       <AuthTextField
@@ -154,21 +179,7 @@ export function LoginForm({
       <AuthButton busy={busy} disabled={!!tries?.out}>
         Log in
       </AuthButton>
-      {tries && inPlace && (
-        <SignInProviderButtons
-          tries={tries}
-          destination={destination}
-          formOut={busy}
-          keptForLogInShown={keptForLogInShown}
-          inPlace={inPlace}
-          companiesAlone={companiesAlone}
-          onTry={() => {
-            // A row's try takes away the form's own line and the lines under its two fields.
-            setError(undefined);
-            setFieldErrors({});
-          }}
-        />
-      )}
+      {!aboveFields && slot}
     </form>
   );
 }

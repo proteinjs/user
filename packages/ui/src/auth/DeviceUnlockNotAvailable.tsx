@@ -4,9 +4,10 @@ import HelpOutline from '@mui/icons-material/HelpOutline';
 
 /**
  * The part's own words. `sentence` names the way a person logs in with the device's own unlock, in
- * the words the log-in page's row names it with, and says it is not available where the person is.
- * `why` is the question mark's name, as a screen reader says it. `note` is what the question mark
- * opens: why the way cannot be used here, and where it can.
+ * the library's own words for it, whatever words a product handed for the log-in page's row, and
+ * says it is not available where the person is. `why` is the question mark's name, as a screen
+ * reader says it. `note` is what the question mark opens: why the way cannot be used here, and where
+ * it can.
  */
 const WORDS = {
   sentence: 'Face, fingerprint, or PIN isn’t available here.',

@@ -25,7 +25,7 @@ const WORDS: { or: string; company: Record<SignInProviderKey, string>; passkey: 
 
 /**
  * A company's row is its company's own on a light page: a white ground and near-black words. On a
- * dark page it is the outlined row in the theme's colors, the same as the passkey row under it
+ * dark page it is the outlined row in the theme's colors, the same as the passkey row above it
  * (`AuthButton`).
  */
 const COMPANY_COLORS: AuthButtonColors = { ground: '#FFFFFF', ink: '#1F1F1F' };
@@ -35,7 +35,7 @@ const PASSKEY = 'passkey';
 
 /**
  * A PAGE'S TRIES AT SIGNING IN, AND WHAT THE PAGE LAST SAID (`useSignInTries`): what a page that
- * hosts the slot under its log-in form holds, and hands to the form.
+ * hosts the slot holds, and hands to its log-in form.
  */
 export interface SignInTries {
   /**
@@ -154,7 +154,7 @@ export function useSignInTries(page: {
  * company's own words, in the company's own colors on a light page. The words have this one home.
  *
  * WHAT THE ROW STANDS ON: the product's mark for the company (`AuthPageProduct.signInProviderMark`).
- * Where the product handed none the row draws nothing and keeps no room. The slot under a log-in
+ * Where the product handed none the row draws nothing and keeps no room. The slot of a log-in
  * form hands each row the mark it read for it. A row that a product's own page draws reads the
  * mark itself, once, while it first renders, and with it the size the product named for that mark.
  *
@@ -274,16 +274,38 @@ export const SignInProviderRow: React.FC<{
 };
 
 /**
- * THE SLOT UNDER A LOG-IN FORM'S BUTTON: the other ways to log in, as a column of outlined rows under
- * a divider. A row for each company a person can sign in with here (`SignInProviderRow`), in the
- * library's order, and under them the row that logs a person in with a passkey alone and nothing
- * typed: its tap raises the device's own sheet, and a face, a finger or the device's own lock
- * answers it.
+ * THE COMPANIES' ROWS THAT STAND ON A PAGE, in the library's order: a company the page's fact names
+ * (`SignInPageFacts.signInProviders`) that the product handed its mark for
+ * (`AuthPageProduct.signInProviderMark`), each with that mark and the size the product named for it.
+ * The rule's one home. The slot reads it for the rows it draws, and the log-in page for whether a
+ * button on it can make an account, each once, while it first renders.
+ */
+export function signInCompanyRows(): { key: SignInProviderKey; mark: ComponentType; markSize?: number }[] {
+  const product = AuthPageProducts.registered();
+  const rows: { key: SignInProviderKey; mark: ComponentType; markSize?: number }[] = [];
+  for (const key of SignInPageFacts.signInProviders()) {
+    const mark = product?.signInProviderMark?.(key);
+    if (mark) {
+      rows.push({ key, mark, markSize: product?.signInProviderMarkSize?.(key) });
+    }
+  }
+  return rows;
+}
+
+/**
+ * THE SLOT OF A LOG-IN FORM: the other ways to log in, as a column of outlined rows and a divider.
+ * First the row that logs a person in with a passkey alone and nothing typed: its tap raises the
+ * device's own sheet, and a face, a finger or the device's own lock answers it. Under it a row for
+ * each company a person can sign in with here (`SignInProviderRow`), in the library's order.
  *
- * WHAT A COMPANY'S ROW STANDS ON, read once, while the part first renders: the page's fact names
- * the company (`SignInPageFacts.signInProviders`) and the product handed its mark for that company's
- * button (`AuthPageProduct.signInProviderMark`). The row carries that mark and the company's own
- * words, in the company's own colors on a light page.
+ * WHERE IT STANDS is the page's to say. With nothing said it stands under a form's button: 22px
+ * under the button, the divider first and the rows under it. Where the page says the rows stand
+ * above the form's fields (`aboveFields`), the slot keeps no room above itself and the divider
+ * stands under the rows, 22px from the last row and 22px above the first field.
+ *
+ * WHAT A COMPANY'S ROW STANDS ON, read once, while the part first renders (`signInCompanyRows`): the
+ * page's fact names the company and the product handed its mark for that company's button. The row
+ * carries that mark and the company's own words, in the company's own colors on a light page.
  *
  * WHAT THE PASSKEY ROW STANDS ON, read once, while the part first renders, in this order: the page's
  * fact that the product has passkeys on for every account (`SignInPageFacts`), and only where it has,
@@ -346,18 +368,10 @@ export const SignInProviderButtons: React.FC<{
   inPlace: InPlaceHost;
   /** Whether the slot is the companies' rows alone, with no passkey row: a page that makes an account says so. */
   companiesAlone?: boolean;
-}> = ({ tries, destination, formOut, keptForLogInShown, onTry, inPlace, companiesAlone }) => {
-  const [companies] = useState<{ key: SignInProviderKey; mark: ComponentType; markSize?: number }[]>(() => {
-    const product = AuthPageProducts.registered();
-    const rows: { key: SignInProviderKey; mark: ComponentType; markSize?: number }[] = [];
-    for (const key of SignInPageFacts.signInProviders()) {
-      const mark = product?.signInProviderMark?.(key);
-      if (mark) {
-        rows.push({ key, mark, markSize: product?.signInProviderMarkSize?.(key) });
-      }
-    }
-    return rows;
-  });
+  /** Whether the rows stand above the form's fields, with the divider under them: the log-in page says so. */
+  aboveFields?: boolean;
+}> = ({ tries, destination, formOut, keptForLogInShown, onTry, inPlace, companiesAlone, aboveFields }) => {
+  const [companies] = useState(signInCompanyRows);
   const [passkey] = useState<{ stands: boolean; mark?: ComponentType; words: string }>(() => {
     if (companiesAlone || !(SignInPageFacts.passkeysForEveryone() && new PasskeyCeremonies().canStartHere())) {
       return { stands: false, words: WORDS.passkey };
@@ -427,18 +441,38 @@ export const SignInProviderButtons: React.FC<{
   const sizes = companies.map(({ markSize }) => markSize).filter((size): size is number => Number.isFinite(size));
   const marksRoom = sizes.length > 0 ? Math.max(...sizes) : undefined;
 
+  // The divider: one word between two thin lines, with 22px under it. Where it stands under the rows
+  // it keeps 22px above itself too.
+  const divider = (
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: '12px', mt: aboveFields ? '22px' : 0, mb: '22px' }}>
+      <Box sx={{ flex: 1, height: '1px', backgroundColor: 'divider' }} />
+      <Typography component='span' sx={{ fontSize: '0.8125rem', lineHeight: '18px', color: 'text.secondary' }}>
+        {WORDS.or}
+      </Typography>
+      <Box sx={{ flex: 1, height: '1px', backgroundColor: 'divider' }} />
+    </Box>
+  );
+
   return (
-    <Box data-signin-slot='' sx={{ mt: '22px' }}>
-      {/* The divider: one word between two thin lines. */}
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: '12px', mb: '22px' }}>
-        <Box sx={{ flex: 1, height: '1px', backgroundColor: 'divider' }} />
-        <Typography component='span' sx={{ fontSize: '0.8125rem', lineHeight: '18px', color: 'text.secondary' }}>
-          {WORDS.or}
-        </Typography>
-        <Box sx={{ flex: 1, height: '1px', backgroundColor: 'divider' }} />
-      </Box>
-      {/* The column of rows, 12px apart: each company's row in the library's order, and the passkey's under them. */}
+    <Box data-signin-slot='' sx={{ mt: aboveFields ? 0 : '22px' }}>
+      {!aboveFields && divider}
+      {/* The column of rows, 12px apart: the passkey's row, and under it each company's row in the library's order. */}
       <Box ref={column} sx={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+        {passkeyStands && (
+          <Box data-signin-way={PASSKEY}>
+            <AuthButton
+              type='button'
+              outlined
+              mark={passkey.mark}
+              marksRoom={marksRoom}
+              busy={tries.out === PASSKEY}
+              disabled={formOut || !!tries.out}
+              onClick={onPasskey}
+            >
+              {passkey.words}
+            </AuthButton>
+          </Box>
+        )}
         {companies.map(({ key, mark }) => (
           <SignInProviderRow
             key={key}
@@ -456,22 +490,8 @@ export const SignInProviderButtons: React.FC<{
             onFinished={(came) => onCompanyFinished(key, came)}
           />
         ))}
-        {passkeyStands && (
-          <Box data-signin-way={PASSKEY}>
-            <AuthButton
-              type='button'
-              outlined
-              mark={passkey.mark}
-              marksRoom={marksRoom}
-              busy={tries.out === PASSKEY}
-              disabled={formOut || !!tries.out}
-              onClick={onPasskey}
-            >
-              {passkey.words}
-            </AuthButton>
-          </Box>
-        )}
       </Box>
+      {aboveFields && divider}
     </Box>
   );
 };
