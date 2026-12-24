@@ -1,0 +1,20 @@
+{
+  "branch": "feat/scoped-tables-include-the-derived-ones",
+  "packages": [
+    "user"
+  ],
+  "suites": [
+    "packages/user/test/AccessGrantWellFormed.test.ts",
+    "packages/user/test/CapabilityEnforcement.test.ts",
+    "packages/user/test/ClientRootCreationBootstrap.test.ts",
+    "packages/user/test/ScopedRecord.test.ts",
+    "packages/user/test/SharedRecord.test.ts",
+    "packages/user/test/SharedRecordDuplicateModuleState.test.ts",
+    "packages/user/test/SharedRecordNoPrincipal.test.ts",
+    "packages/user/test/auditTrailsDurable.test.ts",
+    "packages/user/test/sessionTableAuth.test.ts",
+    "packages/user/test/tablesAuth.test.ts"
+  ],
+  "removes": [],
+  "notes": "NEEDS FIRST: the release of @proteinjs/db that carries getDerivedTables (its branch feat/a-json-columns-property-index-its-write-side, or a branch that holds it); until that is published this branch's own check cannot pass on a registry copy. WHAT IT IS: getScopedTables also answers the tables the database library made from a declaration through withScopedRecordColumns (getDerivedTables: a property index's two tables), so code that reaches every scoped table reaches them with the rest. THE SUITES: one case joined the standing suite packages/user/test/ScopedRecord.test.ts."
+}
