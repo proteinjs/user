@@ -1,0 +1,24 @@
+{
+  "branch": "feat/log-in-rows-above-the-fields-passkey-first",
+  "packages": [
+    "ui"
+  ],
+  "suites": [
+    "packages/ui/test/authFormsReadTheirFields.test.tsx",
+    "packages/ui/test/authPages.test.tsx",
+    "packages/ui/test/authRedirectReplacesTheAuthPage.test.tsx",
+    "packages/ui/test/loginHonoursReturnTo.test.tsx",
+    "packages/ui/test/loginMessageSeat.test.tsx",
+    "packages/ui/test/signupAutofill.test.tsx"
+  ],
+  "removes": [],
+  "section": {
+    "heading": "## Sign-in — the Log in page starts with its buttons, with email and password under them",
+    "text": "- **The buttons come first on Log in.** The button that logs you in with your face, fingerprint, or PIN now stands first on the Log in page, then the buttons for signing in with a company, and the email and password form stands under them.\n- **One page to log in or sign up.** Where sign-up is open and a company's button stands on the page, its title reads Log in or sign up and its last line reads Sign up with email.",
+    "smoke": [
+      "- NOT RUN: Signed out, open Log in: the button Use face, fingerprint, or PIN stands first, above the word or and the Email field.",
+      "- NOT RUN: Log in there with your email and password: the same two fields and the same Log in button stand under the buttons, and you are in."
+    ]
+  },
+  "notes": "WHAT CHANGES, in the page package alone. The log-in page draws the slot of other ways to log in above its form's fields, by one new member that the page says (aboveFields), with the divider under the rows. In the column the passkey's row stands before the companies' rows. The page's title and its last line follow one fact, read once as the page first renders: whether a button on the page can make an account, which is where sign-up is open and a company's row stands, by the slot's own rule in its one home (signInCompanyRows). The browser tab's title and the title handed to the passkey prompt do not change. The page's own words stand in one exported object (LOGIN_WORDS). The sign-up page and the email confirmation's log-in keep their rows under their own buttons. No door, no request and nothing of the common package or the server changes. CASES: no suite file and no case added. Two changed cases in authPages, five changed cases and one guard line in authRedirectReplacesTheAuthPage, each changed case red at the line the branch stands over and each with its bite, put back to the same bytes. SUITES: the 6 the house's walker reaches from the change. NEEDS FIRST: nothing, it stands over the library's main. RIDES WITH the product's own branch that hands the row's words for a browser on a phone or a tablet, which reads nothing new of the library. HELD: nothing published. THE LOOK is owed a run in a real browser on a product's local copy, and the founder's look after it."
+}
