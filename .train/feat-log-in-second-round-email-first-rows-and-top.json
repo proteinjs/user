@@ -1,0 +1,28 @@
+{
+  "branch": "feat/log-in-second-round-email-first-rows-and-top",
+  "packages": [
+    "ui"
+  ],
+  "suites": [
+    "packages/ui/test/authFormsReadTheirFields.test.tsx",
+    "packages/ui/test/authPages.test.tsx",
+    "packages/ui/test/authRedirectReplacesTheAuthPage.test.tsx",
+    "packages/ui/test/forgotPasswordAnswer.test.tsx",
+    "packages/ui/test/loginHonoursReturnTo.test.tsx",
+    "packages/ui/test/loginMessageSeat.test.tsx",
+    "packages/ui/test/passwordResetAutofill.test.tsx",
+    "packages/ui/test/signupAutofill.test.tsx"
+  ],
+  "removes": [],
+  "section": {
+    "heading": "## Sign-in — the Log in page asks for the email first, and its buttons line up under a mark",
+    "text": "- **Email first on Log in.** The Log in page now shows the Email field with a Continue button, and the Password field comes up under it once you continue.\n- **Logging in once has a screen of its own.** When a sign-in with a company asks you to log in with your email and password one time, the page shows that sentence under the title Log in, with the two fields and a way back to the other buttons.\n- **Every button's mark stands in one column.** Each sign-in button keeps its mark at the left with its words in the middle, words that do not fit break onto a second line and are never cut, and a busy button keeps its mark.\n- **A mark at the top.** The sign-in pages can show the product's own mark above the title, and the title and the line under it stand in the middle.",
+    "smoke": [
+      "- NOT RUN: Signed out, open Log in: under the buttons stand one Email field and a Continue button, and no Password field.",
+      "- NOT RUN: Type your email and press Enter: the Password field comes up with the cursor in it, and the button reads Log in.",
+      "- NOT RUN: Type your password and press Enter: you are in.",
+      "- NOT RUN: Look at the buttons: every mark stands in one column and every button's words stand whole."
+    ]
+  },
+  "notes": "WHAT CHANGES, in the page package alone. EMAIL FIRST: the log-in form takes one new member that the log-in page says (passwordSecond). It then first paints with the Email field alone, the first press of its button sends nothing and draws the Password field under the Email field with the cursor in it, and from there it is the form of every other page. Its own words stand in one exported object (LOGIN_FORM_WORDS). THE STEP FOR ONE LOG-IN: while a page holds the line of what a sign-in with a company kept for one log-in, by two new members of the page's tries (keptHeld and leaveKept), it draws one new part in its form's place (KeptForLogInStep): the page's title, the line under it, both fields, no row, and the quiet lines. The log-in page and the email confirmation's page draw it, and the log-in page takes an arrival's line out of the history entry's state once it has read it. THE ROWS: a button that carries a mark keeps the mark's seat 24px from its left end and its words in its middle, moves the words right before they break and breaks them before anything is cut, is at least 48px tall, and keeps its mark while it is busy (AuthButton alone). THE TOP: one new member of the product's hand-in (productMark). The layout draws a page's own pictures, or else the product's mark, above the title; that row, the title and the line under it stand in the middle; and the room a picture takes is taken out of the room above the title. The question of whether an account is made hands its heading and its body to the page, so every screen of one address is drawn through one layout. No door, no request and nothing of the common package or the server changes. CASES: no suite file added, and one case added, in authPages, for the row above a title. Standing cases changed in four suites, each red at the line the branch stands over, with nine bites after green, each put back to the same bytes. SUITES: the 8 the house's walker reaches from the change. NEEDS FIRST: feat/log-in-rows-above-the-fields-passkey-first, which it stands over. RIDES WITH the product's own branch that hands the mark for the top and the first button's mark and words. HELD: nothing published. THE LOOK is owed: eleven pictures and a local copy, for the founder's look."
+}
