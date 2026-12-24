@@ -6,6 +6,7 @@ import {
   getDb,
   Table,
   getColumnByName,
+  getDerivedTables,
   getTables,
   Db,
 } from '@proteinjs/db';
@@ -72,8 +73,14 @@ const getScopedRecordColumns = (accessibleScopes: string[] = []) => {
   };
 };
 
+/**
+ * Every scoped table: the ones declared in source, and the ones the database library made from a
+ * declaration through `withScopedRecordColumns` (`getDerivedTables`: a property index's two
+ * tables). A made table is no part of `getTables()`, and its rows are a scope's own all the same,
+ * so code that reaches every scoped table (an account's erasure) reaches these with the rest.
+ */
 export function getScopedTables() {
-  return getTables<ScopedRecord>().filter((table) => isScopedTable(table));
+  return [...getTables<ScopedRecord>(), ...getDerivedTables()].filter((table) => isScopedTable(table));
 }
 
 export function isScopedTable(table: Table<any>) {

@@ -1,5 +1,6 @@
 import {
   Db,
+  ObjectColumn,
   StringColumn,
   Table,
   Record,
@@ -10,7 +11,7 @@ import {
 import { KnexDriver } from '@proteinjs/db-driver-knex';
 import { SourceRepository } from '@proteinjs/reflection';
 import { Session, SessionData, SessionDataStorage } from '@proteinjs/server-api';
-import { ScopedRecord, withScopedRecordColumns } from '../src/ScopedRecord';
+import { ScopedRecord, getScopedTables, withScopedRecordColumns } from '../src/ScopedRecord';
 import { User } from '../src/tables/UserTable';
 import { UserRepo } from '../src/UserRepo';
 
@@ -104,6 +105,19 @@ class NoticeTable extends Table<Notice> {
   );
 }
 
+interface Ledger extends ScopedRecord {
+  facts?: { [property: string]: unknown } | null;
+}
+
+/** A scoped table whose JSON column asks the database library for an index, made as scoped tables too. */
+class LedgerTable extends Table<Ledger> {
+  name = 'user_test_scoped_ledger';
+  columns = withScopedRecordColumns<Ledger>({
+    facts: new ObjectColumn<Ledger['facts']>('facts', { propertyIndex: { columns: withScopedRecordColumns } }),
+  });
+  indexes: Table<Ledger>['indexes'] = [{ columns: ['scope'], name: 'user_test_scoped_ledger_scope' }];
+}
+
 /** The session a suite's caller stands in: the scope column asks it who the caller is. */
 class TestSessionDataStorage implements SessionDataStorage {
   environment = 'node' as const;
@@ -194,6 +208,21 @@ describe('Scoped Record', () => {
 
     expect(await systemDb.query(folders, {})).toEqual([]);
     expect((await systemDb.query(clippings, {})).map((clipping) => clipping.text)).toEqual(['of another scope']);
+  });
+
+  test('the scoped tables answer the tables the database library made through the scoped function', () => {
+    const ledgers = new LedgerTable();
+    // The tables one start declares in source: the ledger and nothing else.
+    const objects = jest
+      .spyOn(SourceRepository.get(), 'objects')
+      .mockImplementation(((type: string) => (type === '@proteinjs/db/Table' ? [ledgers] : [])) as any);
+    try {
+      expect(getScopedTables().map((table) => table.name)).toEqual(
+        expect.arrayContaining([ledgers.name, `${ledgers.name}_facts_index`, `${ledgers.name}_facts_properties`])
+      );
+    } finally {
+      objects.mockRestore();
+    }
   });
 
   describe('a table that names an accessible scope', () => {
