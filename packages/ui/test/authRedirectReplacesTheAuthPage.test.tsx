@@ -921,7 +921,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
     });
   });
 
-  describe('the row under the form’s button logs a person in with a passkey alone, and the place above the fields says the last thing said', () => {
+  describe('the first row above the form’s fields logs a person in with a passkey alone, and the place above the rows says the last thing said', () => {
     const OPTIONS = { challenge: 'a-log-in-challenge' };
     const RETURN_TO = '/somewhere/42?tab=notes';
     const ROW = '[data-signin-way="passkey"] button';
@@ -1349,8 +1349,8 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         await renderPage(loginPage.component, LOG_IN);
         await settle();
 
-        // Each company's row stands above the passkey's, in the library's order, and the load asked the door nothing.
-        expect(rows()).toEqual(['google', 'microsoft', 'passkey']);
+        // Each company's row stands under the passkey's, in the library's order, and the load asked the door nothing.
+        expect(rows()).toEqual(['passkey', 'google', 'microsoft']);
         expect(held.sent).toEqual([]);
 
         await tapTheCompanysRow('microsoft');
@@ -1485,7 +1485,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         expect(titleStoodAlone).not.toContain(true);
         expect(container.querySelector('h1')).not.toBeNull();
         expect(page()).toMatchObject({ fields: ['email', 'password'], seat: DID_NOT_FINISH, line: null });
-        expect(rows()).toEqual(['google', 'microsoft', 'passkey']);
+        expect(rows()).toEqual(['passkey', 'google', 'microsoft']);
 
         // A reload, which opens the address as the browser now holds it: the plain page, and the door is asked nothing.
         const reloaded = theAddress();
@@ -1494,7 +1494,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         await renderPage(loginPage.component, reloaded);
         await settle();
         expect(page()).toMatchObject({ fields: ['email', 'password'], seat: null, line: null });
-        expect(rows()).toEqual(['google', 'microsoft', 'passkey']);
+        expect(rows()).toEqual(['passkey', 'google', 'microsoft']);
         expect(asked).toEqual([]);
 
         // A page that is mounted anew while its router still holds the address it was opened at, mark and all,
@@ -1627,7 +1627,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         // Where the company shared no address: the product's sentence, which was handed the company's key.
         requests = await backFromACompany({ body: { ending: 'no-email', provider: 'microsoft' } }, REFUSAL);
         expect(page()).toMatchObject({ fields: ['email', 'password'], seat: THE_PRODUCTS('no-email', 'microsoft') });
-        expect(rows()).toEqual(['google', 'microsoft', 'passkey']);
+        expect(rows()).toEqual(['passkey', 'google', 'microsoft']);
         // That sentence goes at the next try, by the form's own button, and its refusal stands alone.
         await logIn();
         expect(page()).toMatchObject({ seat: null, line: 'the door’s refusal' });
@@ -1653,7 +1653,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         // The person declined on the company's own page: the form with every row, and nothing said.
         await backFromACompany({ body: { ending: 'cancelled', provider: 'google' } });
         expect(page()).toMatchObject({ fields: ['email', 'password'], seat: null, line: null });
-        expect(rows()).toEqual(['google', 'microsoft', 'passkey']);
+        expect(rows()).toEqual(['passkey', 'google', 'microsoft']);
         expect(waiting()).toEqual([false, false, false, false]);
 
         // A RETURN WHOSE MARK SAYS THE SIGN-IN HAD LAPSED: the page, loaded at its own address with that mark,
@@ -1710,7 +1710,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         companiesAreOn({ passkeys: true });
         const held = doorHoldingItsAnswers();
         await renderPage(loginPage.component, LOG_IN);
-        expect(rows()).toEqual(['google', 'microsoft', 'passkey']);
+        expect(rows()).toEqual(['passkey', 'google', 'microsoft']);
         await tapTheCompanysRow('google');
         const shown = (persisted: boolean) =>
           act(async () => {
@@ -1937,7 +1937,7 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         expect(container.querySelector('h1')?.textContent).not.toBe(questionsTitle);
         expect(page().seat).toContain(SIGN_IN_PROVIDER_NAMES.google);
         expect(page().seat).toContain(SHARED);
-        expect(rows()).toEqual(['google', 'microsoft', 'passkey']);
+        expect(rows()).toEqual(['passkey', 'google', 'microsoft']);
         expect(waiting()).toEqual([false, false, false, false]);
         await logIn();
         expect(asked(another)).toEqual([
@@ -2558,6 +2558,13 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         await settle();
         expect(title()).toBe(CONFIRM_EMAIL_WORDS.logInFirstTitle);
         expect(rows()).toEqual(['google', 'microsoft']);
+        // Only the log-in page's rows stand above its fields: on this screen each row stands under the form's own button.
+        const formsButton = container.querySelector('button[type="submit"]') as HTMLButtonElement;
+        expect(
+          Array.from(container.querySelectorAll('[data-signin-way]')).map(
+            (way) => (formsButton.compareDocumentPosition(way) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0
+          )
+        ).toEqual([true, true]);
         expect(theTabKeeps()).toEqual([]);
 
         // A TAP ON A COMPANY'S ROW: nothing is written into the tab. The address the browser holds is

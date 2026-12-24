@@ -22,7 +22,7 @@ import { AuthLayout } from '../src/auth/AuthLayout';
 import type { AuthPageProduct } from '../src/auth/AuthPageProduct';
 import { PasskeyPrompt } from '../src/auth/PasskeyPrompt';
 import { CONFIRM_EMAIL_WORDS, confirmEmailPage } from '../src/pages/ConfirmEmail';
-import { loginPage } from '../src/pages/Login';
+import { LOGIN_WORDS, loginPage } from '../src/pages/Login';
 import { forgotPasswordPage } from '../src/pages/ForgotPassword';
 import { passwordResetPage } from '../src/pages/PasswordReset';
 import { signupPage } from '../src/pages/Signup';
@@ -117,23 +117,59 @@ describe('auth pages', () => {
     expect(html.toLowerCase()).toContain('autocomplete="current-password"');
   });
 
-  it("the log-in page shows the open line when the page says open, the product's closed line when closed, and no line when closed with none registered", () => {
+  it("the log-in page's title and its last line are for logging in and signing up both where the page says sign-up is open and a company's row stands, and for logging in alone where sign-up is open with no company's row and where it is closed: the open line opens the sign-up page under either title, the product's closed line stands when closed, and no line when closed with none registered", () => {
     const Login = loginPage.component;
+    /** What the server wrote into the page at load: whether sign-up is open, and the companies a person can sign in with here. */
+    const pageSaysWith = (signupOpen: boolean, signInProviders: string[]) => {
+      (globalThis as any).proteinjs = { [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: { signupOpen, signInProviders } };
+    };
+    /** A product that hands a mark for every company, so a row stands for each company the page's fact names. */
+    const WITH_A_MARK: AuthPageProduct = { ...PRODUCT, signInProviderMark: () => () => <svg /> };
+    /** The page as it first paints: its title, and its lines in the order they stand. */
+    const drawn = () => {
+      const html = render(<Login urlParams={{}} />);
+      return { title: html.match(/<h1[^>]*>([^<]*)<\/h1>/)?.[1], lines: links(html) };
+    };
+
+    // Sign-up is open and a company's row stands, so a button on the page can make an account: the
+    // title and the last line are for both.
+    registered = WITH_A_MARK;
+    pageSaysWith(true, ['google']);
+    expect(drawn()).toEqual({
+      title: LOGIN_WORDS.titleForBoth,
+      lines: [
+        { href: '/login/forgot-password', words: LOGIN_WORDS.forgotPassword },
+        { href: '/signup', words: LOGIN_WORDS.signUpWithEmail },
+      ],
+    });
+
+    // Sign-up is open and no company's row stands, where the fact names no company and where the
+    // product handed no mark for the one it names: logging in alone, and the open line opens the same page.
+    const openWithNoRow = {
+      title: LOGIN_WORDS.title,
+      lines: [
+        { href: '/login/forgot-password', words: LOGIN_WORDS.forgotPassword },
+        { href: '/signup', words: LOGIN_WORDS.newHere },
+      ],
+    };
+    pageSaysWith(true, []);
+    expect(drawn()).toEqual(openWithNoRow);
     registered = PRODUCT;
+    pageSaysWith(true, ['google']);
+    expect(drawn()).toEqual(openWithNoRow);
 
-    pageSays(true);
-    let html = render(<Login urlParams={{}} />);
-    expect(linkTargets(html)).toEqual(['/login/forgot-password', '/signup']);
+    // Sign-up is closed, with a company's row standing: logging in alone, and the product's own line
+    // in the product's words, under the forgot-password link.
+    registered = WITH_A_MARK;
+    pageSaysWith(false, ['google']);
+    expect(drawn()).toEqual({
+      title: LOGIN_WORDS.title,
+      lines: [{ href: '/login/forgot-password', words: LOGIN_WORDS.forgotPassword }, PRODUCT.signupClosedLine],
+    });
 
-    pageSays(false);
-    html = render(<Login urlParams={{}} />);
-    expect(linkTargets(html)).toEqual(['/login/forgot-password', PRODUCT.signupClosedLine.href]);
-    // The product's words are the line's own text, under the forgot-password link.
-    expect(links(html)[1].words).toBe(PRODUCT.signupClosedLine.words);
-
+    // Closed, with no product registered: no last line.
     registered = undefined;
-    html = render(<Login urlParams={{}} />);
-    expect(linkTargets(html)).toEqual(['/login/forgot-password']);
+    expect(linkTargets(render(<Login urlParams={{}} />))).toEqual(['/login/forgot-password']);
   });
 
   it('forgot password renders the email field, the send action, and a way back to login', () => {
@@ -442,7 +478,7 @@ describe('auth pages', () => {
         [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: { signupOpen: true, ...(on ? { passkeysForEveryone: true } : {}) },
       };
     };
-    /** What stands of the slot under the form's button, read from the page as it first paints. */
+    /** What stands of the slot above the form's fields, read from the page as it first paints. */
     const slot = () => {
       const html = render(<Login urlParams={{}} />);
       const row = html.match(/data-signin-way="passkey"[^>]*>([\s\S]*?)<\/button>/)?.[1];
@@ -524,7 +560,7 @@ describe('auth pages', () => {
     }
   });
 
-  it("the log-in page shows a row for a company at its first paint only where the page's fact names the company and the product handed its mark for it, each with that mark before words that name its company, in the library's order whatever order the fact lists them in, above the passkey's row; a company the fact names that no mark was handed for shows no row, and neither does one a mark was handed for that the fact does not name; and where no row stands nothing of the slot stands", () => {
+  it("the log-in page shows its rows above the form's fields at its first paint: the passkey's row first, and under it a row for a company only where the page's fact names the company and the product handed its mark for it, each with that mark before words that name its company, in the library's order whatever order the fact lists them in; a company the fact names that no mark was handed for shows no row, and neither does one a mark was handed for that the fact does not name; where no row stands nothing of the slot stands; and Enter in a field still submits the form's own button", () => {
     const Login = loginPage.component;
     /** What the server wrote into the page at load: the companies a person can sign in with here, and whether passkeys are on. */
     const pageSaysCompanies = (signInProviders: unknown, passkeysForEveryone = false) => {
@@ -542,7 +578,10 @@ describe('auth pages', () => {
       signInProviderMark: (company) =>
         companies.includes(company) ? () => <svg data-company-mark={company} /> : undefined,
     });
-    /** The rows of the slot under the form's button, read from the page as it first paints, in the order they stand. */
+    /**
+     * The rows of the slot, read from the page as it first paints, in the order they stand, and whether the slot
+     * stands above the form's fields: before the first field, in the page's own order.
+     */
     const slot = () => {
       const html = render(<Login urlParams={{}} />);
       const rows: { way: string; mark: string | null; words: string }[] = [];
@@ -558,9 +597,15 @@ describe('auth pages', () => {
           words: match[2].slice(wordsAt).match(/>([^<]*)</)?.[1] ?? '',
         });
       }
-      return { stands: html.includes('data-signin-slot'), rows, submits: (html.match(/type="submit"/g) ?? []).length };
+      const slotAt = html.indexOf('data-signin-slot');
+      return {
+        stands: slotAt > -1,
+        aboveFields: slotAt > -1 && slotAt < html.indexOf('<input'),
+        rows,
+        submits: (html.match(/type="submit"/g) ?? []).length,
+      };
     };
-    const NOTHING = { stands: false, rows: [], submits: 1 };
+    const NOTHING = { stands: false, aboveFields: false, rows: [], submits: 1 };
 
     // Both named, in another order than the library's, and a mark handed for each: both rows, in the library's order.
     pageSaysCompanies(['microsoft', 'google']);
@@ -570,19 +615,20 @@ describe('auth pages', () => {
       ['google', 'google'],
       ['microsoft', 'microsoft'],
     ]);
-    // Each row's own words name its company, and Enter in a field still submits the form's own button.
+    // Each row's own words name its company. The rows stand above the form's fields, and Enter in a field still
+    // submits the form's own button.
     for (const row of page.rows) {
       expect(row.words).toContain(SIGN_IN_PROVIDER_NAMES[row.way as SignInProviderKey]);
     }
-    expect(page).toMatchObject({ stands: true, submits: 1 });
+    expect(page).toMatchObject({ stands: true, aboveFields: true, submits: 1 });
 
-    // With the passkey's row too: it stands under the companies'.
+    // With the passkey's row too: it stands first, above the companies'.
     const browser = globalThis as { PublicKeyCredential?: unknown };
     const had = browser.PublicKeyCredential;
     browser.PublicKeyCredential = function PublicKeyCredential() {};
     try {
       pageSaysCompanies(['google', 'microsoft'], true);
-      expect(slot().rows.map((row) => row.way)).toEqual(['google', 'microsoft', 'passkey']);
+      expect(slot().rows.map((row) => row.way)).toEqual(['passkey', 'google', 'microsoft']);
     } finally {
       browser.PublicKeyCredential = had;
     }
@@ -673,7 +719,7 @@ describe('auth pages', () => {
     };
 
     // The browser has passkeys and the page says they are on for every account: where a person logs in,
-    // the passkey's row would stand under the companies'.
+    // the passkey's row would stand above the companies'.
     const browser = globalThis as { PublicKeyCredential?: unknown };
     const had = browser.PublicKeyCredential;
     browser.PublicKeyCredential = function PublicKeyCredential() {};
