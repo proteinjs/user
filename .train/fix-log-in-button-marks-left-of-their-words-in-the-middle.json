@@ -1,0 +1,25 @@
+{
+  "branch": "fix/log-in-button-marks-left-of-their-words-in-the-middle",
+  "packages": [
+    "ui"
+  ],
+  "suites": [
+    "packages/ui/test/authFormsReadTheirFields.test.tsx",
+    "packages/ui/test/authPages.test.tsx",
+    "packages/ui/test/authRedirectReplacesTheAuthPage.test.tsx",
+    "packages/ui/test/forgotPasswordAnswer.test.tsx",
+    "packages/ui/test/loginHonoursReturnTo.test.tsx",
+    "packages/ui/test/loginMessageSeat.test.tsx",
+    "packages/ui/test/passwordResetAutofill.test.tsx",
+    "packages/ui/test/signupAutofill.test.tsx"
+  ],
+  "removes": [],
+  "section": {
+    "heading": "## Sign-in — each sign-in button's mark sits directly left of its words, in the middle of the button",
+    "text": "- **Marks beside their words.** On every sign-in button the mark now sits directly left of the button's words, and the two stand together in the middle of the button, at one distance on every button.",
+    "smoke": [
+      "- NOT RUN: Signed out, open Log in: on each button the mark sits directly left of its words, and the two stand together in the middle of the button."
+    ]
+  },
+  "notes": "WHAT CHANGES, in the page package alone, in the one place that lays a button's mark and words (AuthButton). The mark's seat and the words are one group, the seat directly before the words, and the group stands in the middle of the button. Every button lays its pair the same way: the seat is 24px by 24px and stands one room before the first letter on every button of a column (the built rule for that room, 10px, or more where a column's largest mark is larger than its seat). The group keeps 12px from each end of the button. Where a button is too narrow for it, the words break onto a second line that begins at the seat's side, the seat stays before them in the middle of their height, and nothing is cut. A busy button keeps its mark, with the spinner in the place of its words, as before. THIS REPLACES the one column of marks at a button's left end that the branch beneath built: the third summary line of feat/log-in-second-round-email-first-rows-and-top, about every mark in one column, is no longer what a person gets, and this branch's line says what stands. Two notes are made true (AuthButton, SignInProviderButtons). No door, no request and nothing of the common package or the server changes. CASES: no suite file added; one case added, in authPages: on the log-in page and the sign-up page, drawn in a document, the seat and the words are one group that stands alone in the button, in its middle, and the seat's size and the room after it are one on every button of a page, also where one company's mark is larger than its seat. It was red at the line this branch stands over, and three bites after green each turned it red and were put back to the same bytes. It reads what the document computes for each button and compares the buttons with each other; it reads no style sheet's text and keeps no picture. SUITES: the 8 the house's walker reaches from the change. NEEDS FIRST: fix/log-in-second-round-a-rows-words-break-where-they-must, which it stands over. HELD: nothing published. THE LOOK is owed: four pictures and a local copy, for the founder's look."
+}
