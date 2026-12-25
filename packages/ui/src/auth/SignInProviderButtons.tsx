@@ -327,11 +327,12 @@ export function signInCompanyRows(): { key: SignInProviderKey; mark: ComponentTy
  * can start, narrowed by the product's word for the shell its pages run in).
  *
  * So a row stands at the first paint or not at all. Where no row stands the part draws nothing and
- * keeps no room. Nothing is asked of a door before a tap. In every row the mark stands in its seat at
- * the row's left end, so the marks of the column stand on one line, and the row's own words stand in
- * the middle of the row (`AuthButton`). Where the product named the size of a mark
- * (`AuthPageProduct.signInProviderMarkSize`), every row keeps the room of the largest after its
- * mark's seat, so no row's words begin inside a mark.
+ * keeps no room. Nothing is asked of a door before a tap. In every row the mark stands directly
+ * before the row's own words, and the two stand together in the middle of the row (`AuthButton`):
+ * the marks of the column need not stand on one line. Every row is handed the same room for its
+ * marks, so the seat is one size and stands one distance before its words on every row. Where the
+ * product named the size of a mark (`AuthPageProduct.signInProviderMarkSize`), every row keeps the
+ * room of the largest after its mark's seat, so no row's words begin inside a mark.
  *
  * A TRY. One page holds one try: while a row's try is out the row shows its busy mark, every other
  * row and the form's own button take no tap, and while the form's own submit is out (`formOut`)

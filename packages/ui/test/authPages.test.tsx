@@ -13,6 +13,7 @@ import { MemoryRouter, Route, Routes, useLocation, useNavigationType } from 'rea
 import { SourceRepository } from '@proteinjs/reflection';
 import {
   SIGN_IN_PAGE_FACTS_SCRIPT_KEY,
+  SIGN_IN_PROVIDER_KEYS,
   SIGN_IN_PROVIDER_NAMES,
   SIGNUP_CLOSED_SENTENCE,
   uiRoutes,
@@ -720,6 +721,97 @@ describe('auth pages', () => {
     ]);
     for (const { way, words } of rows) {
       expect(words).toContain(SIGN_IN_PROVIDER_NAMES[way as SignInProviderKey]);
+    }
+  });
+
+  it("on every button that carries a mark, on the log-in page and on the sign-up page, the mark's seat and the words are one group that stands alone in the button, in its middle, the seat directly before the words; and the seat is one size and stands one distance before its words on every button of a page, also where one company's mark is larger than its seat", async () => {
+    // What the server wrote into the page at load: every company, and passkeys on for every account.
+    (globalThis as any).proteinjs = {
+      [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: {
+        signupOpen: true,
+        signInProviders: [...SIGN_IN_PROVIDER_KEYS],
+        passkeysForEveryone: true,
+      },
+    };
+    // Marks of the test's own making, for the passkey's row and for each company. One company's mark is
+    // larger than its seat, as a company's own file can be: the product names its size.
+    const [companyWithALargeMark] = SIGN_IN_PROVIDER_KEYS;
+    registered = {
+      ...PRODUCT,
+      passkeyMark: () => <svg data-product-mark='passkey' />,
+      signInProviderMark: (company) => () => <svg data-company-mark={company} />,
+      signInProviderMarkSize: (company) => (company === companyWithALargeMark ? 48 : undefined),
+    };
+    const browser = globalThis as { PublicKeyCredential?: unknown };
+    const had = browser.PublicKeyCredential;
+    browser.PublicKeyCredential = function PublicKeyCredential() {};
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    /**
+     * Every button of a page that carries a mark, as the page first paints it in a document: whether its
+     * mark's seat and its words are one group alone in the button, where the document says that group
+     * lays what it holds, and the seat's size and the room after it as the document computes them.
+     */
+    const pairsOn = async (Page: React.ComponentType<any>, address: string) => {
+      window.history.replaceState({}, '', address);
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      try {
+        await act(async () => {
+          root.render(
+            <MemoryRouter>
+              <Page urlParams={{}} />
+            </MemoryRouter>
+          );
+        });
+        return Array.from(container.querySelectorAll('[data-signin-way] button')).map((button) => {
+          const seat = button.querySelector('[data-auth-button-mark]');
+          const words = button.querySelector('[data-auth-button-words]');
+          const group = seat?.parentElement ?? null;
+          return {
+            // One group, alone in the button: the element that holds the seat stands directly in the
+            // button and holds two things, the seat first and then the words.
+            oneGroup:
+              !!seat &&
+              !!words &&
+              !!group &&
+              group.parentElement === button &&
+              group.childElementCount === 2 &&
+              group.firstElementChild === seat &&
+              !!group.lastElementChild?.contains(words),
+            inTheMiddle: group ? getComputedStyle(group).getPropertyValue('justify-content') : undefined,
+            seat: seat
+              ? `${getComputedStyle(seat).getPropertyValue('width')} by ${getComputedStyle(seat).getPropertyValue('height')}`
+              : undefined,
+            roomBeforeTheWords: seat ? getComputedStyle(seat).getPropertyValue('margin-right') : undefined,
+          };
+        });
+      } finally {
+        await act(async () => root.unmount());
+        container.remove();
+      }
+    };
+
+    try {
+      const pages: [React.ComponentType<any>, string, number][] = [
+        [loginPage.component, `/${uiRoutes.auth.login}`, 1 + SIGN_IN_PROVIDER_KEYS.length],
+        [signupPage.component, `/${uiRoutes.auth.signup}`, SIGN_IN_PROVIDER_KEYS.length],
+      ];
+      for (const [Page, address, buttons] of pages) {
+        const pairs = await pairsOn(Page, address);
+        expect([address, pairs.length]).toEqual([address, buttons]);
+        // Each button: one group, alone, in the button's middle.
+        expect(pairs.map((pair) => [pair.oneGroup, pair.inTheMiddle])).toEqual(pairs.map(() => [true, 'center']));
+        // One seat and one room before the words on every button of the page, whichever mark it carries,
+        // and that room is a real distance.
+        expect(new Set(pairs.map((pair) => pair.seat)).size).toBe(1);
+        expect(new Set(pairs.map((pair) => pair.roomBeforeTheWords)).size).toBe(1);
+        expect(parseFloat(pairs[0].roomBeforeTheWords ?? '')).toBeGreaterThan(0);
+      }
+    } finally {
+      browser.PublicKeyCredential = had;
+      delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
+      window.history.replaceState({}, '', '/');
     }
   });
 
