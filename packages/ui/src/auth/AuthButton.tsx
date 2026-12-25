@@ -27,25 +27,26 @@ export interface AuthButtonProps {
    */
   ownColors?: AuthButtonColors;
   /**
-   * A mark drawn before the words: 17px tall in the button's own ink, in a seat 24px wide and 24px
-   * tall whose middle stands 24px from the button's left end, which is the middle of the pill's round
-   * end. The seat is no part of what stands in the middle: it never moves, shrinks or leaves, at any
-   * width, so the marks of a column of buttons stand on one line. The words stand in the middle of
-   * the button. Where the button is too narrow for that, they move right just far enough to keep
-   * clear of the seat (`marksRoom`) and keep 10px from the button's right end; words that still do not
-   * fit break onto a second line, and the button grows with them. Nothing of the words is ever cut.
-   * While the button is busy the mark keeps its place, and the spinner stands in the place of the
-   * words. The seat is the mark's center: a mark that draws at a size of its own stands whole and
-   * centered on it, also where it is larger than the seat. The outlined form draws a mark inside its
-   * stroke, so the stroke stays whole over one as tall as the button.
+   * A mark drawn directly before the words: 17px tall in the button's own ink, in a seat 24px wide and
+   * 24px tall, with one room between the seat and the first letter (`marksRoom`). The seat and the
+   * words are one group, and the group stands in the middle of the button: the marks of a column of
+   * buttons need not stand on one line, since each stands beside its own words. Every button lays its
+   * pair the same way, so the seat is one size and the room after it is one on every button of a
+   * column. The group keeps 12px from each end of the button. Where the button is too narrow for it,
+   * the words break onto a second line beside the seat, which stays before them in the middle of
+   * their height, and the button grows with them. Nothing of the words is ever cut. While the button
+   * is busy the mark keeps its place, and the spinner stands in the place of the words. The seat is
+   * the mark's center: a mark that draws at a size of its own stands whole and centered on it, also
+   * where it is larger than the seat. The outlined form draws a mark inside its stroke, so the stroke
+   * stays whole over one as tall as the button.
    */
   mark?: ComponentType;
   /**
    * The size, in px, of the largest mark of the button's column, where a mark draws at a size of
-   * its own that is larger than the seat: at most the button's least height. The words then keep
-   * clear of that mark, and a column hands every one of its buttons the same size, so the least room
+   * its own that is larger than the seat: at most the button's least height. The words then stand
+   * clear of that mark, and a column hands every one of its buttons the same size, so the room
    * between a seat and its words is one in every row. With none handed, or one that fits the seat,
-   * the words keep 10px after the seat.
+   * the words stand 10px after the seat.
    */
   marksRoom?: number;
 }
@@ -60,21 +61,23 @@ export interface AuthButtonColors {
 const HEIGHT = 48;
 /** The seat of a mark: its width and its height, in px. */
 const MARK_SEAT = 24;
-/** Where the middle of a mark's seat stands, in px from the button's left end: the middle of the pill's round end. */
-const MARK_SEAT_MIDDLE = 24;
 /** The least room between the seat of a mark and the words, in px. */
 const ROOM_AFTER_THE_SEAT = 10;
-/** The least room between the words of a button that carries a mark and the button's right end, in px. */
-const ROOM_AFTER_THE_WORDS = 10;
+/**
+ * The least room between a mark's seat with its words and each end of the button, in px. At its
+ * nearest the seat's middle then stands 24px from the button's end, which is the middle of the
+ * pill's round end.
+ */
+const LEAST_ROOM_AT_AN_END = 12;
 /** The line the words of a button that carries a mark stand on, in px: as tall as the seat. */
 const WORDS_LINE = 24;
 /** The outlined form's stroke, in px. What a button holds begins that far inside its ends. */
 const OUTLINED_STROKE = 1;
 
 /**
- * The least room between the seat of a mark and the words, in px, in a column whose largest mark is
+ * The room between the seat of a mark and the words, in px, in a column whose largest mark is
  * `marksRoom` wide. A mark is centered on its seat, so one larger than the seat stands past the
- * seat's edge by half of what it is larger by: the words keep clear of it there, or 10px after the
+ * seat's edge by half of what it is larger by: the words stand clear of it there, or 10px after the
  * seat where that is further. A size is taken up to the button's least height, and none is the
  * seat's own.
  */
@@ -166,44 +169,39 @@ export function AuthButton(props: AuthButtonProps) {
         fontSize: '1rem',
         fontWeight: 500,
         textTransform: 'none',
-        // With a mark the inside is laid by the button itself, from end to end, and the height is a
-        // least one: the words' one line and the room above and under it make 48px.
-        ...(Mark ? { minHeight: HEIGHT, px: 0, py: `${(HEIGHT - WORDS_LINE) / 2 - stroke}px` } : { height: HEIGHT }),
+        // With a mark the height is a least one (the words' one line and the room above and under it
+        // make 48px), and the pair keeps its least room from each end of the button.
+        ...(Mark
+          ? {
+              minHeight: HEIGHT,
+              px: `${LEAST_ROOM_AT_AN_END - stroke}px`,
+              py: `${(HEIGHT - WORDS_LINE) / 2 - stroke}px`,
+            }
+          : { height: HEIGHT }),
         ...(outlined ? outlinedFace(theme, ownColors) : undefined),
       })}
     >
       {Mark ? (
-        // Three parts in a row: the room before the words, which holds the mark's seat at its place;
-        // the words; and the room after them. The two rooms take what the words leave in equal
-        // shares, so the words stand in the button's middle. Each room has a least width, so where
-        // the shares would be too small the words move right, and then break, and are never cut.
-        <Box component='span' sx={{ display: 'flex', alignItems: 'center', width: '100%' }}>
+        // The mark's seat and the words are one group in the button's middle, the seat directly before
+        // the words. Where the button is too narrow for the group, the words' place gives way and the
+        // words break onto a second line beside the seat, which stays in the middle of their height.
+        <Box component='span' sx={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%' }}>
           <Box
             component='span'
+            aria-hidden
+            data-auth-button-mark=''
             sx={{
-              flex: '1 1 0',
-              display: 'flex',
+              flex: 'none',
+              display: 'inline-flex',
               alignItems: 'center',
-              minWidth: `${MARK_SEAT_MIDDLE + MARK_SEAT / 2 - stroke + roomAfterTheSeat(marksRoom)}px`,
+              justifyContent: 'center',
+              width: MARK_SEAT,
+              height: MARK_SEAT,
+              mr: `${roomAfterTheSeat(marksRoom)}px`,
+              fontSize: '17px',
             }}
           >
-            <Box
-              component='span'
-              aria-hidden
-              data-auth-button-mark=''
-              sx={{
-                flex: 'none',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                width: MARK_SEAT,
-                height: MARK_SEAT,
-                ml: `${MARK_SEAT_MIDDLE - MARK_SEAT / 2 - stroke}px`,
-                fontSize: '17px',
-              }}
-            >
-              <Mark />
-            </Box>
+            <Mark />
           </Box>
           {/* The words' place. A busy button keeps its words' room and draws the spinner over it. */}
           <Box component='span' sx={{ flex: '0 1 auto', minWidth: 0, position: 'relative' }}>
@@ -213,7 +211,9 @@ export function AuthButton(props: AuthButtonProps) {
               sx={{
                 display: 'block',
                 lineHeight: `${WORDS_LINE}px`,
-                textAlign: 'center',
+                // Every line begins at the seat's side, so the room after the seat is the same on a
+                // second line as on the first.
+                textAlign: 'left',
                 // The words say for themselves that they break where they do not fit: a host theme may
                 // keep a button's text on one line, and words kept on one line would run past the
                 // button's end and be cut there.
@@ -239,7 +239,6 @@ export function AuthButton(props: AuthButtonProps) {
               </Box>
             )}
           </Box>
-          <Box component='span' sx={{ flex: '1 1 0', minWidth: `${ROOM_AFTER_THE_WORDS - stroke}px` }} />
         </Box>
       ) : busy ? (
         <CircularProgress size={20} sx={{ color: 'inherit' }} />
