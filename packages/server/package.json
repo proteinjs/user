@@ -1,6 +1,6 @@
 {
   "name": "@proteinjs/user-server",
-  "version": "1.29.1",
+  "version": "1.29.2",
   "description": "User server components",
   "publishConfig": {
     "access": "public"
@@ -30,7 +30,7 @@
     "@proteinjs/server": "^3.13.1",
     "@proteinjs/server-api": "^3.7.0",
     "@proteinjs/service": "^1.12.0",
-    "@proteinjs/user": "^1.28.1",
+    "@proteinjs/user": "^1.28.2",
     "@proteinjs/util": "^1.6.2",
     "@proteinjs/util-node": "^1.11.2",
     "@simplewebauthn/server": "14.0.3",
