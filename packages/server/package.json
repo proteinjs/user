@@ -22,7 +22,7 @@
     "test": "jest --runInBand --passWithNoTests"
   },
   "dependencies": {
-    "@proteinjs/db": "^1.65.0",
+    "@proteinjs/db": "^1.66.0",
     "@proteinjs/db-file": "^1.12.3",
     "@proteinjs/email-server": "^1.5.0",
     "@proteinjs/logger": "^1.2.0",
@@ -44,7 +44,7 @@
     "sharp": "0.33.4"
   },
   "devDependencies": {
-    "@proteinjs/db-driver-spanner": "^1.39.2",
+    "@proteinjs/db-driver-spanner": "^1.40.0",
     "@proteinjs/reflection-build": "^2.1.2",
     "@types/jest": "29.5.5",
     "@types/node": "14.0.13",
