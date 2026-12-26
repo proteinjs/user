@@ -1,0 +1,7 @@
+{
+  "branch": "chore/the-database-library-at-1-65-0",
+  "packages": ["server", "ui", "user"],
+  "suites": ["packages/server/", "packages/ui/", "packages/user/"],
+  "removes": [],
+  "notes": "NEEDS FIRST: nothing. WHAT IT IS: the database library's range moves from ^1.64.2 to ^1.65.0 in the server, ui and user packages, and each of their locks installs the published 1.65.0 with its query package at 1.12.0. No code changes. WHY: the query package at 1.12.0 writes a not-in of a query in a new form, and a row rule of this library writes such a condition, so every suite of the three packages runs against that version here before a consumer installs it."
+}
