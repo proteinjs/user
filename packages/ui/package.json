@@ -24,7 +24,7 @@
   "dependencies": {
     "@mui/icons-material": "5.14.11",
     "@mui/material": "5.14.11",
-    "@proteinjs/db": "^1.64.2",
+    "@proteinjs/db": "^1.65.0",
     "@proteinjs/db-ui": "^1.21.29",
     "@proteinjs/reflection": "^1.2.2",
     "@proteinjs/server-api": "^3.7.0",
