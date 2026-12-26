@@ -1,0 +1,7 @@
+{
+  "branch": "chore/the-database-library-at-1-66-0",
+  "packages": ["server", "ui", "user"],
+  "suites": ["packages/server/", "packages/ui/", "packages/user/"],
+  "removes": [],
+  "notes": "NEEDS FIRST: nothing. WHAT IT IS: the database library's range moves from ^1.65.0 to ^1.66.0 in the server, ui and user packages, the first driver's from ^1.39.2 to ^1.40.0 in the server package and the second driver's from ^1.16.22 to ^1.17.0 in the user package, and each lock installs the published versions with the query package at 1.13.0. No code changes. WHY: every suite of the three packages runs against those versions here before a consumer installs them."
+}
