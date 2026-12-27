@@ -5,6 +5,7 @@ import { RequestDigests } from '@proteinjs/util-node';
 import { NOT_AN_EMAIL_ADDRESS_SENTENCE, SignupAnswer, UserAuth, UserSignup, routes } from '@proteinjs/user';
 import { BlankCredentials } from '../authentication/BlankCredentials';
 import { JsonBody } from '../authentication/JsonBody';
+import { PasswordHasher } from '../authentication/PasswordHasher';
 import { PasswordSession } from '../authentication/PasswordSession';
 import { EmailConfirmation } from '../services/EmailConfirmation';
 import { Signup } from '../services/Signup';
@@ -139,16 +140,25 @@ export const signup: Route = {
         answerFailure(response, digests, admission.error);
         return;
       }
+      if (admission.admission === 'refused') {
+        response.send({ error: admission.sentence });
+        return;
+      }
       if (admission.admission !== 'admitted') {
-        // A drop answers exactly as success: the caller learns nothing it can iterate against.
-        response.send(admission.admission === 'refused' ? { error: admission.sentence } : success(email));
+        // A drop answers exactly as success: the caller learns nothing it can iterate against. The
+        // password typed is hashed once first, as on every other road of a sign-up, and set aside.
+        await new PasswordHasher().hash(body.password);
+        response.send(success(email));
         return;
       }
     }
 
     let result;
     try {
-      result = await new Signup().createUser({ name: body.name, email, password: body.password }, body.token);
+      result = await new Signup().createUserMailingAfterTheAnswer(
+        { name: body.name, email, password: body.password },
+        body.token
+      );
     } catch (error: any) {
       answerFailure(response, digests, error);
       return;
@@ -165,6 +175,18 @@ export const signup: Route = {
     }
 
     response.send(body.token ? {} : success(result.email));
+
+    // The making's one mail goes once the answer is sent, on every road. One that cannot be sent is
+    // said in the log alone: the answer stands as it was sent.
+    try {
+      await result.mail();
+    } catch (error: unknown) {
+      logger.error({
+        message: 'Signup: a mail could not be sent',
+        obj: { account: digests.account(result.email) },
+        error: digests.redactError(error),
+      });
+    }
   },
 };
 
