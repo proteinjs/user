@@ -137,6 +137,8 @@ type RouteOutcome = {
   sessionEvents: string[];
   status?: number;
   body?: { error?: string };
+  /** How many mails had been sent by the time the door answered. */
+  mailsBeforeTheAnswer?: number;
 };
 
 const invokeSignup = async (
@@ -145,6 +147,7 @@ const invokeSignup = async (
 ): Promise<RouteOutcome> => {
   const { request, events } = await createPassportRequest({ body, headers });
   const outcome: RouteOutcome = { sessionEvents: events };
+  const mailsAtTheStart = sendEmail.mock.calls.length;
   const response = {
     status(code: number) {
       outcome.status = code;
@@ -152,6 +155,7 @@ const invokeSignup = async (
     },
     send(body?: unknown) {
       outcome.body = body as RouteOutcome['body'];
+      outcome.mailsBeforeTheAnswer = sendEmail.mock.calls.length - mailsAtTheStart;
     },
   };
   await signup.onRequest(request as never, response as never);
@@ -679,6 +683,8 @@ describe('signup route — auto-login after signup', () => {
 
       // Answered with the address the mail went to, in lower case: the page shows the waiting screen for it.
       expect(outcome.body).toEqual({ sentTo: 'waits@test.local' });
+      // The mail goes once the answer is sent.
+      expect(outcome.mailsBeforeTheAnswer).toBe(0);
       expect(outcome.loggedInAs).toBe('waits@test.local');
       expect(outcome.sessionEvents).toEqual(['regenerate', 'login', 'save']);
       // The account is written as asked to confirm, as it is made.
@@ -828,21 +834,34 @@ describe('signup route — auto-login after signup', () => {
         expect(first.loggedInAs).toBeUndefined();
       };
 
-      // The first sign-up's mail is slow: the second sign-up runs whole inside it.
-      let sendTheFirstMail!: () => void;
-      const theFirstIsAtItsMail = new Promise<void>((arrived) => {
-        sendEmail.mockImplementationOnce(() => {
+      // The first sign-up has written its account and is about to make its session: the second sign-up
+      // runs whole there.
+      const establish = PasswordSession.prototype.establish;
+      let goOnEstablishing!: () => void;
+      let establishing!: jest.SpyInstance;
+      const theFirstIsBeforeItsSession = new Promise<void>((arrived) => {
+        establishing = jest.spyOn(PasswordSession.prototype, 'establish').mockImplementationOnce(async function (
+          this: PasswordSession,
+          ...args: Parameters<PasswordSession['establish']>
+        ) {
           arrived();
-          return new Promise<void>((sent) => (sendTheFirstMail = sent));
+          await new Promise<void>((released) => (goOnEstablishing = released));
+          return await establish.apply(this, args);
         });
       });
-      let first = invokeSignup({ email: 'during.the.mail@test.local', password: 'pw-first-1' });
-      await theFirstIsAtItsMail;
-      let second = await invokeSignup({ email: 'During.The.Mail@Test.local', password: 'pw-second-2' });
-      sendTheFirstMail();
+      let first: Promise<RouteOutcome>;
+      let second: RouteOutcome;
+      try {
+        first = invokeSignup({ email: 'during.the.making@test.local', password: 'pw-first-1' });
+        await theFirstIsBeforeItsSession;
+        second = await invokeSignup({ email: 'During.The.Making@Test.local', password: 'pw-second-2' });
+        goOnEstablishing();
 
-      await endsAsTwoInARow('during.the.mail@test.local', await first, second);
-      // One mail, the first's: the second's link is inside the gap, so the one in the mailbox stands.
+        await endsAsTwoInARow('during.the.making@test.local', await first, second);
+      } finally {
+        establishing.mockRestore();
+      }
+      // One mail: a second link inside the gap is not sent, so the one in the mailbox stands.
       expect(sendEmail).toHaveBeenCalledTimes(1);
 
       // Later still: the first's session is made, and it is being asked whether the account still holds
@@ -979,10 +998,19 @@ describe('signup route — auto-login after signup', () => {
     it("a confirmed account's address is answered as before, and so is a deactivated account's", async () => {
       await testEnv.createUser({ name: 'Confirmed', email: 'confirmed@test.local' });
 
-      const confirmed = await invokeSignup({ email: 'confirmed@test.local', password: 'pw-other-1' });
+      const hashes = jest.spyOn(PasswordHasher.prototype, 'hash');
+      let confirmed: RouteOutcome;
+      try {
+        confirmed = await invokeSignup({ email: 'confirmed@test.local', password: 'pw-other-1' });
+        // The typed password is hashed once, as where an account is made.
+        expect(hashes).toHaveBeenCalledTimes(1);
+      } finally {
+        hashes.mockRestore();
+      }
 
-      // Answered as a new address is: the address the mail went to.
+      // Answered as a new address is: the address the mail went to, and the mail goes once it is sent.
       expect(confirmed.body).toEqual({ sentTo: 'confirmed@test.local' });
+      expect(confirmed.mailsBeforeTheAnswer).toBe(0);
       expect(confirmed.loggedInAs).toBeUndefined();
       expect(confirmed.sessionEvents).toEqual([]);
       expect((await getUserRow('confirmed@test.local'))!.password).toBe('test');

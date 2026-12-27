@@ -41,6 +41,7 @@ import { getDbAsSystem, Reference } from '@proteinjs/db';
 import { SourceRepository } from '@proteinjs/reflection';
 import { tables } from '@proteinjs/user';
 import { RequestDigests } from '@proteinjs/util-node';
+import { PasswordHasher } from '../src/authentication/PasswordHasher';
 import { signup } from '../src/routes/signup';
 import { productAsksForConfirmation } from './emailConfirmationHarness';
 import { createPassportRequest } from './passportSessionHarness';
@@ -170,15 +171,22 @@ describe('signup route — the guard seam on the no-invite road', () => {
     expect(sendEmail).not.toHaveBeenCalled();
   });
 
-  it('a guard answering drop: the body is exactly the success shape, no account, no session; where the product asks for the email confirmation, that shape names the address in lower case', async () => {
+  it('a guard answering drop: the body is exactly the success shape, no account, no session, and the typed password is hashed once as on every other road; where the product asks for the email confirmation, that shape names the address in lower case', async () => {
     setGuard([guardAnswering({ verdict: 'drop' })]);
 
-    const outcome = await invokeSignup({
-      name: 'Bot',
-      email: 'dropped@test.local',
-      password: 'pw-dropped-1',
-      website: 'https://filled.by.a.bot',
-    });
+    const hashes = jest.spyOn(PasswordHasher.prototype, 'hash');
+    let outcome: Awaited<ReturnType<typeof invokeSignup>>;
+    try {
+      outcome = await invokeSignup({
+        name: 'Bot',
+        email: 'dropped@test.local',
+        password: 'pw-dropped-1',
+        website: 'https://filled.by.a.bot',
+      });
+      expect(hashes).toHaveBeenCalledTimes(1);
+    } finally {
+      hashes.mockRestore();
+    }
 
     expect(outcome.body).toEqual({});
     expect(outcome.loggedInAs).toBeUndefined();
