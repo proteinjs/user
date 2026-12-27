@@ -93,7 +93,6 @@ import { SignInEndings } from '../src/auth/SignInEndings';
 import { SignInProviderRow } from '../src/auth/SignInProviderButtons';
 import { CONFIRM_EMAIL_WORDS, confirmEmailPage } from '../src/pages/ConfirmEmail';
 import { LOGIN_WORDS, loginPage } from '../src/pages/Login';
-import { signupPage } from '../src/pages/Signup';
 
 declare global {
   // eslint-disable-next-line no-var
@@ -1947,193 +1946,6 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         ]);
       });
 
-      it('a page a company sent the browser back to, where the try began on the sign-up page: it asks the door once and draws no heading and none of its form until the door has answered; an open session loads Home anew, replacing the page; an ending that asks for no log-in says its sentence above the fields, with the form and every row under it; and what asks for a log-in is said on the log-in page, which takes the page’s place: the step for one log-in, under the line of what was kept, standing at its first paint with that line out of the history entry’s state, at which a log-in says so to its door, and the sentence of an account that logs in the way it usually does, at which a log-in says nothing of it; and a return whose mark says the sign-in had lapsed says the library’s one sentence for it above the form that makes an account, with the door asked nothing; and where the page’s address names where the person was going, an open session loads that place, by the return and by a row, and the log-in page that takes the page’s place carries it', async () => {
-        companiesAreOn();
-        const BACK_AT_SIGN_UP = '/signup?provider-return';
-        /** Where the person was going, as the sign-up page's address names it. */
-        const GOING_SOMEWHERE = `#${ReturnTo.PARAM}=${encodeURIComponent(RETURN_TO)}`;
-        /** Whether the form that makes an account stands: its password is a new one. */
-        const signUpsForm = () => container.querySelector('input[autocomplete="new-password"]') !== null;
-        /** How the router came to the log-in page, once it has, and the fragment of the address it came to. */
-        let cameToLogIn: string | undefined;
-        let carriedToLogIn: string | undefined;
-        /** The line of what was kept for one log-in, as the log-in page's history entry carries it in its state. */
-        let keptInTheEntry: unknown = 'not read';
-        const LogInArrival = () => {
-          const arrival = useLocation();
-          cameToLogIn = useNavigationType();
-          carriedToLogIn = arrival.hash;
-          keptInTheEntry = (arrival.state as { keptForLogIn?: unknown } | null)?.keptForLogIn;
-          return null;
-        };
-        /**
-         * Sign up as a company's return finds it, on a page of its own, in a router that holds Log in too:
-         * at the address the door's plain mark stands in, unless the case hands another.
-         */
-        async function backAtSignUp(address: string = BACK_AT_SIGN_UP) {
-          await aFreshPage();
-          cameToLogIn = undefined;
-          carriedToLogIn = undefined;
-          keptInTheEntry = 'not read';
-          window.history.replaceState({}, '', address);
-          const Signup = signupPage.component;
-          const Login = loginPage.component;
-          await act(async () => {
-            root.render(
-              <MemoryRouter initialEntries={[address]}>
-                <Routes>
-                  <Route path={`/${uiRoutes.auth.signup}`} element={<Signup urlParams={{}} />} />
-                  <Route
-                    path={`/${uiRoutes.auth.login}`}
-                    element={
-                      <>
-                        <LogInArrival />
-                        <Login urlParams={{}} />
-                      </>
-                    }
-                  />
-                </Routes>
-              </MemoryRouter>
-            );
-          });
-          await settle();
-        }
-        /** The requests that logged a person in or tried to, each by its path and whether it said what was kept was shown. */
-        const logIns = (requests: Request[]) =>
-          requests
-            .filter((request) => request.path !== routes.providerSignIn.path)
-            .map((request) => [request.path, request.saysWhatWasKeptWasShown]);
-        const REFUSAL: Answer = { status: 401, body: { error: 'the door’s refusal' } };
-
-        // UNTIL THE DOOR HAS ANSWERED: no heading, no form, no field, no row and no word, however briefly.
-        // The door was asked once, with nothing in the body and the mark off the address.
-        const requests: Request[] = [];
-        const held: Array<(answer: object) => void> = [];
-        (global as any).fetch = jest.fn(
-          async (path: string, init: { body: string; headers: Record<string, string> }) => {
-            requests.push({
-              path,
-              body: JSON.parse(init.body),
-              saysWhatWasKeptWasShown: KEPT_FOR_LOG_IN_SHOWN_HEADER in init.headers,
-              from: theAddress(),
-            });
-            const answer = await new Promise<object>((resolve) => held.push(resolve));
-            return { status: 200, statusText: 'OK', json: async () => answer };
-          }
-        );
-        const painted: string[] = [];
-        const SEEN = 'h1, h2, form, input, button, [data-signin-slot], [role="status"]';
-        const see = (records: MutationRecord[]) =>
-          records.forEach((record) =>
-            record.addedNodes.forEach((node) => {
-              if (node instanceof Element && (node.matches(SEEN) || node.querySelector(SEEN))) {
-                painted.push(node.tagName);
-              }
-            })
-          );
-        const watcher = new MutationObserver(see);
-        watcher.observe(container, { childList: true, subtree: true });
-        await backAtSignUp();
-        expect(requests).toEqual([
-          {
-            path: routes.providerSignIn.path,
-            body: {},
-            saysWhatWasKeptWasShown: false,
-            from: `/${uiRoutes.auth.signup}`,
-          },
-        ]);
-        see(watcher.takeRecords());
-        expect(painted).toEqual([]);
-        expect(container.querySelector('h1')).toBeNull();
-        expect(container.textContent).toBe('');
-
-        // The session is open: Home is loaded anew, replacing the page, which still shows no heading and none of its form.
-        held[0]({});
-        await settle();
-        expect(locationSpy.replace.mock.calls).toEqual([['/']]);
-        expect([...locationSpy.assign.mock.calls, ...locationSpy.hrefSets]).toEqual([]);
-        see(watcher.takeRecords());
-        watcher.disconnect();
-        expect(painted).toEqual([]);
-
-        // AN ENDING THAT ASKS FOR NO LOG-IN is said here: a sentence that names the company, above the
-        // fields, with the form and every row under it. It is not the line the log-in page says at the
-        // same ending, and the page is not left.
-        door({ body: { ending: 'email-not-proven', provider: 'microsoft' } });
-        await backAtSignUp();
-        const said = page().seat!;
-        expect(said).toContain(SIGN_IN_PROVIDER_NAMES.microsoft);
-        expect([DID_NOT_FINISH, new SignInEndings().keptForLogIn('microsoft')]).not.toContain(said);
-        expect([signUpsForm(), cameToLogIn]).toEqual([true, undefined]);
-        expect(rows()).toEqual(['google', 'microsoft']);
-        const seat = container.querySelector('[role="status"]')!;
-        const under = (element: Element) =>
-          (seat.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-        expect([field('Email'), logInButton(), companysRow('google')!, companysRow('microsoft')!].map(under)).toEqual([
-          true,
-          true,
-          true,
-          true,
-        ]);
-        expect(waiting()).toEqual([false, false, false]);
-
-        // WHAT ASKS FOR A LOG-IN is said where a person can log in. The address has an account that is
-        // not joined to the sign-in: the log-in page takes this page's place with the step for one log-in
-        // standing at its first paint, under the line of what was kept, with both fields and no row. The
-        // history entry's state no longer carries that line once the page has read it, so a reload shows
-        // the first screen. A log-in made at the step says so to its door.
-        let asked = door({ body: { ending: 'not-joined', provider: 'google', sharedEmail: SHARED } }, REFUSAL);
-        await backAtSignUp();
-        expect([signUpsForm(), cameToLogIn]).toEqual([false, 'REPLACE']);
-        expect(page()).toMatchObject({ fields: ['email', 'password'], line: null });
-        expect(page().seat).toContain(SIGN_IN_PROVIDER_NAMES.google);
-        expect(page().seat).toContain(SHARED);
-        expect([rows(), keptInTheEntry]).toEqual([[], undefined]);
-        await logIn();
-        expect(logIns(asked)).toEqual([[routes.login.path, true]]);
-
-        // The account logs in the way it usually does: the log-in page takes this page's place with that
-        // ending's sentence, which names the company, and a log-in made at it says nothing of a kept line.
-        asked = door({ body: { ending: 'password-first', provider: 'google' } }, REFUSAL);
-        await backAtSignUp();
-        expect([signUpsForm(), cameToLogIn]).toEqual([false, 'REPLACE']);
-        expect(page().seat).toContain(SIGN_IN_PROVIDER_NAMES.google);
-        expect(page().seat).not.toBe(DID_NOT_FINISH);
-        await logIn();
-        expect(logIns(asked)).toEqual([[routes.login.path, false]]);
-
-        // BACK AT SIGN UP WITH THE MARK SAYING THE SIGN-IN HAD LAPSED: the door is asked nothing, and the
-        // form that makes an account stands with the library's one sentence for it above its fields. The
-        // page is not left.
-        asked = door({ body: {} });
-        await backAtSignUp('/signup?provider-return=lapsed');
-        expect(asked).toEqual([]);
-        expect(page().seat).toBe(new SignInEndings().lapsed());
-        expect([signUpsForm(), cameToLogIn]).toEqual([true, undefined]);
-        const itsPlace = container.querySelector('[role="status"]')!;
-        expect(itsPlace.compareDocumentPosition(field('Email')) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
-        expect(rows()).toEqual(['google', 'microsoft']);
-
-        // WHERE THE PAGE'S ADDRESS NAMES WHERE THE PERSON WAS GOING, an open session loads that place anew:
-        // by the return a company's page sent back here, and by a row's try that the door answers as a
-        // browser that is signed in already.
-        door({ body: {} });
-        await backAtSignUp(`${BACK_AT_SIGN_UP}${GOING_SOMEWHERE}`);
-        expect(locationSpy.replace.mock.calls).toEqual([[RETURN_TO]]);
-        door({ body: {} });
-        await backAtSignUp(`/${uiRoutes.auth.signup}${GOING_SOMEWHERE}`);
-        await tapTheCompanysRow('google');
-        expect(locationSpy.replace.mock.calls).toEqual([[RETURN_TO]]);
-
-        // And the log-in page that takes this page's place, where the return asks for a log-in, carries it:
-        // a log-in made there lands on that place.
-        door({ body: { ending: 'not-joined', provider: 'google', sharedEmail: SHARED } }, { body: {} });
-        await backAtSignUp(`${BACK_AT_SIGN_UP}${GOING_SOMEWHERE}`);
-        expect([signUpsForm(), cameToLogIn, carriedToLogIn]).toEqual([false, 'REPLACE', GOING_SOMEWHERE]);
-        await logIn();
-        expect(locationSpy.replace.mock.calls).toEqual([[RETURN_TO]]);
-      });
-
       /**
        * What the product's own app does for one sign-in, as a case plays it: a window of the system's own that
        * it opens, or a sheet of the device's own that it raises. It keeps what it was asked with, and comes
@@ -2248,11 +2060,6 @@ describe('signing in with a passkey step: the page changes in place, and lands i
         await tap('[data-signin-link="log-in-another-way"]');
         expect(page().seat).toContain(SHARED);
         expect([page().fields, rows(), waiting()]).toEqual([['email', 'password'], [], [false]]);
-        // On the sign-up page the try is finished as that page's: an ending says the sentence it has for a
-        // person who is making an account, and not the line the log-in page says at the same ending.
-        await aTry(HANDED, { body: { ending: 'email-not-proven', provider: 'google' } }, signupPage);
-        expect(page().seat).toContain(SIGN_IN_PROVIDER_NAMES.google);
-        expect([DID_NOT_FINISH, new SignInEndings().keptForLogIn('google')]).not.toContain(page().seat);
 
         // A WINDOW THE PERSON CLOSED says nothing: the door is asked nothing more, and every row is free again.
         expect(await aTry({ status: 'closed' })).toEqual([]);
@@ -2668,30 +2475,38 @@ describe('signing in with a passkey step: the page changes in place, and lands i
   });
 });
 
-describe('signing up lands in the app by replacing the signup page', () => {
-  it('replaces `/signup` with home — never pushes home on top of it', async () => {
-    mockServerAccepts();
-    await renderPage(signupPage.component, '/signup');
+describe('Create account on the log-in page lands in the app by replacing the log-in page', () => {
+  /** Create account, once the step for a password stands. */
+  async function createAccount() {
+    const button = Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+      (candidate) => candidate.textContent === 'Create account'
+    );
+    expect(button).toBeDefined();
+    await act(async () => {
+      button!.click();
+    });
+  }
 
-    fillSilently(field('Email'), EMAIL);
-    fillSilently(field('Password'), PASSWORD);
-    await submit();
-
-    expect(locationSpy.replace).toHaveBeenCalledWith('/');
-    expect(locationSpy.hrefSets).toEqual([]);
-  });
-
-  it('where the page’s address names where the person was going, the sign-up lands on that place, replacing the page', async () => {
+  it('the sign-up door’s empty answer replaces the log-in page with Home, never pushing Home on top of it; where the page’s address names where the person was going, it lands on that place, replacing the page', async () => {
     const PLACE = '/somewhere/42?tab=notes';
-    mockServerAccepts();
-    await renderPage(signupPage.component, `/signup#${ReturnTo.PARAM}=${encodeURIComponent(PLACE)}`);
+    for (const [address, landing] of [
+      ['/login', '/'],
+      [`/login#${ReturnTo.PARAM}=${encodeURIComponent(PLACE)}`, PLACE],
+    ]) {
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      locationSpy.replace.mockClear();
+      mockServerAccepts();
+      await renderPage(loginPage.component, address);
 
-    fillSilently(field('Email'), EMAIL);
-    fillSilently(field('Password'), PASSWORD);
-    await submit();
+      fillSilently(field('Email'), EMAIL);
+      fillSilently(await passwordField(), PASSWORD);
+      await createAccount();
 
-    expect(locationSpy.replace.mock.calls).toEqual([[PLACE]]);
-    expect(locationSpy.hrefSets).toEqual([]);
+      expect((global as any).fetch).toHaveBeenCalledWith(routes.signup.path, expect.anything());
+      expect(locationSpy.replace.mock.calls).toEqual([[landing]]);
+      expect(locationSpy.hrefSets).toEqual([]);
+    }
   });
 });
 
@@ -2720,33 +2535,28 @@ describe('a signed-in person never sees the log-in or sign-up page', () => {
     });
   }
 
-  it('a signed-in person who opens Log in, or Sign up without an invite, is replaced to Home and no form renders; where Sign up’s address names where the person was going, that place replaces it', async () => {
+  it('a signed-in person who opens Log in is replaced to Home and no form renders; where its address names where the person was going, that place replaces it', async () => {
     jest.spyOn(UserAuth, 'isLoggedIn').mockReturnValue(true);
     const formsSeen: Element[] = [];
     const watcher = new MutationObserver(() => formsSeen.push(...Array.from(container.querySelectorAll('form'))));
     watcher.observe(container, { childList: true, subtree: true });
 
-    for (const [page, url] of [
-      [loginPage, '/login'],
-      [signupPage, '/signup'],
-    ] as const) {
-      await open(page.component, url);
-      expect(arrived).toEqual({ pathname: '/', how: 'REPLACE' });
-    }
+    await open(loginPage.component, '/login');
+    expect(arrived).toEqual({ pathname: '/', how: 'REPLACE' });
 
-    // Sign up at an address that names a place: the router is replaced to that place, query and all.
+    // Log in at an address that names a place: the router is replaced to that place, query and all.
     let landed: { at: string; how: string } | undefined;
     const PlaceProbe = () => {
       const { pathname, search } = useLocation();
       landed = { at: `${pathname}${search}`, how: useNavigationType() };
       return null;
     };
-    const Signup = signupPage.component;
+    const Login = loginPage.component;
     await act(async () => {
       root.render(
-        <MemoryRouter key='a-place' initialEntries={[`/signup#${ReturnTo.PARAM}=%2Fsomewhere%2F42%3Ftab%3Dnotes`]}>
+        <MemoryRouter key='a-place' initialEntries={[`/login#${ReturnTo.PARAM}=%2Fsomewhere%2F42%3Ftab%3Dnotes`]}>
           <Routes>
-            <Route path='/signup' element={<Signup urlParams={{}} />} />
+            <Route path='/login' element={<Login urlParams={{}} />} />
             <Route path='/somewhere/42' element={<PlaceProbe />} />
           </Routes>
         </MemoryRouter>
@@ -2757,7 +2567,6 @@ describe('a signed-in person never sees the log-in or sign-up page', () => {
     watcher.disconnect();
     expect(formsSeen).toEqual([]);
     expect(locationSpy.hrefSets).toEqual([]);
-    expect(initializeSignup).not.toHaveBeenCalled();
   });
 });
 
@@ -2899,12 +2708,12 @@ describe('a session that waits for its email confirmation', () => {
     expect(rendered).toBe(0);
   });
 
-  it('from the waiting screen Log out loads Log in anew and Use a different email loads Sign up anew, each carrying where the person was going where the screen’s address names it', async () => {
+  it('from the waiting screen Log out and Use a different email each end the session and load Log in anew, carrying where the person was going where the screen’s address names it', async () => {
     mockServerAccepts();
     for (const carried of ['', GOING_THERE]) {
       for (const [line, destination] of [
         [WORDS.logOut, `/${uiRoutes.auth.login}`],
-        [WORDS.differentEmail, `/${uiRoutes.auth.signup}`],
+        [WORDS.differentEmail, `/${uiRoutes.auth.login}`],
       ]) {
         (global as any).fetch.mockClear();
         await openTheWaitingScreen(carried);
@@ -3026,7 +2835,7 @@ describe('a session that waits for its email confirmation', () => {
     }
   });
 
-  it('where the door of a sign-in with a company answers that the email is to be confirmed, the confirmation’s page takes the place of the log-in page and of the sign-up page, inside its own container, at an address that carries where the person was going where the page’s address names it, and shows the waiting screen for the address the door answered, whatever the page says of the session; on that screen Resend shows one same line whatever the re-send answered, and the screen leaves only for a session that answers as its account: brought back to the front it stays where the session waits and where nobody is signed in, and loads the app anew once the address is confirmed', async () => {
+  it('where the door of a sign-in with a company answers that the email is to be confirmed, the confirmation’s page takes the place of the log-in page, inside its own container, at an address that carries where the person was going where the page’s address names it, and shows the waiting screen for the address the door answered, whatever the page says of the session; on that screen Resend shows one same line whatever the re-send answered, and the screen leaves only for a session that answers as its account: brought back to the front it stays where the session waits and where nobody is signed in, and loads the app anew once the address is confirmed', async () => {
     const SENT_TO = 'dana@a-company.example';
     const settle = async () => {
       await act(async () => {
@@ -3084,9 +2893,7 @@ describe('a session that waits for its email confirmation', () => {
     // confirmation's address carries it on.
     for (const [page, address, carried] of [
       [loginPage, '/login?provider-return', ''],
-      [signupPage, '/signup?provider-return', ''],
       [loginPage, `/login?provider-return${GOING_THERE}`, GOING_THERE],
-      [signupPage, `/signup?provider-return${GOING_THERE}`, GOING_THERE],
     ] as const) {
       await backFromACompanyAt(page, address);
       expect(arrived).toEqual({ how: 'REPLACE', state: { sentTo: SENT_TO }, fragment: carried });

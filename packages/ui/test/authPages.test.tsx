@@ -15,7 +15,6 @@ import {
   SIGN_IN_PAGE_FACTS_SCRIPT_KEY,
   SIGN_IN_PROVIDER_KEYS,
   SIGN_IN_PROVIDER_NAMES,
-  SIGNUP_CLOSED_SENTENCE,
   uiRoutes,
 } from '@proteinjs/user';
 import type { InitializeSignupResponse, SignInProviderKey } from '@proteinjs/user';
@@ -58,7 +57,6 @@ function pageSays(signupOpen: boolean) {
 /** A product's registration, in words that are the test's own (the library carries no product's words). */
 const PRODUCT: AuthPageProduct = {
   signupClosedLine: { words: 'New here? Ask the product', href: '/ask-the-product' },
-  signupClosedSentence: 'This product is closed for now.',
   signupAgreementSentence: () => <span data-product-agreement=''>By signing up you accept the product.</span>,
 };
 
@@ -119,7 +117,7 @@ describe('auth pages', () => {
     expect(html).toContain('href="/login/forgot-password"');
   });
 
-  it("the log-in page's title and its last line are for logging in and signing up both where the page says sign-up is open and a company's row stands, and for logging in alone where sign-up is open with no company's row and where it is closed: the open line opens the sign-up page under either title, the product's closed line stands when closed, and no line when closed with none registered", () => {
+  it("the log-in page's title is for logging in and signing up both where the page says sign-up is open, with or without a company's row, and no line to a sign-up page stands under the forgot-password link there; where sign-up is closed the title is for logging in alone, the product's closed line stands, and no line when none is registered", () => {
     const Login = loginPage.component;
     /** What the server wrote into the page at load: whether sign-up is open, and the companies a person can sign in with here. */
     const pageSaysWith = (signupOpen: boolean, signInProviders: string[]) => {
@@ -133,32 +131,21 @@ describe('auth pages', () => {
       return { title: html.match(/<h1[^>]*>([^<]*)<\/h1>/)?.[1], lines: links(html) };
     };
 
-    // Sign-up is open and a company's row stands, so a button on the page can make an account: the
-    // title and the last line are for both.
+    // Sign-up is open, so the page's own step for a password can make an account: the title is for
+    // both, with a company's row standing and with none (no company named, or no mark handed), and the
+    // forgot-password link is the page's last line.
+    const open = {
+      title: LOGIN_WORDS.titleForBoth,
+      lines: [{ href: '/login/forgot-password', words: LOGIN_WORDS.forgotPassword }],
+    };
     registered = WITH_A_MARK;
     pageSaysWith(true, ['google']);
-    expect(drawn()).toEqual({
-      title: LOGIN_WORDS.titleForBoth,
-      lines: [
-        { href: '/login/forgot-password', words: LOGIN_WORDS.forgotPassword },
-        { href: '/signup', words: LOGIN_WORDS.signUpWithEmail },
-      ],
-    });
-
-    // Sign-up is open and no company's row stands, where the fact names no company and where the
-    // product handed no mark for the one it names: logging in alone, and the open line opens the same page.
-    const openWithNoRow = {
-      title: LOGIN_WORDS.title,
-      lines: [
-        { href: '/login/forgot-password', words: LOGIN_WORDS.forgotPassword },
-        { href: '/signup', words: LOGIN_WORDS.newHere },
-      ],
-    };
+    expect(drawn()).toEqual(open);
     pageSaysWith(true, []);
-    expect(drawn()).toEqual(openWithNoRow);
+    expect(drawn()).toEqual(open);
     registered = PRODUCT;
     pageSaysWith(true, ['google']);
-    expect(drawn()).toEqual(openWithNoRow);
+    expect(drawn()).toEqual(open);
 
     // Sign-up is closed, with a company's row standing: logging in alone, and the product's own line
     // in the product's words, under the forgot-password link.
@@ -184,33 +171,25 @@ describe('auth pages', () => {
     expect(html.toLowerCase()).toContain('autocomplete="username"');
   });
 
-  it("every line from one sign-in page to another carries where the person was going: the log-in page's lines to forgot password and to Sign up, the sign-up page's line to Log in and its closed panel's, and the reset page's way back to Log in from its form and from its answer; the product's own line carries nothing", async () => {
+  it("every line from one sign-in page to another carries where the person was going: the log-in page's line to forgot password, and the reset page's way back to Log in from its form and from its answer; the product's own line carries nothing", async () => {
     const CARRIED = `#returnTo=${encodeURIComponent('/document?id=42&invite=abc')}`;
     const Login = loginPage.component;
-    const Signup = signupPage.component;
     const ForgotPassword = forgotPasswordPage.component;
     /** The addresses of the links a page renders where the router stands at `address`. */
     const linksAt = (address: string, node: React.ReactElement) =>
       linkTargets(renderToStaticMarkup(<MemoryRouter initialEntries={[address]}>{node}</MemoryRouter>));
-    window.history.replaceState({}, '', '/signup');
     registered = PRODUCT;
 
-    // The log-in page: forgot password, and Sign up where sign-up is open.
+    // The log-in page: forgot password.
     pageSays(true);
-    expect(linksAt(`/login${CARRIED}`, <Login urlParams={{}} />)).toEqual([
-      `/login/forgot-password${CARRIED}`,
-      `/signup${CARRIED}`,
-    ]);
+    expect(linksAt(`/login${CARRIED}`, <Login urlParams={{}} />)).toEqual([`/login/forgot-password${CARRIED}`]);
     // Where sign-up is closed the second line is the product's own, as the product wrote it.
     pageSays(false);
     expect(linksAt(`/login${CARRIED}`, <Login urlParams={{}} />)).toEqual([
       `/login/forgot-password${CARRIED}`,
       PRODUCT.signupClosedLine.href,
     ]);
-    // The sign-up page's closed panel, and, where sign-up is open, the line under its form.
-    expect(linksAt(`/signup${CARRIED}`, <Signup urlParams={{}} />)).toEqual([`/login${CARRIED}`]);
     pageSays(true);
-    expect(linksAt(`/signup${CARRIED}`, <Signup urlParams={{}} />)).toEqual([`/login${CARRIED}`]);
     // The reset page's way back, under its form...
     expect(linksAt(`/login/forgot-password${CARRIED}`, <ForgotPassword urlParams={{}} />)).toEqual([
       `/login${CARRIED}`,
@@ -268,62 +247,119 @@ describe('auth pages', () => {
     expect(html).not.toContain('type="submit"');
   });
 
-  it("without an invite the sign-up page renders at once: the form when open, the closed panel with the product's sentence when closed", () => {
-    window.history.replaceState({}, '', '/signup');
+  it('without an invite the sign-up page draws nothing and is replaced by the log-in page, with its query and its fragment whole, where sign-up is open and where it is closed', async () => {
     const Signup = signupPage.component;
-
-    pageSays(true);
-    let html = render(<Signup urlParams={{}} />);
-    expect(html).toContain('type="submit"');
-    expect(html).toContain('name="email"');
-
-    pageSays(false);
-    registered = PRODUCT;
-    html = render(<Signup urlParams={{}} />);
-    expect(html).toContain(PRODUCT.signupClosedSentence);
-    expect(linkTargets(html)).toEqual(['/login']);
-    expect(html).not.toContain('type="submit"');
-
-    registered = undefined;
-    html = render(<Signup urlParams={{}} />);
-    expect(html).toContain(SIGNUP_CLOSED_SENTENCE);
+    const ADDRESS = `/signup?from=mail#returnTo=${encodeURIComponent('/document?id=42')}`;
+    let arrived: { address: string; how: string } | undefined;
+    const LoginProbe = () => {
+      const location = useLocation();
+      arrived = { address: `${location.pathname}${location.search}${location.hash}`, how: useNavigationType() };
+      return null;
+    };
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    try {
+      for (const open of [true, false]) {
+        pageSays(open);
+        registered = PRODUCT;
+        window.history.replaceState({}, '', ADDRESS);
+        arrived = undefined;
+        const container = document.createElement('div');
+        const root = createRoot(container);
+        await act(async () => {
+          root.render(
+            <MemoryRouter initialEntries={[ADDRESS]}>
+              <Routes>
+                <Route path={`/${uiRoutes.auth.signup}`} element={<Signup urlParams={{}} />} />
+                <Route path={`/${uiRoutes.auth.login}`} element={<LoginProbe />} />
+              </Routes>
+            </MemoryRouter>
+          );
+        });
+        expect([open, arrived]).toEqual([
+          open,
+          { address: `/login?from=mail#returnTo=${encodeURIComponent('/document?id=42')}`, how: 'REPLACE' },
+        ]);
+        expect(container.textContent).toBe('');
+        await act(async () => root.unmount());
+      }
+    } finally {
+      delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
+      window.history.replaceState({}, '', '/');
+    }
   });
 
-  it("without an invite the sign-up page shows two fields, the product's sentence above Sign up, and Have an account? Log in under it", () => {
-    window.history.replaceState({}, '', '/signup');
-    pageSays(true);
+  it("after Continue the log-in page draws one step for every address and asks the server nothing: where sign-up is open, Password, Log in, the product's sentence and under it a second button, Create account, with the hidden field out of the tab order; where sign-up is closed no Create account, no sentence and no hidden field", async () => {
+    const Login = loginPage.component;
+    const fetch = jest.fn();
+    (global as any).fetch = fetch;
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
     registered = PRODUCT;
-    const Signup = signupPage.component;
-
-    let html = render(<Signup urlParams={{}} />);
-    const fields: string[] = [];
-    const input = /<input [^>]*name="([^"]*)"/g;
-    for (let match = input.exec(html); match; match = input.exec(html)) {
-      // The fields a person reaches: the hidden field for the product's check is out of the tab order.
-      if (!/tabindex="-1"/.test(html.slice(match.index, html.indexOf('>', match.index)))) {
-        fields.push(match[1]);
+    /** The step as it stands after Continue with `address` typed: its fields, its buttons in order, and where the sentence stands. */
+    const stepFor = async (address: string) => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const root = createRoot(container);
+      try {
+        await act(async () => {
+          root.render(
+            <MemoryRouter initialEntries={['/login']}>
+              <Login urlParams={{}} />
+            </MemoryRouter>
+          );
+        });
+        const email = container.querySelector('input[name="email"]') as HTMLInputElement;
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(email, address);
+        await act(async () => {
+          container.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        });
+        const form = container.querySelector('form')!;
+        const order = Array.from(form.querySelectorAll('button, [data-product-agreement]'))
+          .filter((node) => node.matches('[data-product-agreement]') || !node.closest('[data-signin-slot]'))
+          .filter((node) => node.matches('[data-product-agreement]') || node.getAttribute('aria-label') === null)
+          .map((node) =>
+            node.matches('[data-product-agreement]') ? 'sentence' : `${node.getAttribute('type')}:${node.textContent}`
+          );
+        return {
+          reached: Array.from(form.querySelectorAll('input'))
+            .filter((input) => input.tabIndex !== -1)
+            .map((input) => input.name),
+          hidden: Array.from(form.querySelectorAll<HTMLInputElement>('input[tabindex="-1"]')).map(
+            (input) => input.name
+          ),
+          order,
+        };
+      } finally {
+        await act(async () => root.unmount());
+        container.remove();
       }
-    }
-    expect(fields).toEqual(['email', 'password']);
-    const sentence = html.indexOf('data-product-agreement');
-    const button = html.indexOf('type="submit"');
-    const logIn = html.indexOf('href="/login"');
-    expect(sentence).toBeGreaterThan(-1);
-    expect(sentence).toBeLessThan(button);
-    expect(logIn).toBeGreaterThan(button);
-    expect(linkTargets(html)).toEqual(['/login']);
+    };
 
-    registered = undefined;
-    html = render(<Signup urlParams={{}} />);
-    expect(html).not.toContain('data-product-agreement');
-    expect(html).toContain('type="submit"');
+    try {
+      pageSays(true);
+      const open = {
+        reached: ['email', 'password'],
+        hidden: ['website'],
+        order: ['submit:Log in', 'sentence', 'button:Create account'],
+      };
+      expect(await stepFor('ada@example.com')).toEqual(open);
+      expect(await stepFor('someone.new@example.org')).toEqual(open);
+
+      pageSays(false);
+      expect(await stepFor('ada@example.com')).toEqual({
+        reached: ['email', 'password'],
+        hidden: [],
+        order: ['submit:Log in'],
+      });
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      delete (global as any).fetch;
+      delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
+    }
   });
 
   it('a page that carries no fact is read as closed', () => {
-    window.history.replaceState({}, '', '/signup');
     registered = PRODUCT;
     const Login = loginPage.component;
-    const Signup = signupPage.component;
     const pages: Array<{ proteinjs?: unknown }> = [
       {},
       { proteinjs: {} },
@@ -340,9 +376,6 @@ describe('auth pages', () => {
         '/login/forgot-password',
         PRODUCT.signupClosedLine.href,
       ]);
-      const html = render(<Signup urlParams={{}} />);
-      expect(html).toContain(PRODUCT.signupClosedSentence);
-      expect(html).not.toContain('type="submit"');
     }
   });
 
@@ -370,7 +403,7 @@ describe('auth pages', () => {
     expect(differentEmail).toBeGreaterThan(resend);
     expect(logOut).toBeGreaterThan(differentEmail);
     // The two quiet lines say where each leads; the screen holds no field and nothing else to tap.
-    expect(linkTargets(html)).toEqual([`/${uiRoutes.auth.signup}`, `/${uiRoutes.auth.login}`]);
+    expect(linkTargets(html)).toEqual([`/${uiRoutes.auth.login}`, `/${uiRoutes.auth.login}`]);
     expect(html).not.toContain('<input');
     // At rest the answer's line is there and says nothing.
     expect(html.match(/<[^>]+role="status"[^>]*>([^<]*)</)?.[1]).toBe('');
@@ -724,7 +757,7 @@ describe('auth pages', () => {
     }
   });
 
-  it("on every button that carries a mark, on the log-in page and on the sign-up page, the mark's seat and the words are one group that stands alone in the button, in its middle, the seat directly before the words; and the seat is one size and stands one distance before its words on every button of a page, also where one company's mark is larger than its seat", async () => {
+  it("on every button that carries a mark, on the log-in page, the mark's seat and the words are one group that stands alone in the button, in its middle, the seat directly before the words; and the seat is one size and stands one distance before its words on every button of a page, also where one company's mark is larger than its seat", async () => {
     // What the server wrote into the page at load: every company, and passkeys on for every account.
     (globalThis as any).proteinjs = {
       [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: {
@@ -795,7 +828,6 @@ describe('auth pages', () => {
     try {
       const pages: [React.ComponentType<any>, string, number][] = [
         [loginPage.component, `/${uiRoutes.auth.login}`, 1 + SIGN_IN_PROVIDER_KEYS.length],
-        [signupPage.component, `/${uiRoutes.auth.signup}`, SIGN_IN_PROVIDER_KEYS.length],
       ];
       for (const [Page, address, buttons] of pages) {
         const pairs = await pairsOn(Page, address);
@@ -811,98 +843,6 @@ describe('auth pages', () => {
     } finally {
       browser.PublicKeyCredential = had;
       delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
-      window.history.replaceState({}, '', '/');
-    }
-  });
-
-  it("the sign-up page without an invite shows a row for a company at its first paint only where the page's fact names the company and the product handed its mark for it, under its own button in the library's order, and no row that logs a person in with a passkey stands with them; no row stands on the closed panel, and none on an invite's form", async () => {
-    window.history.replaceState({}, '', '/signup');
-    const Signup = signupPage.component;
-    /** What the server wrote into the page at load: whether sign-up is open, the companies a person can sign in with here, and that passkeys are on for every account. */
-    const pageSaysCompanies = (signupOpen: boolean, signInProviders: unknown) => {
-      (globalThis as any).proteinjs = {
-        [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: { signupOpen, signInProviders, passkeysForEveryone: true },
-      };
-    };
-    /** A product that hands a mark of the test's own making for each company named, and for no other. */
-    const productHandsMarksFor = (...companies: string[]): AuthPageProduct => ({
-      ...PRODUCT,
-      signInProviderMark: (company) =>
-        companies.includes(company) ? () => <svg data-company-mark={company} /> : undefined,
-    });
-    /** The rows as the page first paints them, by their names in the order they stand, and whether they stand under the form's own button. */
-    const slot = () => {
-      const html = render(<Signup urlParams={{}} />);
-      const rows: string[] = [];
-      const row = /data-signin-way="([^"]*)"/g;
-      for (let match = row.exec(html); match; match = row.exec(html)) {
-        rows.push(match[1]);
-      }
-      const button = html.indexOf('type="submit"');
-      return {
-        rows,
-        underTheButton: button > -1 && html.indexOf('data-signin-slot') > button,
-        // Enter in a field submits the form's own button, never a row.
-        submits: (html.match(/type="submit"/g) ?? []).length,
-      };
-    };
-
-    // The browser has passkeys and the page says they are on for every account: where a person logs in,
-    // the passkey's row would stand above the companies'.
-    const browser = globalThis as { PublicKeyCredential?: unknown };
-    const had = browser.PublicKeyCredential;
-    browser.PublicKeyCredential = function PublicKeyCredential() {};
-    try {
-      // Both named, in another order than the library's, and a mark handed for each: both rows, in the
-      // library's order, under the form's own button, and no passkey's row with them.
-      pageSaysCompanies(true, ['microsoft', 'google']);
-      registered = productHandsMarksFor('google', 'microsoft');
-      expect(slot()).toEqual({ rows: ['google', 'microsoft'], underTheButton: true, submits: 1 });
-
-      // The fact names one of the two; a mark was handed for one of the two; no mark was handed: that
-      // row alone, and with none nothing of the slot.
-      pageSaysCompanies(true, ['microsoft']);
-      expect(slot().rows).toEqual(['microsoft']);
-      pageSaysCompanies(true, ['google', 'microsoft']);
-      registered = productHandsMarksFor('google');
-      expect(slot().rows).toEqual(['google']);
-      registered = productHandsMarksFor();
-      expect(slot()).toEqual({ rows: [], underTheButton: false, submits: 1 });
-
-      // The closed panel: no row, and no form.
-      registered = productHandsMarksFor('google', 'microsoft');
-      pageSaysCompanies(false, ['google', 'microsoft']);
-      const closed = render(<Signup urlParams={{}} />);
-      expect([closed.includes('data-signin-way'), closed.includes('type="submit"')]).toEqual([false, false]);
-
-      // An invite's form, once its invite was checked: its fields and its one button, and no row.
-      pageSaysCompanies(true, ['google', 'microsoft']);
-      window.history.replaceState({}, '', '/signup?token=invite-token-1');
-      initializeSignup.mockResolvedValue({
-        isReady: true,
-        isInviteOnly: true,
-        invite: { email: 'ada@example.com' } as InitializeSignupResponse['invite'],
-      });
-      const container = document.createElement('div');
-      const root = createRoot(container);
-      (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-      try {
-        await act(async () => {
-          root.render(
-            <MemoryRouter>
-              <Signup urlParams={{}} />
-            </MemoryRouter>
-          );
-        });
-        expect(container.querySelector('button[type="submit"]')).not.toBeNull();
-        expect(container.querySelectorAll('[data-signin-way], [data-signin-slot]')).toHaveLength(0);
-      } finally {
-        await act(async () => root.unmount());
-        delete (globalThis as any).IS_REACT_ACT_ENVIRONMENT;
-      }
-    } finally {
-      browser.PublicKeyCredential = had;
-      initializeSignup.mockReset();
       window.history.replaceState({}, '', '/');
     }
   });

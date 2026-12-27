@@ -15,8 +15,8 @@ import type { ProviderSheetAsk, SignInProviderKey } from '@proteinjs/user';
  * browser the same way a product's `RecordFormCustomization` is found by db-ui.
  *
  * Its shape: one object, members added as the pages need them, each read by the one page that shows it.
- * Today the closed state's words, the product's own mark for the top of a page, the sign-up page's
- * agreement sentence, the sign-up's timing token, the mark for the word passkey, how the device a
+ * Today the closed state's line, the product's own mark for the top of a page, the agreement sentence
+ * beside Create account, the sign-up's timing token, the mark for the word passkey, how the device a
  * person is on unlocks, the sentence of a sign-in's ending, the mark of a company's button with its
  * size and, for a product whose pages also run inside an app of its own, the window that app opens
  * for a sign-in with a company and the sheet of the device's own it raises for one. With no
@@ -26,8 +26,6 @@ import type { ProviderSheetAsk, SignInProviderKey } from '@proteinjs/user';
 export interface AuthPageProduct extends Loadable {
   /** The line under "Forgot password?" while sign-up is closed: its words and the address it opens. */
   signupClosedLine: { words: string; href: string };
-  /** The sentence on the sign-up page's closed panel. */
-  signupClosedSentence: string;
   /**
    * The product's own mark for the top of a page, or none: what every page that is drawn through the
    * pages' one layout shows above its title, in the middle of the column (`AuthLayout`). It draws at a
@@ -40,15 +38,16 @@ export interface AuthPageProduct extends Loadable {
    */
   productMark?: () => ComponentType | undefined;
   /**
-   * The sentence above the sign-up page's Sign up button (without an invite), rendered by the product so
-   * that the words a person taps open the product's own pages. The page sets its type size and color;
-   * with none registered there is no sentence and no space for one.
+   * The sentence above the log-in page's Create account button, rendered by the product so that the
+   * words a person taps open the product's own pages. The page sets its type size and color; with none
+   * registered there is no sentence and no space for one.
    */
   signupAgreementSentence?: ComponentType;
   /**
    * The timing token a sign-up without an invite carries for the product's check (user-server
-   * `SignupGuardFacts.formToken`): the sign-up form makes one of these when it opens. With none
-   * registered the sign-up carries no token.
+   * `SignupGuardFacts.formToken`): the log-in page's form makes one of these where it offers an
+   * account, and asks for a token as its step with Create account comes up. With none registered the
+   * sign-up carries no token.
    */
   signupFormToken?: () => SignupFormToken;
   /**
@@ -204,9 +203,9 @@ export interface DeviceUnlock {
 }
 
 /**
- * The product's timing token for one sign-up form. The form asks for a token when it opens and again
- * after any refused submission (`renew`), and takes the token to send at submit (`forSubmit`), its Sign up
- * button busy while that waits. The numbers (how old a token may be, how long a person must have had the
+ * The product's timing token for one form that makes an account. The form asks for a token as its step
+ * with Create account comes up and again after any refused submission (`renew`), and takes the token to
+ * send at the press (`forSubmit`), its Create account button busy while that waits. The numbers (how old a token may be, how long a person must have had the
  * form) are the product's.
  */
 export interface SignupFormToken {

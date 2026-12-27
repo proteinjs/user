@@ -19,7 +19,6 @@ import { act } from 'react-dom/test-utils';
 import { MemoryRouter } from 'react-router-dom';
 import { SourceRepository } from '@proteinjs/reflection';
 import type { InitializeSignupResponse } from '@proteinjs/user';
-import { SIGN_IN_PAGE_FACTS_SCRIPT_KEY } from '@proteinjs/user';
 import { signupPage } from '../src/pages/Signup';
 
 declare global {
@@ -42,8 +41,8 @@ let root: Root;
 
 beforeEach(() => {
   initializeSignup.mockReset();
-  // No product registered (the suites load src, never the reflection graph): the sign-up form asks for the
-  // product's sentence, and the graph's lookup answers none; every other lookup is the repository's own.
+  // No product registered (the suites load src, never the reflection graph): the graph's lookup answers
+  // none for the product; every other lookup is the repository's own.
   const repository = SourceRepository.get();
   const lookup = repository.object.bind(repository);
   jest
@@ -64,7 +63,7 @@ afterEach(async () => {
 async function renderSignup(url: string) {
   window.history.replaceState({}, '', url);
   const Signup = signupPage.component;
-  // In a router, as a product mounts it: the page without an invite reads its own address there.
+  // In a router, as a product mounts it: the page reads its own address there.
   await act(async () => {
     root.render(
       <MemoryRouter initialEntries={[url]}>
@@ -112,26 +111,5 @@ describe('invited signup', () => {
 
     expect(field('Password').getAttribute('autocomplete')).toBe('new-password');
     expect(field('Confirm password').getAttribute('autocomplete')).toBe('new-password');
-  });
-});
-
-describe('plain signup', () => {
-  beforeEach(() => {
-    // The page says sign-up is open (user-server SignInPageFactsScript); no invite is checked.
-    (globalThis as any).proteinjs = { [SIGN_IN_PAGE_FACTS_SCRIPT_KEY]: { signupOpen: true } };
-  });
-
-  afterEach(() => {
-    delete (globalThis as any).proteinjs;
-  });
-
-  it('renders an editable email field tagged as the username', async () => {
-    await renderSignup('/signup');
-    expect(initializeSignup).not.toHaveBeenCalled();
-
-    const email = field('Email');
-    expect(email.readOnly).toBe(false);
-    expect(email.getAttribute('autocomplete')).toBe('username');
-    expect(field('Password').getAttribute('autocomplete')).toBe('new-password');
   });
 });

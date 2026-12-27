@@ -1,10 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Box, Typography } from '@mui/material';
 import { getPasskeysService, PasskeyAddStep, PasskeyCeremonies } from '@proteinjs/user';
 import { AuthTextField } from './AuthTextField';
 import { AuthButton } from './AuthButton';
 import { AuthFormError } from './AuthFormError';
 import { AuthApi, SignInSecondStep } from './AuthApi';
 import { AuthFormFields } from './AuthFormFields';
+import { AuthPageProducts } from './AuthPageProduct';
 import { AuthFieldErrors, AuthValidation } from './AuthValidation';
 import { SignInPageFacts } from './SignInPageFacts';
 import { SignInProviderButtons, SignInTries } from './SignInProviderButtons';
@@ -14,15 +16,20 @@ type LoginField = 'email' | 'password';
 
 /**
  * The form's own words, each kept here and nowhere else: the labels of its two fields, and what its
- * one button reads. `next` is the button of a form that draws its Password field second, while that
+ * buttons read. `next` is the button of a form that draws its Password field second, while that
  * field is not up yet: its press sends nothing. `logIn` is the button whose press logs a person in.
+ * `createAccount` is the second, quieter button whose press makes an account with the two fields.
  */
 export const LOGIN_FORM_WORDS = {
   email: 'Email',
   password: 'Password',
   next: 'Continue',
   logIn: 'Log in',
+  createAccount: 'Create account',
 } as const;
+
+/** Which of the form's two acts is out: the log-in, or the making of an account. */
+type FormAct = 'logIn' | 'createAccount';
 
 const WORDS = LOGIN_FORM_WORDS;
 
@@ -87,6 +94,17 @@ const WORDS = LOGIN_FORM_WORDS;
  * page. The one fact the form keeps of this is whether the Password field is drawn: once drawn it
  * stays for the form's life, and a form that is mounted anew stands at its first paint again. With
  * none said both fields stand from the first paint.
+ *
+ * `offersAccount` is said by a page whose step for a password also makes an account: the log-in
+ * page's first screen, where the page says sign-up is open. Once the Password field is up a second,
+ * quieter button, Create account, stands under Log in, with the product's sentence above it
+ * (`AuthPageProduct.signupAgreementSentence`) and the hidden field for the product's check. The step
+ * is the same for every address, and the form asks nothing of the server to draw it. Create account
+ * sends the two fields to the sign-up door as they stand at the press (`AuthApi.signup`), with the
+ * hidden field and the product's timing token (`AuthPageProduct.signupFormToken`): the token is asked
+ * for as the step comes up, and again after a refused sign-up. On the door's empty answer the
+ * destination is loaded anew, replacing the page, as after a log-in; a refusal's sentence stands in
+ * the form's own line. Enter in a field still presses Log in. With none said no such button stands.
  */
 export function LoginForm({
   destination,
@@ -98,6 +116,7 @@ export function LoginForm({
   companiesAlone,
   aboveFields,
   passwordSecond,
+  offersAccount,
 }: {
   destination: string;
   onSecondStep: (secondStep: SignInSecondStep, address: string) => Promise<void>;
@@ -108,20 +127,36 @@ export function LoginForm({
   companiesAlone?: boolean;
   aboveFields?: boolean;
   passwordSecond?: boolean;
+  offersAccount?: boolean;
 }) {
   const [fieldErrors, setFieldErrors] = useState<AuthFieldErrors<LoginField>>({});
   const [error, setError] = useState<string | undefined>();
-  const [busy, setBusy] = useState(false);
+  /** The act that is out, whose button shows its busy mark: while one is out every field and button waits. */
+  const [out, setOut] = useState<FormAct | undefined>();
+  const busy = !!out;
   /** Whether the Password field is drawn: from the first paint, or from the first press where it comes second. */
   const [passwordUp, setPasswordUp] = useState(!passwordSecond);
+  const formRef = useRef<HTMLFormElement>(null);
+  /** Whether Create account stands: on a form that offers an account, once its Password field is up. */
+  const accountShown = !!offersAccount && passwordUp;
+  // The product's timing token for the making of an account, where the form offers one.
+  const [timingToken] = useState(() =>
+    offersAccount ? AuthPageProducts.registered()?.signupFormToken?.() : undefined
+  );
+  useEffect(() => {
+    if (accountShown) {
+      timingToken?.renew();
+    }
+  }, [accountShown, timingToken]);
 
   const clearFieldError = (name: LoginField) =>
     setFieldErrors((errors) => (errors[name] ? { ...errors, [name]: undefined } : errors));
 
   const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    // One page holds one try: while a row of the slot is at work the form takes no submit.
-    if (tries?.out) {
+    // One page holds one try: while a row of the slot is at work, or an act of the form's own is out,
+    // the form takes no submit.
+    if (tries?.out || busy) {
       return;
     }
 
@@ -153,7 +188,7 @@ export function LoginForm({
     setError(undefined);
     // A try begins: every sentence the page was saying above the fields goes with the form's own line.
     tries?.begin();
-    setBusy(true);
+    setOut('logIn');
     try {
       const secondStep = await new AuthApi().login(email.trim(), password, keptForLogInShown);
       if (secondStep) {
@@ -173,9 +208,52 @@ export function LoginForm({
       window.location.replace(destination);
     } catch (error: any) {
       setError(error.message);
-      setBusy(false);
+      setOut(undefined);
     }
   };
+
+  /**
+   * The press of Create account: the two fields as they stand, held to the sign-up's own checks, then
+   * sent to the sign-up door with the hidden field and the product's token.
+   */
+  const onCreateAccount = async () => {
+    const form = formRef.current;
+    if (!form || tries?.out || busy) {
+      return;
+    }
+
+    const { email, password, website } = AuthFormFields.read(form, ['email', 'password', 'website'] as const);
+    const invalid = AuthValidation.signup({ name: '', email, password, confirmPassword: '' }, false);
+    const marked: AuthFieldErrors<LoginField> = invalid ? { email: invalid.email, password: invalid.password } : {};
+    setFieldErrors(marked);
+    if (invalid) {
+      AuthFormFields.focusFirstInvalid(form, marked);
+      return;
+    }
+
+    setError(undefined);
+    tries?.begin();
+    setOut('createAccount');
+    try {
+      const formToken = timingToken && (await timingToken.forSubmit());
+      await new AuthApi().signup({ email: email.trim(), password }, undefined, {
+        website,
+        ...(formToken !== undefined && { formToken }),
+      });
+    } catch (error: any) {
+      setError(error.message);
+      setOut(undefined);
+      // A refused sign-up asks the product for a new token: the next press carries a fresh one.
+      timingToken?.renew();
+      return;
+    }
+
+    // Loaded anew, replacing this page, as after a log-in: the load renders under the session the
+    // sign-up made, where it made one.
+    window.location.replace(destination);
+  };
+
+  const AgreementSentence = accountShown ? AuthPageProducts.registered()?.signupAgreementSentence : undefined;
 
   // The slot of other ways to log in, where the page hosts one.
   const slot = tries && inPlace && (
@@ -196,7 +274,7 @@ export function LoginForm({
   );
 
   return (
-    <form onSubmit={onSubmit} noValidate>
+    <form ref={formRef} onSubmit={onSubmit} noValidate>
       {aboveFields && slot}
       {/* 'username' (not 'email'): this is the credential identifier password managers
           fill from the saved login; type='email' still gives the email keyboard. */}
@@ -223,10 +301,42 @@ export function LoginForm({
         />
       )}
       <AuthFormError message={error} />
-      {/* While a row's try is out the button takes no tap and shows no busy mark: the row shows it. */}
-      <AuthButton busy={busy} disabled={!!tries?.out}>
+      {/* While a row's try, or the form's other act, is out the button takes no tap and shows no busy
+          mark: the row, or the other button, shows it. */}
+      <AuthButton busy={out === 'logIn'} disabled={!!tries?.out || out === 'createAccount'}>
         {passwordUp ? WORDS.logIn : WORDS.next}
       </AuthButton>
+      {accountShown && (
+        <>
+          {AgreementSentence && (
+            <Typography
+              component='p'
+              sx={{ m: 0, mt: '16px', mb: '16px', fontSize: '0.875rem', lineHeight: '20px', color: 'text.secondary' }}
+            >
+              <AgreementSentence />
+            </Typography>
+          )}
+          {/* The hidden field: no person sees or reaches it (out of sight, out of the tab order), so a
+              value in it is bot-shaped, for the product's check to judge. */}
+          <Box
+            aria-hidden='true'
+            sx={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)' }}
+          >
+            <input type='text' name='website' tabIndex={-1} autoComplete='off' defaultValue='' />
+          </Box>
+          <Box sx={{ mt: AgreementSentence ? 0 : '16px' }}>
+            <AuthButton
+              type='button'
+              outlined
+              busy={out === 'createAccount'}
+              disabled={!!tries?.out || out === 'logIn'}
+              onClick={onCreateAccount}
+            >
+              {WORDS.createAccount}
+            </AuthButton>
+          </Box>
+        </>
+      )}
       {!aboveFields && slot}
     </form>
   );

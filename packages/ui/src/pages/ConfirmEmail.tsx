@@ -548,8 +548,8 @@ const WaitingScreen: React.FC<{ sentTo: string; linkGone: boolean; arrived?: boo
     window.location.replace(destination);
   };
 
-  // The two quiet ways out, each carrying where the person was going.
-  const signup = ReturnTo.onto(`/${uiRoutes.auth.signup}`, location);
+  // The two quiet ways out, each ending the session and loading the log-in page, carrying where the
+  // person was going: there an account is made with another address, or a person logs in.
   const login = ReturnTo.onto(`/${uiRoutes.auth.login}`, location);
   return (
     <>
@@ -562,7 +562,7 @@ const WaitingScreen: React.FC<{ sentTo: string; linkGone: boolean; arrived?: boo
         </AuthButton>
         <AnswerLine answer={answer} />
         <Box sx={{ display: 'flex', justifyContent: 'center' }}>
-          <AuthQuietLink href={signup} onClick={endSessionAndLoad(signup)}>
+          <AuthQuietLink href={login} onClick={endSessionAndLoad(login)}>
             {WORDS.differentEmail}
           </AuthQuietLink>
         </Box>

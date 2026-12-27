@@ -1,28 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { Box, Skeleton, Stack, Typography } from '@mui/material';
+import { Skeleton, Stack } from '@mui/material';
 import { Page } from '@proteinjs/ui';
-import { getSignupService, SIGNUP_CLOSED_SENTENCE, uiRoutes, UserAuth } from '@proteinjs/user';
+import { getSignupService, uiRoutes } from '@proteinjs/user';
 import { Helmet } from 'react-helmet';
 import { Navigate, useLocation } from 'react-router-dom';
-import { AuthGround } from '../auth/AuthGround';
 import { AuthLayout } from '../auth/AuthLayout';
 import { AuthTextField } from '../auth/AuthTextField';
 import { AuthButton } from '../auth/AuthButton';
 import { AuthFormError } from '../auth/AuthFormError';
-import { AuthMessageLine } from '../auth/AuthMessageLine';
 import { AuthMessagePanel } from '../auth/AuthMessagePanel';
 import { AuthFieldErrors, AuthValidation } from '../auth/AuthValidation';
 import { AuthApi } from '../auth/AuthApi';
 import { AuthFormFields } from '../auth/AuthFormFields';
-import { SignInPageFacts } from '../auth/SignInPageFacts';
-import { SignInProviderButtons, SignInTries, useSignInTries } from '../auth/SignInProviderButtons';
-import { useProviderReturn } from '../auth/SignInProviderReturn';
-import type { InPlaceHost } from '../auth/SignInProviderReturn';
-import { AuthPageProducts } from '../auth/AuthPageProduct';
-import { AuthQuietLink } from '../auth/AuthQuietLink';
 import { ReturnTo } from '../auth/ReturnTo';
 
-type SignupField = 'name' | 'email' | 'password' | 'confirmPassword';
+type SignupField = 'name' | 'password' | 'confirmPassword';
 
 /**
  * Where this page's address says a person was going, as each part of the page is handed it: the
@@ -44,73 +36,35 @@ function inviteTokenFromUrl(): string {
 }
 
 /**
- * Without an invite the page renders at once from what the server wrote into the page at load
- * (SignInPageFacts): the form where sign-up is open, the closed panel where it is not, with no call and
- * nothing gray first; a signed-in person is on the landing instead. An invite link keeps its own road
- * (InvitedSignup): the invite is checked on load.
+ * THE SIGN-UP PAGE IS AN INVITE'S PAGE ALONE. An invite's link (`?token=`) keeps its own road
+ * (InvitedSignup): the invite is checked on load, then its own form.
+ *
+ * Every other visit is sent to the log-in page, replacing this one, with this address's query and
+ * fragment carried whole: there a person makes an account on the step for a password, where sign-up
+ * is open (`LoginForm`, `offersAccount`), and where the person was going goes on. A sign-in with a
+ * company that was on its way back here is finished there as well. A signed-in person is sent on from
+ * there to where they were going.
  *
  * WHERE THE PERSON WAS GOING is read here once, from the router's address (`ReturnTo`), and handed to
- * every part of the page (`WhereTo`): each ending of a sign-up lands on it, and each line to the
- * log-in page carries it on. With no place named, each lands on Home and each line is bare.
+ * every part of the invite's page (`WhereTo`): its sign-up lands on it, and its line to the log-in
+ * page carries it on. With no place named, it lands on Home and the line is bare.
  */
 const SignupComponent: React.FC = () => {
   const [token] = useState(inviteTokenFromUrl);
   // Read on a line of its own, on every render, and chosen between afterwards: a hook is never
   // called on one side of a choice.
   const location = useLocation();
+  if (!token) {
+    return (
+      <Navigate to={{ pathname: `/${uiRoutes.auth.login}`, search: location.search, hash: location.hash }} replace />
+    );
+  }
+
   const whereTo: WhereTo = {
     landing: ReturnTo.landing(location.hash),
     login: ReturnTo.onto(`/${uiRoutes.auth.login}`, location),
   };
-  if (token) {
-    return <InvitedSignup token={token} whereTo={whereTo} />;
-  }
-  // A signed-in person never sees this page (an invite link is the one exception, as before): the landing replaces it.
-  if (UserAuth.isLoggedIn()) {
-    return <Navigate to={whereTo.landing} replace />;
-  }
-  if (!SignInPageFacts.signupOpen()) {
-    return (
-      <SignupClosedPanel
-        body={AuthPageProducts.registered()?.signupClosedSentence ?? SIGNUP_CLOSED_SENTENCE}
-        login={whereTo.login}
-      />
-    );
-  }
-  return <OpenSignup whereTo={whereTo} />;
-};
-
-/**
- * Sign up without an invite, where sign-up is open: the form, and with it what a sign-in with a
- * company needs of the page. Under the form's button stands a row for each company a person can
- * sign in with here (`SignInProviderButtons`, the companies' rows alone), and the place above the
- * fields says one sentence, the last thing said on this page, which goes when the person begins
- * another try (`useSignInTries`).
- *
- * A sign-in with a company comes back to this page, and the page finishes it (`useProviderReturn`):
- * until its door has answered the page draws its plain ground alone. A session that is open loads the
- * landing anew, replacing this page, as the form's own sign-up does. What asks for a log-in is said on the
- * log-in page, where the hook sends the person; every other ending is said here, above the fields.
- * The door makes the account of a try that began here without asking first, so no question stands
- * on this page.
- */
-const OpenSignup: React.FC<{ whereTo: WhereTo }> = ({ whereTo }) => {
-  const tries = useSignInTries({ arrival: undefined, stepLine: undefined, emptyStepLine: () => undefined });
-  const returning = useProviderReturn({ page: 'sign-up', tries, destination: whereTo.landing });
-
-  if (returning.shows === 'ground') {
-    // Until the door has answered: the page's plain ground, and nothing on it.
-    return (
-      <>
-        <Helmet>
-          <title>Sign up</title>
-        </Helmet>
-        <AuthGround />
-      </>
-    );
-  }
-
-  return <SignupForm token='' inviteEmail='' tries={tries} inPlace={returning.inPlace} whereTo={whereTo} />;
+  return <InvitedSignup token={token} whereTo={whereTo} />;
 };
 
 /** An invite link: the invite is checked on load (four gray bars while it is), then the form with its address fixed. */
@@ -165,7 +119,7 @@ const InvitedSignup: React.FC<{ token: string; whereTo: WhereTo }> = ({ token, w
     return <SignupClosedPanel body={initializationError} login={whereTo.login} />;
   }
 
-  return <SignupForm token={token} inviteEmail={inviteEmail} tries={null} inPlace={null} whereTo={whereTo} />;
+  return <SignupForm token={token} inviteEmail={inviteEmail} whereTo={whereTo} />;
 };
 
 /**
@@ -177,60 +131,34 @@ const SignupClosedPanel: React.FC<{ body: string; login: string }> = ({ body, lo
 );
 
 /**
- * The sign-up form. Without an invite (the sign-up plan's drawing F3): Email and Password, the product's sentence
- * above Sign up, and "Have an account? Log in" under it; the account is made with an empty name. With an invite's
- * token, as before: Name, the invite's address shown and fixed, Password and Confirm password.
+ * The invite's sign-up form: Name, the invite's address shown and fixed, Password and Confirm password.
  *
- * `tries` is what a page that hosts the companies' rows holds of its tries (`useSignInTries`): the form draws
- * the place above its fields from them and the rows under its button, tells the page when its own submit
- * begins, so that whatever the page was saying goes, and takes no submit while a row's try is out. The invite
- * form hosts no row and says so with `null`: it is its fields and its one button, as before.
- *
- * `inPlace` is what that page hands the rows for a try that is finished on the page itself, where the
- * product's own app ran it (`useProviderReturn`): the form hands it on as it is. The invite form says `null`.
- *
- * `whereTo` is where the page's address says the person was going (`WhereTo`): the form's own sign-up
- * and a company's row land on its landing, and "Have an account? Log in" leads to its log-in address.
+ * `whereTo` is where the page's address says the person was going (`WhereTo`): the form's sign-up lands
+ * on its landing.
  */
 const SignupForm: React.FC<{
   token: string;
   inviteEmail: string;
-  tries: SignInTries | null;
-  inPlace: InPlaceHost | null;
   whereTo: WhereTo;
-}> = ({ token, inviteEmail, tries, inPlace, whereTo }) => {
+}> = ({ token, inviteEmail, whereTo }) => {
   const [fieldErrors, setFieldErrors] = useState<AuthFieldErrors<SignupField>>({});
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
-  const AgreementSentence = AuthPageProducts.registered()?.signupAgreementSentence;
-  // The product's timing token, for a sign-up without an invite only: asked for when the form opens.
-  const [timingToken] = useState(() => (token ? undefined : AuthPageProducts.registered()?.signupFormToken?.()));
-  useEffect(() => {
-    timingToken?.renew();
-  }, [timingToken]);
 
   const clearFieldError = (name: SignupField) =>
     setFieldErrors((errors) => (errors[name] ? { ...errors, [name]: undefined } : errors));
 
   const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    // One page holds one try: while a company's row is at work the form takes no submit.
-    if (tries?.out) {
-      return;
-    }
-
     // Read from the form at submit: a password manager's suggested password (or any autofill)
-    // may be in the DOM only. The invite path carries no email field and the form without an invite
-    // no name or second password; a field the form does not carry reads ''.
+    // may be in the DOM only.
     const form = event.currentTarget;
-    const { name, email, password, confirmPassword, website } = AuthFormFields.read(form, [
+    const { name, password, confirmPassword } = AuthFormFields.read(form, [
       'name',
-      'email',
       'password',
       'confirmPassword',
-      'website',
     ] as const);
-    const invalid = AuthValidation.signup({ name, email, password, confirmPassword }, !!token);
+    const invalid = AuthValidation.signup({ name, email: '', password, confirmPassword }, true);
     setFieldErrors(invalid ?? {});
     if (invalid) {
       AuthFormFields.focusFirstInvalid(form, invalid);
@@ -238,26 +166,14 @@ const SignupForm: React.FC<{
     }
 
     setError(undefined);
-    // A try begins: every sentence the page was saying above the fields goes with the form's own line.
-    tries?.begin();
     setBusy(true);
     try {
-      // invited users don't enter an email (the invite token carries it); the request also
-      // establishes the session (auto-login)
-      if (token) {
-        await new AuthApi().signup({ name, password }, token);
-      } else {
-        const formToken = timingToken && (await timingToken.forSubmit());
-        await new AuthApi().signup({ email: email.trim(), password }, undefined, {
-          website,
-          ...(formToken !== undefined && { formToken }),
-        });
-      }
+      // Invited people don't enter an email (the invite token carries it); the request also
+      // establishes the session (auto-login).
+      await new AuthApi().signup({ name, password }, token);
     } catch (error: any) {
       setError(error.message);
       setBusy(false);
-      // A refused sign-up asks the product for a new token: the next tap carries a fresh one.
-      timingToken?.renew();
       return;
     }
 
@@ -276,36 +192,19 @@ const SignupForm: React.FC<{
         <title>Sign up</title>
       </Helmet>
       <AuthLayout title={TITLE}>
-        {tries && <AuthMessageLine message={tries.said} />}
         <form onSubmit={onSubmit} noValidate>
-          {token && (
-            <AuthTextField
-              label='Name'
-              name='name'
-              onChange={() => clearFieldError('name')}
-              error={fieldErrors.name}
-              autoComplete='name'
-              disabled={busy}
-            />
-          )}
-          {token ? (
-            // The invite fixes the email; render it read-only, tagged as the username. Without
-            // an email field here, password managers captured the NAME field as the saved
-            // credential's username — which then autofilled the login email field and failed.
-            <AuthTextField label='Email' value={inviteEmail} type='email' autoComplete='username' readOnly />
-          ) : (
-            // 'username' (not 'email'): this is the credential identifier password managers
-            // save and fill; type='email' still gives the email keyboard.
-            <AuthTextField
-              label='Email'
-              name='email'
-              onChange={() => clearFieldError('email')}
-              error={fieldErrors.email}
-              type='email'
-              autoComplete='username'
-              disabled={busy}
-            />
-          )}
+          <AuthTextField
+            label='Name'
+            name='name'
+            onChange={() => clearFieldError('name')}
+            error={fieldErrors.name}
+            autoComplete='name'
+            disabled={busy}
+          />
+          {/* The invite fixes the email; render it read-only, tagged as the username. Without an
+              email field here, password managers captured the NAME field as the saved credential's
+              username — which then autofilled the login email field and failed. */}
+          <AuthTextField label='Email' value={inviteEmail} type='email' autoComplete='username' readOnly />
           <AuthTextField
             label='Password'
             name='password'
@@ -315,63 +214,18 @@ const SignupForm: React.FC<{
             autoComplete='new-password'
             disabled={busy}
           />
-          {token && (
-            <AuthTextField
-              label='Confirm password'
-              name='confirmPassword'
-              onChange={() => clearFieldError('confirmPassword')}
-              error={fieldErrors.confirmPassword}
-              password
-              autoComplete='new-password'
-              disabled={busy}
-            />
-          )}
-          {!token && AgreementSentence && (
-            <Typography
-              component='p'
-              sx={{ m: 0, mt: '6px', mb: '22px', fontSize: '0.875rem', lineHeight: '20px', color: 'text.secondary' }}
-            >
-              <AgreementSentence />
-            </Typography>
-          )}
-          {!token && (
-            // The hidden field: no person sees or reaches it (out of sight, out of the tab order), so a
-            // value in it is bot-shaped, for the product's check to judge.
-            <Box
-              aria-hidden='true'
-              sx={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)' }}
-            >
-              <input type='text' name='website' tabIndex={-1} autoComplete='off' defaultValue='' />
-            </Box>
-          )}
+          <AuthTextField
+            label='Confirm password'
+            name='confirmPassword'
+            onChange={() => clearFieldError('confirmPassword')}
+            error={fieldErrors.confirmPassword}
+            password
+            autoComplete='new-password'
+            disabled={busy}
+          />
           <AuthFormError message={error} />
-          {/* While a row's try is out the button takes no tap and shows no busy mark: the row shows it. */}
-          <AuthButton busy={busy} disabled={!!tries?.out}>
-            Sign up
-          </AuthButton>
-          {tries && inPlace && (
-            // The companies' rows alone: a company's sign-in makes the account, and lands where the
-            // form's own sign-up lands. No line of what was kept for one log-in is said on this page.
-            <SignInProviderButtons
-              tries={tries}
-              destination={whereTo.landing}
-              formOut={busy}
-              keptForLogInShown={false}
-              inPlace={inPlace}
-              companiesAlone
-              onTry={() => {
-                // A row's try takes away the form's own line and the lines under its fields.
-                setError(undefined);
-                setFieldErrors({});
-              }}
-            />
-          )}
+          <AuthButton busy={busy}>Sign up</AuthButton>
         </form>
-        {!token && (
-          <Box sx={{ display: 'flex', justifyContent: 'center', mt: 3 }}>
-            <AuthQuietLink href={whereTo.login}>Have an account? Log in</AuthQuietLink>
-          </Box>
-        )}
       </AuthLayout>
     </>
   );
