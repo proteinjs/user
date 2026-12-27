@@ -384,7 +384,8 @@ describe('the session store behind the real session machinery', () => {
       expect(await whoIs(first.cookie)).toBeNull();
       expect(await whoIs(second.cookie)).toBe(address);
       expect(first.status).toBe(500);
-      expect([second.status, second.body]).toEqual([200, '{}']);
+      // The product asks for the email confirmation here: the answer names the address the mail goes to.
+      expect([second.status, second.body]).toEqual([200, JSON.stringify({ sentTo: address })]);
     });
 
     it('a sign-up that starts a waiting account over ends the session of an earlier sign-up for the address that has not finished answering', async () => {
@@ -395,8 +396,9 @@ describe('the session store behind the real session machinery', () => {
       earlier.point.release();
       const first = await earlier.answer;
 
-      expect([first.status, first.body]).toEqual([200, '{}']);
-      expect([second.status, second.body]).toEqual([200, '{}']);
+      // Each is answered as a sign-up is where the product asks for the email confirmation.
+      expect([first.status, first.body]).toEqual([200, JSON.stringify({ sentTo: address })]);
+      expect([second.status, second.body]).toEqual([200, JSON.stringify({ sentTo: address })]);
       expect(await sessionIdsOf(address)).toEqual([second.sid]);
       expect(await whoIs(first.cookie)).toBeNull();
       expect(await whoIs(second.cookie)).toBe(address);
