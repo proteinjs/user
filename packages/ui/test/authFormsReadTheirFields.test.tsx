@@ -379,7 +379,7 @@ describe('password-reset form', () => {
   });
 });
 
-describe('signup form', () => {
+describe('the forms that make an account: Create account on the log-in page, and an invite’s form', () => {
   /** The product the graph's lookup answers for the sign-in pages; none unless a case registers one. */
   let product: Partial<AuthPageProduct> | undefined;
 
@@ -395,18 +395,33 @@ describe('signup form', () => {
         type === '@proteinjs/user-ui/AuthPageProduct' ? product : lookup(type)) as typeof repository.object);
   });
 
-  it('an autofill that fires no event reaches the server with the values', async () => {
+  /** The log-in page's Create account button, where it stands. */
+  function createAccountButton(): HTMLButtonElement | undefined {
+    return Array.from(container.querySelectorAll<HTMLButtonElement>('button')).find(
+      (button) => button.textContent === 'Create account'
+    );
+  }
+
+  async function createAccount() {
+    const button = createAccountButton();
+    expect(button).toBeDefined();
+    await act(async () => {
+      button!.click();
+    });
+  }
+
+  it('an autofill that fires no event reaches the sign-up door with the values, by Create account on the log-in page', async () => {
     mockServer();
-    await renderPage(signupPage.component, '/signup');
+    await renderPage(loginPage.component, '/login');
 
     fillSilently(field('Email'), EMAIL);
-    fillSilently(field('Password'), PASSWORD);
-    await submit();
+    fillSilently(await passwordField(), PASSWORD);
+    await createAccount();
 
     expect(posts).toEqual([{ path: routes.signup.path, body: { email: EMAIL, password: PASSWORD, website: '' } }]);
   });
 
-  it("the sign-up page sends its hidden field and the product's timing token with the sign-up, asks the product for a new token after a refusal, and sends neither with an invite", async () => {
+  it("Create account on the log-in page sends its hidden field and the product's timing token with the sign-up: the token is asked for as the step comes up and again after a refusal; an invite's form sends neither", async () => {
     let renewals = 0;
     product = {
       signupFormToken: () => ({
@@ -417,16 +432,20 @@ describe('signup form', () => {
       }),
     };
     mockServer();
-    await renderPage(signupPage.component, '/signup');
+    await renderPage(loginPage.component, '/login');
+    // Nothing is asked of the product while the first screen stands.
+    expect(renewals).toBe(0);
 
     fillSilently(field('Email'), EMAIL);
-    fillSilently(field('Password'), PASSWORD);
-    await submit(); // refused by the server
+    fillSilently(await passwordField(), PASSWORD);
+    expect(renewals).toBe(1);
+    await createAccount(); // refused by the server
+    expect(formError()).toBe('Signups are closed');
     // The hidden field as a bot fills it: the value it was given is what the server reads.
     const hidden = container.querySelector<HTMLInputElement>('form input[name="website"]');
     expect(hidden).not.toBeNull();
     fillSilently(hidden!, 'filled-by-a-bot');
-    await submit();
+    await createAccount();
 
     expect(posts).toEqual([
       {
@@ -458,15 +477,25 @@ describe('signup form', () => {
     ]);
   });
 
-  it('a blank submit never leaves the page: each empty field is marked', async () => {
+  it("Create account with a blank or short password sends nothing and marks the field in the sign-up's own words; Enter in a field still presses Log in", async () => {
     mockServer();
-    await renderPage(signupPage.component, '/signup');
+    await renderPage(loginPage.component, '/login');
 
-    await submit();
-
+    fillSilently(field('Email'), EMAIL);
+    const password = await passwordField();
+    await createAccount();
     expect(posts).toEqual([]);
-    expect(fieldError(field('Email'))).toBe('Enter your email');
     expect(fieldError(field('Password'))).toBe('Enter a password');
+
+    fillSilently(password, 'short');
+    await createAccount();
+    expect(posts).toEqual([]);
+    expect(fieldError(field('Password'))).toMatch(/\S/);
+    expect(fieldError(field('Password'))).not.toBe('Enter a password');
+
+    fillSilently(password, PASSWORD);
+    await submit();
+    expect(posts).toEqual([{ path: routes.login.path, body: { email: EMAIL, password: PASSWORD } }]);
   });
 });
 

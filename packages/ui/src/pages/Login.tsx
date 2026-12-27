@@ -13,7 +13,7 @@ import { LoginForm } from '../auth/LoginForm';
 import { PasskeyPrompt } from '../auth/PasskeyPrompt';
 import { SignInPageFacts } from '../auth/SignInPageFacts';
 import { SignInPasskeyStep, usePasskeyStep } from '../auth/SignInPasskeyStep';
-import { signInCompanyRows, useSignInTries } from '../auth/SignInProviderButtons';
+import { useSignInTries } from '../auth/SignInProviderButtons';
 import { useProviderReturn } from '../auth/SignInProviderReturn';
 import { AuthPageProducts } from '../auth/AuthPageProduct';
 import { AuthQuietLink } from '../auth/AuthQuietLink';
@@ -43,16 +43,12 @@ export type LoginLocationState = { message?: string; keptForLogIn?: string };
 /**
  * The log-in page's own words, each kept here and nowhere else. `title` is the page's title where a
  * person can only log in on it, the title of its step for one log-in, and the browser tab's title in
- * every state. `titleForBoth` is the page's title where a button on it can make an account. The last
- * line opens the sign-up page where sign-up is open: `signUpWithEmail` under the title for both,
- * `newHere` under the other.
+ * every state. `titleForBoth` is the page's title where a button on it can make an account.
  */
 export const LOGIN_WORDS = {
   title: 'Log in',
   titleForBoth: 'Log in or sign up',
   forgotPassword: 'Forgot password?',
-  newHere: 'New here? Create your account',
-  signUpWithEmail: 'Sign up with email',
 } as const;
 
 const WORDS = LOGIN_WORDS;
@@ -64,15 +60,14 @@ function arrivalLine(state: unknown, name: keyof LoginLocationState): string | u
 }
 
 /**
- * The line under "Forgot password?" that says how to get an account: the sign-up page where the page
- * says sign-up is open, at `signup`, the address the page hands it, which carries where the person was
- * going, in the words for a page whose buttons can make an account (`forBoth`) or for one where a
- * person can only log in; the product's own line (AuthPageProduct) where it is closed, as the product
- * wrote it; none when closed and no product registered one.
+ * The line under "Forgot password?" that says how to get an account where the page says sign-up is
+ * closed: the product's own line (AuthPageProduct), as the product wrote it; none when no product
+ * registered one. Where sign-up is open no line stands there: the page's own step for a password makes
+ * the account (`LoginForm`, `offersAccount`).
  */
-function newAccountLine(signup: string, forBoth: boolean): { words: string; href: string } | undefined {
+function newAccountLine(): { words: string; href: string } | undefined {
   if (SignInPageFacts.signupOpen()) {
-    return { words: forBoth ? WORDS.signUpWithEmail : WORDS.newHere, href: signup };
+    return undefined;
   }
   return AuthPageProducts.registered()?.signupClosedLine;
 }
@@ -114,11 +109,13 @@ interface LoginScreen {
  * one sentence, the last thing said on this page, and it goes when the person begins another try, by
  * the form's button or by a row (`useSignInTries`).
  *
- * THE TITLE AND THE LAST LINE FOLLOW ONE FACT, read once, as the page first renders: whether a button
- * on this page can make an account, which is where sign-up is open and a company's row stands
- * (`signInCompanyRows`). There the title is for logging in and signing up both, and the last line
- * opens the sign-up page by email. Everywhere else the title is for logging in alone. The browser
- * tab's title, and the title handed to the passkey prompt, are the same in every state.
+ * THE TITLE AND THE STEP'S SECOND BUTTON FOLLOW ONE FACT, read once, as the page first renders:
+ * whether sign-up is open, which is where a button on this page can make an account. There the title
+ * is for logging in and signing up both, and the first screen's step for a password offers Create
+ * account under Log in (`LoginForm`, `offersAccount`): one step for every address, with the server
+ * asked nothing to draw it. Everywhere else the title is for logging in alone, and the page's last
+ * line is the product's own. The browser tab's title, and the title handed to the passkey prompt, are
+ * the same in every state.
  *
  * A sign-in with a company comes back to this page, and the page finishes it (`useProviderReturn`):
  * until its door has answered the page draws its plain ground alone. A session that is open lands where
@@ -171,18 +168,18 @@ const LoginComponent: React.FC = () => {
       { replace: true, state: Object.keys(state).length > 0 ? state : null }
     );
   }, [carriedKept]);
-  // Whether a button on this page can make an account: sign-up is open and a company's row stands.
-  const [forBoth] = useState(() => SignInPageFacts.signupOpen() && signInCompanyRows().length > 0);
+  // Whether a button on this page can make an account: sign-up is open.
+  const [forBoth] = useState(() => SignInPageFacts.signupOpen());
   // Where a successful sign-in lands: the same-origin path the URL's fragment asked for, else home.
-  // The links below to forgot password and to the sign-up page carry it on (`ReturnTo.onto`): a
-  // person who goes there is still going where they were going. The product's own line, where
-  // sign-up is closed, is the product's, and carries nothing.
+  // The link below to forgot password carries it on (`ReturnTo.onto`): a person who goes there is
+  // still going where they were going. The product's own line, where sign-up is closed, is the
+  // product's, and carries nothing.
   const landing = ReturnTo.landing(location.hash);
   const forgotPassword = {
     words: WORDS.forgotPassword,
     href: ReturnTo.onto(`/${uiRoutes.auth.forgotPassword}`, location),
   };
-  const accountLine = newAccountLine(ReturnTo.onto(`/${uiRoutes.auth.signup}`, location), forBoth);
+  const accountLine = newAccountLine();
   // Back from a company's page: its sign-in is finished here, and lands where a log-in lands.
   const returning = useProviderReturn({ page: 'log-in', tries, destination: landing });
 
@@ -240,9 +237,10 @@ const LoginComponent: React.FC = () => {
         <>
           <AuthMessageLine message={tries.said} />
           {/* The landing, loaded anew under the session the log-in made (LoginForm). The form hosts the
-              slot of other ways to log in, above its fields, draws its Password field second, says
-              whether the page shows the line of what a sign-in with a company kept for one log-in,
-              and hands the rows what a try that is finished on this page needs of it. */}
+              slot of other ways to log in, above its fields, draws its Password field second, offers
+              an account on that step where sign-up is open, says whether the page shows the line of
+              what a sign-in with a company kept for one log-in, and hands the rows what a try that
+              is finished on this page needs of it. */}
           <LoginForm
             destination={landing}
             onSecondStep={passkey.open}
@@ -252,6 +250,7 @@ const LoginComponent: React.FC = () => {
             inPlace={returning.inPlace}
             aboveFields
             passwordSecond
+            offersAccount={forBoth}
           />
           <Box sx={{ display: 'flex', justifyContent: 'center', mt: 3 }}>
             <AuthQuietLink href={forgotPassword.href}>{forgotPassword.words}</AuthQuietLink>
