@@ -12,6 +12,7 @@ import {
   ProviderSignInEnding,
   SIGN_IN_PROVIDER_KEYS,
   SignInProviderKey,
+  SignupAnswer,
   UserSignup,
   VERIFY_EMAIL_KEPT,
   VerifyEmailAnswer,
@@ -185,8 +186,11 @@ export class AuthApi {
    * caller navigates straight into the app — no bounce through the login form. Invited users
    * pass the invite `token` and no email (the invite carries it). A sign-up without an invite also
    * carries what its form holds for the product's check (`SignupCheckFields`).
+   *
+   * Resolves with the door's answer (`SignupAnswer`): the address the mail went to where the door names
+   * one as text, and nothing else of the body.
    */
-  async signup(user: UserSignup, inviteToken?: string, checkFields?: SignupCheckFields): Promise<void> {
+  async signup(user: UserSignup, inviteToken?: string, checkFields?: SignupCheckFields): Promise<SignupAnswer> {
     const response = await this.send(routes.signup.path, {
       method: routes.signup.method,
       body: JSON.stringify({ ...user, token: inviteToken, ...checkFields }),
@@ -201,6 +205,7 @@ export class AuthApi {
     if (body.error) {
       throw new Error(body.error);
     }
+    return typeof body?.sentTo === 'string' && body.sentTo.length > 0 ? { sentTo: body.sentTo } : {};
   }
 
   /**

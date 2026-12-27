@@ -2508,6 +2508,51 @@ describe('Create account on the log-in page lands in the app by replacing the lo
       expect(locationSpy.hrefSets).toEqual([]);
     }
   });
+
+  it('where the sign-up door’s answer names the address its mail went to, the email confirmation’s page takes the log-in page’s place by replace, with that address in the move’s state and where the person was going carried on, and nothing is loaded anew', async () => {
+    const PLACE = '/somewhere/42?tab=notes';
+    const GOING = `#${ReturnTo.PARAM}=${encodeURIComponent(PLACE)}`;
+    for (const carried of ['', GOING]) {
+      await act(async () => root.unmount());
+      root = createRoot(container);
+      locationSpy.replace.mockClear();
+      (global as any).fetch = jest.fn(async () => ({
+        status: 200,
+        statusText: 'OK',
+        json: async () => ({ sentTo: 'ada@example.com' }),
+      }));
+      let arrived: { at: string; how: string; state: unknown } | undefined;
+      const ConfirmationProbe = () => {
+        const there = useLocation();
+        arrived = { at: `${there.pathname}${there.hash}`, how: useNavigationType(), state: there.state };
+        return null;
+      };
+      const address = `/${uiRoutes.auth.login}${carried}`;
+      window.history.replaceState({}, '', address);
+      const Login = loginPage.component;
+      await act(async () => {
+        root.render(
+          <MemoryRouter initialEntries={[address]}>
+            <Routes>
+              <Route path={`/${uiRoutes.auth.login}`} element={<Login urlParams={{}} />} />
+              <Route path={`/${uiRoutes.account.verifyEmail}`} element={<ConfirmationProbe />} />
+            </Routes>
+          </MemoryRouter>
+        );
+      });
+
+      fillSilently(field('Email'), EMAIL);
+      fillSilently(await passwordField(), PASSWORD);
+      await createAccount();
+
+      expect(arrived).toEqual({
+        at: `/${uiRoutes.account.verifyEmail}${carried}`,
+        how: 'REPLACE',
+        state: { sentTo: 'ada@example.com' },
+      });
+      expect([...locationSpy.replace.mock.calls, ...locationSpy.hrefSets]).toEqual([]);
+    }
+  });
 });
 
 describe('a signed-in person never sees the log-in or sign-up page', () => {
