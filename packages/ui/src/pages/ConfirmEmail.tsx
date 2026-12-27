@@ -156,8 +156,8 @@ class LinkInTheAddress {
  *
  * AN ARRIVAL THAT CARRIES AN ADDRESS (`ConfirmEmailLocationState`), with nobody signed in, is shown the
  * waiting screen for that address, whatever the page says of the session and whatever its address says
- * of a link: a sign-in with a company went on as a sign-up at that address, and a mail went to it. The
- * address the screen names is the one that sign-in's door answered, and nothing else.
+ * of a link: the log-in page's Create account, or a sign-in with a company that went on as a sign-up,
+ * answered that address. The address the screen names is the one that door answered, and nothing else.
  *
  * What the address says of a link is read once, as the page is first rendered at an address the router
  * holds (`ConfirmEmailComponent` mounts it anew for each): the page takes its marks off the address while
@@ -165,7 +165,7 @@ class LinkInTheAddress {
  *
  * EVERY ACT HERE THAT CHANGES WHO THE SESSION IS LOADS ITS DESTINATION ANEW (`window.location.replace`):
  * a confirmation loads where the person was going, or the root where no place is named; Log out loads
- * Log in and Use a different email loads Sign up, each carrying that place on. The page's fact that the
+ * Log in and so does Use a different email, each carrying that place on. The page's fact that the
  * session waits is written once, at load; a move inside the page would keep it, and the container would
  * send a visitor straight back here.
  */

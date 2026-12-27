@@ -42,6 +42,7 @@ import { SourceRepository } from '@proteinjs/reflection';
 import { tables } from '@proteinjs/user';
 import { RequestDigests } from '@proteinjs/util-node';
 import { signup } from '../src/routes/signup';
+import { productAsksForConfirmation } from './emailConfirmationHarness';
 import { createPassportRequest } from './passportSessionHarness';
 import { sha256Hex } from './sha256Hex';
 import { UserServerTestEnvironment } from './UserServerTestEnvironment';
@@ -169,7 +170,7 @@ describe('signup route — the guard seam on the no-invite road', () => {
     expect(sendEmail).not.toHaveBeenCalled();
   });
 
-  it('a guard answering drop: the body is exactly the success shape, no account, no session', async () => {
+  it('a guard answering drop: the body is exactly the success shape, no account, no session; where the product asks for the email confirmation, that shape names the address in lower case', async () => {
     setGuard([guardAnswering({ verdict: 'drop' })]);
 
     const outcome = await invokeSignup({
@@ -185,6 +186,23 @@ describe('signup route — the guard seam on the no-invite road', () => {
     expect(await getUserRow('dropped@test.local')).toBeUndefined();
     expect(await userRowCount()).toBe(0);
     expect(sendEmail).not.toHaveBeenCalled();
+
+    productAsksForConfirmation(true);
+    try {
+      const asked = await invokeSignup({
+        name: 'Bot',
+        email: 'Dropped.Too@Test.local',
+        password: 'pw-dropped-2',
+        website: 'https://filled.by.a.bot',
+      });
+
+      expect(asked.body).toEqual({ sentTo: 'dropped.too@test.local' });
+      expect(asked.loggedInAs).toBeUndefined();
+      expect(await userRowCount()).toBe(0);
+      expect(sendEmail).not.toHaveBeenCalled();
+    } finally {
+      productAsksForConfirmation(false);
+    }
   });
 
   it('a guard answering allow lets the signup through as if none were registered', async () => {

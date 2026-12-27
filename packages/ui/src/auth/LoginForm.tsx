@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Box, Typography } from '@mui/material';
-import { getPasskeysService, PasskeyAddStep, PasskeyCeremonies } from '@proteinjs/user';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { getPasskeysService, PasskeyAddStep, PasskeyCeremonies, SignupAnswer, uiRoutes } from '@proteinjs/user';
 import { AuthTextField } from './AuthTextField';
 import { AuthButton } from './AuthButton';
 import { AuthFormError } from './AuthFormError';
@@ -11,6 +12,8 @@ import { AuthFieldErrors, AuthValidation } from './AuthValidation';
 import { SignInPageFacts } from './SignInPageFacts';
 import { COLUMN_STEP, SignInProviderButtons, SignInTries } from './SignInProviderButtons';
 import type { InPlaceHost } from './SignInProviderReturn';
+import { ReturnTo } from './ReturnTo';
+import type { ConfirmEmailLocationState } from '../pages/ConfirmEmail';
 
 type LoginField = 'email' | 'password';
 
@@ -102,9 +105,10 @@ const WORDS = LOGIN_FORM_WORDS;
  * is the same for every address, and the form asks nothing of the server to draw it. Create account
  * sends the two fields to the sign-up door as they stand at the press (`AuthApi.signup`), with the
  * hidden field and the product's timing token (`AuthPageProduct.signupFormToken`): the token is asked
- * for as the step comes up, and again after a refused sign-up. On the door's empty answer the
- * destination is loaded anew, replacing the page, as after a log-in; a refusal's sentence stands in
- * the form's own line. Enter in a field still presses Log in. With none said no such button stands.
+ * for as the step comes up, and again after a refused sign-up. Where the door's answer names the
+ * address its mail went to, the email confirmation's page takes this page's place with that address,
+ * the same screen for every address; on its empty answer the destination is loaded anew,
+ * replacing the page, as after a log-in. A refusal's sentence stands in the form's own line. Enter in a field still presses Log in. With none said no such button stands.
  */
 export function LoginForm({
   destination,
@@ -137,6 +141,10 @@ export function LoginForm({
   /** Whether the Password field is drawn: from the first paint, or from the first press where it comes second. */
   const [passwordUp, setPasswordUp] = useState(!passwordSecond);
   const formRef = useRef<HTMLFormElement>(null);
+  // The router's address of the page that draws the form, and its move: where the door's answer names
+  // an address, the confirmation's page takes the page's place, carrying where the person was going.
+  const location = useLocation();
+  const navigate = useNavigate();
   /** Whether Create account stands: on a form that offers an account, once its Password field is up. */
   const accountShown = !!offersAccount && passwordUp;
   // The product's timing token for the making of an account, where the form offers one.
@@ -234,9 +242,10 @@ export function LoginForm({
     setError(undefined);
     tries?.begin();
     setOut('createAccount');
+    let answer: SignupAnswer;
     try {
       const formToken = timingToken && (await timingToken.forSubmit());
-      await new AuthApi().signup({ email: email.trim(), password }, undefined, {
+      answer = await new AuthApi().signup({ email: email.trim(), password }, undefined, {
         website,
         ...(formToken !== undefined && { formToken }),
       });
@@ -248,8 +257,18 @@ export function LoginForm({
       return;
     }
 
+    if (answer.sentTo) {
+      // The door names the address its mail went to: the email confirmation's page takes this page's
+      // place, replacing its history entry, with that address in the move's state and where the person
+      // was going carried on, as a sign-in with a company that went on as a sign-up does. A move inside
+      // the page: nothing is loaded anew.
+      const carried: ConfirmEmailLocationState = { sentTo: answer.sentTo };
+      navigate(ReturnTo.onto(`/${uiRoutes.account.verifyEmail}`, location), { replace: true, state: carried });
+      return;
+    }
+
     // Loaded anew, replacing this page, as after a log-in: the load renders under the session the
-    // sign-up made, where it made one.
+    // sign-up made.
     window.location.replace(destination);
   };
 

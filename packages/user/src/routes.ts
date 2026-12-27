@@ -117,6 +117,15 @@ export type VerifyEmailAnswer =
   | { state: Exclude<VerifyEmailState, 'confirmed'> };
 
 /**
+ * The answer of `routes.signup` to a sign-up it carried out, in the one shape the route writes and the page reads.
+ * Without an invite, where the product asks for the email confirmation, `sentTo` is the address the mail goes to,
+ * in lower case, and the page shows the waiting screen for it; with an invite, or where the product does not ask,
+ * the answer is empty and the page loads where the person was going. A sign-up that is refused is answered
+ * `{ error }` instead.
+ */
+export type SignupAnswer = { sentTo?: string };
+
+/**
  * The one member, beside the token, a request to `routes.verifyEmail` may carry in its query. A
  * request that carries it and no token asks the route to answer for the link it keeps for that
  * browser: a link that was opened where a log-in came first, kept for the one log-in that follows.

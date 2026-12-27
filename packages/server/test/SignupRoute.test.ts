@@ -677,7 +677,8 @@ describe('signup route — auto-login after signup', () => {
     it('a sign-up without an invite ends signed in and waiting: a call for signed-in people is refused, and the one mail is the confirmation mail', async () => {
       const outcome = await invokeSignup({ email: 'Waits@Test.local', password: 'pw-waits-1' });
 
-      expect(outcome.body).toEqual({});
+      // Answered with the address the mail went to, in lower case: the page shows the waiting screen for it.
+      expect(outcome.body).toEqual({ sentTo: 'waits@test.local' });
       expect(outcome.loggedInAs).toBe('waits@test.local');
       expect(outcome.sessionEvents).toEqual(['regenerate', 'login', 'save']);
       // The account is written as asked to confirm, as it is made.
@@ -731,7 +732,7 @@ describe('signup route — auto-login after signup', () => {
 
       const again = await invokeSignup({ email: 'Start.Over@Test.local', password: 'pw-second-2' });
 
-      expect(again.body).toEqual({});
+      expect(again.body).toEqual({ sentTo: 'start.over@test.local' });
       expect(again.loggedInAs).toBe('start.over@test.local');
       expect(again.sessionEvents).toEqual(['regenerate', 'login', 'save']);
       expect(await userRowCount('start.over@test.local')).toBe(1);
@@ -804,7 +805,7 @@ describe('signup route — auto-login after signup', () => {
       }
 
       // Two at the same instant end as two in a row: the second starts the waiting account over.
-      expect(loser.body).toEqual({});
+      expect(loser.body).toEqual({ sentTo: 'raced@test.local' });
       expect(loser.loggedInAs).toBe('raced@test.local');
       expect(await userRowCount('raced@test.local')).toBe(1);
       expect(await authenticate('raced@test.local', 'pw-loser-2')).toBe(true);
@@ -817,8 +818,8 @@ describe('signup route — auto-login after signup', () => {
     it('a second sign-up for one address that lands while the first is still at work ends as two in a row: the second is signed in, the password is the second one, and the first ends signed out', async () => {
       const endsAsTwoInARow = async (address: string, first: RouteOutcome, second: RouteOutcome) => {
         // Each is answered as a sign-up is. The second started the account over, so the account is its own.
-        expect(first.body).toEqual({});
-        expect(second.body).toEqual({});
+        expect(first.body).toEqual({ sentTo: address });
+        expect(second.body).toEqual({ sentTo: address });
         expect(second.loggedInAs).toBe(address);
         expect(await userRowCount(address)).toBe(1);
         expect(await authenticate(address, 'pw-second-2')).toBe(true);
@@ -928,7 +929,7 @@ describe('signup route — auto-login after signup', () => {
         goOnStoring();
         const outcome = await second;
 
-        expect(outcome.body).toEqual({});
+        expect(outcome.body).toEqual({ sentTo: 'confirmed.meanwhile@test.local' });
         expect(outcome.loggedInAs).toBeUndefined();
         expect(outcome.sessionEvents).toEqual([]);
         const confirmed = await getUserRow('confirmed.meanwhile@test.local');
@@ -966,7 +967,7 @@ describe('signup route — auto-login after signup', () => {
 
       const outcome = await invokeSignup({ email: 'Made.Before@Test.local', password: 'pw-other-3' });
 
-      expect(outcome.body).toEqual({});
+      expect(outcome.body).toEqual({ sentTo: 'made.before@test.local' });
       expect(outcome.loggedInAs).toBeUndefined();
       expect(outcome.sessionEvents).toEqual([]);
       expect(await getUserRow('made.before@test.local')).toEqual(madeBefore);
@@ -980,7 +981,8 @@ describe('signup route — auto-login after signup', () => {
 
       const confirmed = await invokeSignup({ email: 'confirmed@test.local', password: 'pw-other-1' });
 
-      expect(confirmed.body).toEqual({});
+      // Answered as a new address is: the address the mail went to.
+      expect(confirmed.body).toEqual({ sentTo: 'confirmed@test.local' });
       expect(confirmed.loggedInAs).toBeUndefined();
       expect(confirmed.sessionEvents).toEqual([]);
       expect((await getUserRow('confirmed@test.local'))!.password).toBe('test');
@@ -1000,7 +1002,7 @@ describe('signup route — auto-login after signup', () => {
 
       const deactivated = await invokeSignup({ email: 'deactivated@test.local', password: 'pw-other-2' });
 
-      expect(deactivated.body).toEqual({});
+      expect(deactivated.body).toEqual({ sentTo: 'deactivated@test.local' });
       expect(deactivated.loggedInAs).toBeUndefined();
       expect((await getUserRow('deactivated@test.local'))!.password).toBe('test');
       expect(sendEmail.mock.lastCall![0].text).toBe('exists');
@@ -1031,7 +1033,7 @@ describe('signup route — auto-login after signup', () => {
 
         const outcome = await invokeSignup({ email: 'Built-In.Waiting@test.local', password: 'pw-other-4' });
 
-        expect(outcome.body).toEqual({});
+        expect(outcome.body).toEqual({ sentTo: 'built-in.waiting@test.local' });
         expect(outcome.loggedInAs).toBeUndefined();
         expect(outcome.sessionEvents).toEqual([]);
         expect(await getUserRow('built-in.waiting@test.local')).toEqual(row);
@@ -1055,6 +1057,8 @@ describe('signup route — auto-login after signup', () => {
         token: NEVER_WAITS_INVITE_TOKEN,
       });
 
+      // The invite road keeps its empty answer: the page loads where the person was going.
+      expect(outcome.body).toEqual({});
       expect(outcome.loggedInAs).toBe('invited.never.waits@test.local');
       expect((await getUserRow('invited.never.waits@test.local'))!.emailVerified).toBe(true);
       expect((await getUserRow('invited.never.waits@test.local'))!.emailConfirmationAsked).not.toBe(true);

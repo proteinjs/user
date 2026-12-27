@@ -2,10 +2,11 @@ import { Route } from '@proteinjs/server-api';
 import { Logger } from '@proteinjs/logger';
 import { emailRegex } from '@proteinjs/util';
 import { RequestDigests } from '@proteinjs/util-node';
-import { NOT_AN_EMAIL_ADDRESS_SENTENCE, UserAuth, UserSignup, routes } from '@proteinjs/user';
+import { NOT_AN_EMAIL_ADDRESS_SENTENCE, SignupAnswer, UserAuth, UserSignup, routes } from '@proteinjs/user';
 import { BlankCredentials } from '../authentication/BlankCredentials';
 import { JsonBody } from '../authentication/JsonBody';
 import { PasswordSession } from '../authentication/PasswordSession';
+import { EmailConfirmation } from '../services/EmailConfirmation';
 import { Signup } from '../services/Signup';
 import { SignupAdmission } from '../services/SignupAdmission';
 import { PasswordRules } from '../authentication/PasswordRules';
@@ -33,12 +34,14 @@ type SignupSubmission = Partial<UserSignup> & {
  * because session establishment is a request-level concern services never see; the domain flow
  * (invite validation, account creation, notification emails) stays owned by `Signup.createUser`.
  *
- * Body: `SignupSubmission`. Response mirrors the login route's contract: 200 with `{}` on
- * success, `{ error }` with user-readable copy otherwise.
+ * Body: `SignupSubmission`. Response: 200 with the sign-up's answer (`SignupAnswer`) on success,
+ * `{ error }` with user-readable copy otherwise. Without an invite, where the product asks for the
+ * email confirmation, the answer names the address the mail went to, and the page shows the waiting
+ * screen for it; with an invite, or where the product does not ask, it is `{}`.
  *
  * When the email is already registered the response is byte-identical to success but NO session
  * is minted — auto-login must never hand out a session for an account the caller didn't just
- * create; the caller falls through to the login screen exactly as before. Existence is reported
+ * create. Existence is reported
  * to the mailbox owner by email, never to the caller. Where the product asks for the email
  * confirmation, an address held by an account that still waits is no such case: the sign-up starts
  * that account over (`Signup.createAccount`) and its session is made as for a new account.
@@ -138,7 +141,7 @@ export const signup: Route = {
       }
       if (admission.admission !== 'admitted') {
         // A drop answers exactly as success: the caller learns nothing it can iterate against.
-        response.send(admission.admission === 'refused' ? { error: admission.sentence } : {});
+        response.send(admission.admission === 'refused' ? { error: admission.sentence } : success(email));
         return;
       }
     }
@@ -161,9 +164,17 @@ export const signup: Route = {
       }
     }
 
-    response.send({});
+    response.send(body.token ? {} : success(result.email));
   },
 };
+
+/**
+ * The answer of a sign-up without an invite that was carried out, or dropped as success is (`SignupAnswer`): where
+ * the product asks for the email confirmation, the address the mail goes to, in lower case, so the page shows the
+ * waiting screen for that address; where it does not ask, `{}`.
+ */
+const success = (email: string): SignupAnswer =>
+  new EmailConfirmation().isRequired() ? { sentTo: email.toLowerCase() } : {};
 
 /** The one sentence a sign-up reads when it could not be carried out and the reason is not a person's to mend. */
 const SIGN_UP_FAILED = 'Sign up failed.';
