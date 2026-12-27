@@ -1,0 +1,25 @@
+{
+  "branch": "feat/log-in-or-sign-up-one-page-two-buttons",
+  "packages": [
+    "ui"
+  ],
+  "suites": [
+    "packages/ui/test/authFormsReadTheirFields.test.tsx",
+    "packages/ui/test/authPages.test.tsx",
+    "packages/ui/test/authRedirectReplacesTheAuthPage.test.tsx",
+    "packages/ui/test/forgotPasswordAnswer.test.tsx",
+    "packages/ui/test/loginHonoursReturnTo.test.tsx",
+    "packages/ui/test/loginMessageSeat.test.tsx",
+    "packages/ui/test/passwordResetAutofill.test.tsx",
+    "packages/ui/test/signupAutofill.test.tsx"
+  ],
+  "removes": [],
+  "section": {
+    "heading": "## Sign-in — one page logs a person in or makes an account",
+    "text": "- **Log in or create an account on one page.** Where sign-up is open, the password step of the log-in page offers a second button, Create account, under Log in, and the separate sign-up page now opens only from an invite's link.",
+    "smoke": [
+      "- NOT RUN: Signed out, with sign-up open, open Log in, type an email and press Continue: Password, Log in, the terms sentence and Create account stand, and nothing stands under Forgot password?."
+    ]
+  },
+  "notes": "WHAT CHANGES, in the page package alone. The log-in form (LoginForm) takes offersAccount, said by the log-in page's first screen where the page says sign-up is open: once Password is up, a second, outlined button Create account stands under Log in, with the product's agreement sentence above it. The step is the same for every address and the form asks the server nothing to draw it. Create account holds the two fields to the sign-up's own checks and sends them to the sign-up door with the two extra fields the old sign-up form sent, the product's member for the second asked for as the step comes up and again after a refusal; the door's empty answer loads the landing anew, replacing the page, as the old sign-up form did. Enter still presses Log in. The log-in page's line to the sign-up page leaves (both of its wordings), and its title is for logging in and signing up wherever sign-up is open. The sign-up page is an invite's page alone: every other visit is replaced by the log-in page with its query and fragment carried whole. The confirmation's Use a different email loads the log-in page. The product's hand-in loses signupClosedSentence, which nothing reads any more. No door, no request shape and nothing of the common package or the server changes. CASES: no suite file added; cases changed in authPages, authFormsReadTheirFields, authRedirectReplacesTheAuthPage and signupAutofill; the cases of the sign-up page without an invite retired with their subject. Each new or changed case was red at the line this branch stands over, and ten bites after green each turned a case red and were put back to the same bytes. SUITES: the 8 the house's walker reaches from the change. NEEDS FIRST: fix/log-in-button-marks-left-of-their-words-in-the-middle, which it stands over. HELD: nothing published. THE LOOK is owed: a local copy for the founder's look."
+}
