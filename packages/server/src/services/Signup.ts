@@ -152,6 +152,9 @@ type NewAccount = {
  * password, `stored`, the password as the row holds it once this write made or replaced it; for one
  * that starts with a company, `account`, the row as this write left it.
  */
+/** One mail of a making, unsent: sent by whoever holds it, when it says. */
+type Mail = () => Promise<void>;
+
 type AccountWrite<Written = { stored: string } | { account: User }> =
   | { outcome: 'exists' }
   | ({ outcome: 'created' | 'startedOver' } & Written);
@@ -214,6 +217,52 @@ export class Signup implements SignupService {
     user: UserSignup | ProviderSignup,
     token?: string
   ): Promise<CreateUserResult | ProviderCreateUserResult> {
+    const mails: Mail[] = [];
+    const made = await this.make(user, token, mails);
+    for (const mail of mails) {
+      await mail();
+    }
+    return made;
+  }
+
+  /**
+   * `createUser` for the sign-up door, which answers before the making's mail goes: the same making, and its one
+   * mail handed back unsent (`mail`), for the door to send once it has answered. Every road of a sign-up sends
+   * its mail that way, the mail of an address in use as much as the confirmation's or the welcome. A mail that
+   * cannot be sent then fails nothing the person meets: `mail` rejects, and the door says so in its log alone.
+   */
+  async createUserMailingAfterTheAnswer(
+    user: UserSignup,
+    token?: string
+  ): Promise<CreateUserResult & { mail: () => Promise<void> }> {
+    const mails: Mail[] = [];
+    const made = await this.make(user, token, mails);
+    return {
+      ...made,
+      mail: async () => {
+        for (const mail of mails) {
+          await mail();
+        }
+      },
+    };
+  }
+
+  /**
+   * The making itself, for `createUser` and the sign-up door alike: the account written, and the one mail of
+   * the road it went down put into `mails`, unsent, for the caller to send when it says.
+   */
+  private async make(user: UserSignup, token: string | undefined, mails: Mail[]): Promise<CreateUserResult>;
+  private async make(user: ProviderSignup, token: string | undefined, mails: Mail[]): Promise<ProviderCreateUserResult>;
+  private async make(
+    user: UserSignup | ProviderSignup,
+    token: string | undefined,
+    mails: Mail[]
+  ): Promise<CreateUserResult | ProviderCreateUserResult>;
+  private async make(
+    user: UserSignup | ProviderSignup,
+    token: string | undefined,
+    mails: Mail[]
+  ): Promise<CreateUserResult | ProviderCreateUserResult> {
     const logger = new Logger({ name: 'Signup.createUser' });
     const db = getDbAsSystem();
 
@@ -253,14 +302,17 @@ export class Signup implements SignupService {
         message: `User with this email already exists`,
         obj: { account: new RequestDigests().account(email) },
       });
-      if (config.getExistingUserEmailContent) {
-        const { text, html } = config.getExistingUserEmailContent();
-        await emailSender.sendEmail({
-          to: email,
-          subject: config.existingUserSubject || config.options?.subject || 'Account already exists',
-          text,
-          html,
-          ...config.options,
+      const content = config.getExistingUserEmailContent;
+      if (content) {
+        mails.push(async () => {
+          const { text, html } = content();
+          await emailSender.sendEmail({
+            to: email,
+            subject: config.existingUserSubject || config.options?.subject || 'Account already exists',
+            text,
+            html,
+            ...config.options,
+          });
         });
       }
       return { outcome: 'exists', email };
@@ -271,28 +323,32 @@ export class Signup implements SignupService {
       // when the address is confirmed: routes/verifyEmail). Nothing is sent while a started-over
       // account's last link is inside the gap between mails: the one in the mailbox stands. A mail
       // that cannot be sent does not fail the sign-up: the account exists, and its screen re-sends.
-      await this.mailVerificationLink(await db.get(tables.User, { email }));
+      mails.push(async () => {
+        await this.mailVerificationLink(await db.get(tables.User, { email }));
+      });
     } else {
       // An address made confirmed was proved already, by the invite mail or by a company; a plain
       // sign-up's welcome carries the link that confirms it (the account works meanwhile — nothing
       // waits on the tap). A welcome that cannot be sent does not fail the sign-up: the account
       // exists, and its person is signed in.
-      const verification = account.emailVerified ? undefined : await this.mintEmailVerification(email);
-      try {
-        await this.emailWelcome(emailSender, email, config, verification && { verifyEmailLink: verification.link });
-      } catch (error: any) {
-        const digests = new RequestDigests();
-        logger.error({
-          message: `Failed to send the welcome mail`,
-          obj: { account: digests.account(email) },
-          error: digests.redactError(error),
-        });
-        // The link never reached the account: withdraw the token, so the account page's re-send
-        // is not held by the gap between mails.
-        if (verification) {
-          await new EmailVerificationToken().revoke(verification.user, verification.token);
+      mails.push(async () => {
+        const verification = account.emailVerified ? undefined : await this.mintEmailVerification(email);
+        try {
+          await this.emailWelcome(emailSender, email, config, verification && { verifyEmailLink: verification.link });
+        } catch (error: any) {
+          const digests = new RequestDigests();
+          logger.error({
+            message: `Failed to send the welcome mail`,
+            obj: { account: digests.account(email) },
+            error: digests.redactError(error),
+          });
+          // The link never reached the account: withdraw the token, so the account page's re-send
+          // is not held by the gap between mails.
+          if (verification) {
+            await new EmailVerificationToken().revoke(verification.user, verification.token);
+          }
         }
-      }
+      });
     }
 
     logger.info({
@@ -613,7 +669,13 @@ export class Signup implements SignupService {
 
     const addresses = new AccountAddresses();
     if (await addresses.held(email)) {
-      return await this.heldAddressAnswer(email, account);
+      const answer = await this.heldAddressAnswer(email, account);
+      if (answer.outcome === 'exists' && 'password' in account) {
+        // The password a person typed is hashed once here too, as it is where an account is made, and
+        // the hash is set aside.
+        await new PasswordHasher().hash(account.password);
+      }
+      return answer;
     }
 
     // Only a password is hashed: an account that starts with a company holds none.
