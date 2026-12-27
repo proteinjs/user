@@ -1,0 +1,11 @@
+{
+  "branch": "feat/create-account-one-answer-same-answer-c",
+  "packages": [
+    "server"
+  ],
+  "suites": [
+    "packages/server/test/DbSessionStore.integration.test.ts"
+  ],
+  "removes": [],
+  "notes": "TWO CASES BROUGHT TRUE, over feat/create-account-one-answer-same-answer-b. Two cases of the session store's suite, in the group where the product asks for the email confirmation, still expected a sign-up's empty answer; since feat/create-account-one-answer-same-answer the door answers there with the address the mail goes to. Each now expects that answer; their readings of the sessions are unchanged. No source changes. Nothing a person meets changes, so no section."
+}
