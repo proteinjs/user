@@ -30,6 +30,9 @@ const WORDS: { or: string; company: Record<SignInProviderKey, string>; passkey: 
  */
 const COMPANY_COLORS: AuthButtonColors = { ground: '#FFFFFF', ink: '#1F1F1F' };
 
+/** The one step of the column, in px: the room between two rows; the rooms around the divider are two steps. */
+export const COLUMN_STEP = 12;
+
 /** The passkey row's name, as a suite or a script finds the row and as the page's tries name it. A company's row is named by its key. */
 const PASSKEY = 'passkey';
 
@@ -311,10 +314,11 @@ export function signInCompanyRows(): { key: SignInProviderKey; mark: ComponentTy
  * device's own sheet, and a face, a finger or the device's own lock answers it. Under it a row for
  * each company a person can sign in with here (`SignInProviderRow`), in the library's order.
  *
- * WHERE IT STANDS is the page's to say. With nothing said it stands under a form's button: 22px
+ * WHERE IT STANDS is the page's to say. With nothing said it stands under a form's button: 24px
  * under the button, the divider first and the rows under it. Where the page says the rows stand
  * above the form's fields (`aboveFields`), the slot keeps no room above itself and the divider
- * stands under the rows, 22px from the last row and 22px above the first field.
+ * stands under the rows, 24px from the last row and 24px above the first field. The column's rows
+ * stand 12px apart, and every room around the divider is two of those steps.
  *
  * WHAT A COMPANY'S ROW STANDS ON, read once, while the part first renders (`signInCompanyRows`): the
  * page's fact names the company and the product handed its mark for that company's button. The row
@@ -456,10 +460,18 @@ export const SignInProviderButtons: React.FC<{
   const sizes = companies.map(({ markSize }) => markSize).filter((size): size is number => Number.isFinite(size));
   const marksRoom = sizes.length > 0 ? Math.max(...sizes) : undefined;
 
-  // The divider: one word between two thin lines, with 22px under it. Where it stands under the rows
-  // it keeps 22px above itself too.
+  // The divider: one word between two thin lines, with two of the column's steps under it. Where it
+  // stands under the rows it keeps two steps above itself too.
   const divider = (
-    <Box sx={{ display: 'flex', alignItems: 'center', gap: '12px', mt: aboveFields ? '22px' : 0, mb: '22px' }}>
+    <Box
+      sx={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: `${COLUMN_STEP}px`,
+        mt: aboveFields ? `${2 * COLUMN_STEP}px` : 0,
+        mb: `${2 * COLUMN_STEP}px`,
+      }}
+    >
       <Box sx={{ flex: 1, height: '1px', backgroundColor: 'divider' }} />
       <Typography component='span' sx={{ fontSize: '0.8125rem', lineHeight: '18px', color: 'text.secondary' }}>
         {WORDS.or}
@@ -469,10 +481,10 @@ export const SignInProviderButtons: React.FC<{
   );
 
   return (
-    <Box data-signin-slot='' sx={{ mt: aboveFields ? 0 : '22px' }}>
+    <Box data-signin-slot='' sx={{ mt: aboveFields ? 0 : `${2 * COLUMN_STEP}px` }}>
       {!aboveFields && divider}
-      {/* The column of rows, 12px apart: the passkey's row, and under it each company's row in the library's order. */}
-      <Box ref={column} sx={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+      {/* The column of rows, one step apart: the passkey's row, and under it each company's row in the library's order. */}
+      <Box ref={column} sx={{ display: 'flex', flexDirection: 'column', gap: `${COLUMN_STEP}px` }}>
         {passkeyStands && (
           <Box data-signin-way={PASSKEY}>
             <AuthButton
