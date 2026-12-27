@@ -16,18 +16,20 @@ export interface AuthButtonProps {
   onClick?: () => void;
   /**
    * The outlined form of the same pill, for another way to do what a page's filled button does: the
-   * theme's paper ground, the reading ink and a 1px stroke.
+   * theme's paper ground, the reading ink, a hairline stroke in the theme's divider, and words set a
+   * little tighter than a filled button's. Every outlined pill of a page wears the one stroke, so the
+   * ways to sign in read as one family.
    */
   outlined?: boolean;
   /**
    * A ground and an ink of the outlined pill's own on a light page: for a button that wears another
-   * company's colors there, with the light page's stroke, its ground standing as it was handed in
-   * every state the pill has. On a dark page the pill wears none of them: it is the outlined form in
-   * the theme's colors, the same as a pill with no colors of its own.
+   * company's colors there, with the same stroke as every outlined pill, its ground standing as it
+   * was handed in every state the pill has. On a dark page the pill wears none of them: it is the
+   * outlined form in the theme's colors, the same as a pill with no colors of its own.
    */
   ownColors?: AuthButtonColors;
   /**
-   * A mark drawn directly before the words: 17px tall in the button's own ink, in a seat 24px wide and
+   * A mark drawn directly before the words: 18px tall in the button's own ink, in a seat 24px wide and
    * 24px tall, with one room between the seat and the first letter (`marksRoom`). The seat and the
    * words are one group, and the group stands in the middle of the button: the marks of a column of
    * buttons need not stand on one line, since each stands beside its own words. Every button lays its
@@ -42,11 +44,11 @@ export interface AuthButtonProps {
    */
   mark?: ComponentType;
   /**
-   * The size, in px, of the largest mark of the button's column, where a mark draws at a size of
-   * its own that is larger than the seat: at most the button's least height. The words then stand
-   * clear of that mark, and a column hands every one of its buttons the same size, so the room
-   * between a seat and its words is one in every row. With none handed, or one that fits the seat,
-   * the words stand 10px after the seat.
+   * The width, in px, of the widest mark of the button's column, where a mark draws wider than the
+   * seat: at most the button's least height. The words then stand clear of that mark, and a column
+   * hands every one of its buttons the same width, so the room between a seat and its words is one in
+   * every row. With none handed, or one that fits the seat, the words stand 6px after the seat, so a
+   * mark and its words read as one.
    */
   marksRoom?: number;
 }
@@ -62,7 +64,11 @@ const HEIGHT = 48;
 /** The seat of a mark: its width and its height, in px. */
 const MARK_SEAT = 24;
 /** The least room between the seat of a mark and the words, in px. */
-const ROOM_AFTER_THE_SEAT = 10;
+const ROOM_AFTER_THE_SEAT = 6;
+/** The size a mark drawn as type stands at in its seat, in px: the optical size of the companies' marks beside it. */
+const MARK_TYPE = 18;
+/** The outlined form's words, set a little tighter than a filled button's: the title's own tracking. */
+const OUTLINED_TRACKING = '-0.01em';
 /**
  * The least room between a mark's seat with its words and each end of the button, in px. At its
  * nearest the seat's middle then stands 24px from the button's end, which is the middle of the
@@ -75,9 +81,9 @@ const WORDS_LINE = 24;
 const OUTLINED_STROKE = 1;
 
 /**
- * The room between the seat of a mark and the words, in px, in a column whose largest mark is
- * `marksRoom` wide. A mark is centered on its seat, so one larger than the seat stands past the
- * seat's edge by half of what it is larger by: the words stand clear of it there, or 10px after the
+ * The room between the seat of a mark and the words, in px, in a column whose widest mark is
+ * `marksRoom` wide. A mark is centered on its seat, so one wider than the seat stands past the
+ * seat's edge by half of what it is wider by: the words stand clear of it there, or 6px after the
  * seat where that is further. A size is taken up to the button's least height, and none is the
  * seat's own.
  */
@@ -85,13 +91,6 @@ function roomAfterTheSeat(marksRoom?: number): number {
   const largest = typeof marksRoom === 'number' && marksRoom > MARK_SEAT ? Math.min(marksRoom, HEIGHT) : MARK_SEAT;
   return Math.max(ROOM_AFTER_THE_SEAT, (largest - MARK_SEAT) / 2);
 }
-
-/**
- * The stroke of the outlined form on a light page: the one stroke a row of sign-in buttons shares
- * there, so that every row of a form's column wears the same one. On a dark page the outlined form
- * wears the theme's divider, every pill of it.
- */
-const OUTLINED_STROKE_ON_A_LIGHT_PAGE = '#747775';
 
 /**
  * The outlined form's face. The pill's ground and stroke are its own: a hover leaves both where they
@@ -103,7 +102,7 @@ const OUTLINED_STROKE_ON_A_LIGHT_PAGE = '#747775';
  * outside the pill. The words never reach that edge: they keep their least room from each end.
  *
  * In colors of its own (`ownColors`) the pill reads nothing of the theme's palette on a light page:
- * its ground, its ink and the light page's stroke stand there, and while it waits its words keep its
+ * its ground, its ink and the one stroke stand there, and while it waits its words keep its
  * own ink, fainter, where the theme's waiting ink could not be read on its ground. It paints nothing
  * on its ground there in any state, under a pointer too: a mark that brings a ground of that color
  * then stands on one ground always, and a later line that paints there would show that mark's ground
@@ -114,24 +113,27 @@ const OUTLINED_STROKE_ON_A_LIGHT_PAGE = '#747775';
  * the paper with no ground of its own.
  */
 function outlinedFace(theme: Theme, own?: AuthButtonColors) {
+  // The one stroke of every outlined pill, light page and dark: a hairline in the theme's divider.
+  const stroke = theme.palette.divider;
   if (own && theme.palette.mode !== 'dark') {
     return {
       color: own.ink,
       backgroundColor: own.ground,
-      borderColor: OUTLINED_STROKE_ON_A_LIGHT_PAGE,
+      borderColor: stroke,
       overflow: 'hidden',
-      '&:hover': { backgroundColor: own.ground, borderColor: OUTLINED_STROKE_ON_A_LIGHT_PAGE },
+      letterSpacing: OUTLINED_TRACKING,
+      '&:hover': { backgroundColor: own.ground, borderColor: stroke },
       '&.Mui-disabled': {
         color: alpha(own.ink, theme.palette.action.disabledOpacity),
-        borderColor: OUTLINED_STROKE_ON_A_LIGHT_PAGE,
+        borderColor: stroke,
       },
     };
   }
 
-  const stroke = theme.palette.mode === 'dark' ? theme.palette.divider : OUTLINED_STROKE_ON_A_LIGHT_PAGE;
   const ground = theme.palette.background.paper;
   return {
     color: theme.palette.text.primary,
+    letterSpacing: OUTLINED_TRACKING,
     backgroundColor: ground,
     borderColor: stroke,
     overflow: 'hidden',
@@ -198,7 +200,7 @@ export function AuthButton(props: AuthButtonProps) {
               width: MARK_SEAT,
               height: MARK_SEAT,
               mr: `${roomAfterTheSeat(marksRoom)}px`,
-              fontSize: '17px',
+              fontSize: `${MARK_TYPE}px`,
             }}
           >
             <Mark />

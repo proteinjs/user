@@ -95,9 +95,9 @@ export interface AuthPageProduct extends Loadable {
    */
   signInProviderMark?: (provider: SignInProviderKey) => ComponentType | undefined;
   /**
-   * The size, in px, that the product's mark for a company's button draws at, where the mark
-   * draws larger than its seat: the width and the height of the box it stands in. At most the
-   * button's own 48; a larger one is taken as 48. Where a mark of a column is larger than its seat
+   * The width, in px, that the product's mark for a company's button draws at, where the mark
+   * draws wider than its seat: the width of what it draws, not of a square box around it. At most
+   * the button's own 48; a wider one is taken as 48. Where a mark of a column is wider than its seat
    * the words of every row of that column begin clear of it, on one edge. With none named a mark
    * is taken to fit its seat, and a column whose marks all fit theirs stands as it does with no
    * size named. A page asks once, while it first renders.

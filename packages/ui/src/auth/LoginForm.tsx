@@ -9,7 +9,7 @@ import { AuthFormFields } from './AuthFormFields';
 import { AuthPageProducts } from './AuthPageProduct';
 import { AuthFieldErrors, AuthValidation } from './AuthValidation';
 import { SignInPageFacts } from './SignInPageFacts';
-import { SignInProviderButtons, SignInTries } from './SignInProviderButtons';
+import { COLUMN_STEP, SignInProviderButtons, SignInTries } from './SignInProviderButtons';
 import type { InPlaceHost } from './SignInProviderReturn';
 
 type LoginField = 'email' | 'password';
@@ -311,7 +311,14 @@ export function LoginForm({
           {AgreementSentence && (
             <Typography
               component='p'
-              sx={{ m: 0, mt: '16px', mb: '16px', fontSize: '0.875rem', lineHeight: '20px', color: 'text.secondary' }}
+              sx={{
+                m: 0,
+                mt: `${COLUMN_STEP}px`,
+                mb: `${COLUMN_STEP}px`,
+                fontSize: '0.875rem',
+                lineHeight: '20px',
+                color: 'text.secondary',
+              }}
             >
               <AgreementSentence />
             </Typography>
@@ -324,7 +331,7 @@ export function LoginForm({
           >
             <input type='text' name='website' tabIndex={-1} autoComplete='off' defaultValue='' />
           </Box>
-          <Box sx={{ mt: AgreementSentence ? 0 : '16px' }}>
+          <Box sx={{ mt: AgreementSentence ? 0 : `${COLUMN_STEP}px` }}>
             <AuthButton
               type='button'
               outlined
