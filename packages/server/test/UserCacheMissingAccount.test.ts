@@ -118,8 +118,8 @@ describe('userCache.create — session referencing a missing account', () => {
   /**
    * The roles an account holds by rule: the record a request builds carries them in `derivedRoles`,
    * beside `roles` (given by hand, as the row stores them). One registered source answers them, and
-   * the library keeps only a role the catalog knows that is neither break-glass nor
-   * admin-grant-only.
+   * the library keeps only a role the catalog knows and does not hold administrative
+   * (`RolesCatalog.isAdministrative`: break-glass, admin-grant-only, or marked administrative).
    */
   describe('the roles an account holds by rule', () => {
     const DERIVED_ROLES_SOURCE = '@proteinjs/user/DerivedRolesSource';
@@ -140,6 +140,7 @@ describe('userCache.create — session referencing a missing account', () => {
       objectCache()[ROLE_CATALOG_ENTRY] = [
         { role: 'reports', description: 'Read the reports' },
         { role: 'data-access', description: 'Compliance decrypt grant', adminGrantOnly: true },
+        { role: 'roles-desk', description: 'Grant and revoke roles', administrative: true },
       ];
     });
 
@@ -166,9 +167,9 @@ describe('userCache.create — session referencing a missing account', () => {
       expect(asked.mock.calls[0][0].password).toBeUndefined();
     });
 
-    it('admin, an admin-grant-only role and a role the catalog does not know are dropped, whatever the source answers', async () => {
+    it('admin, an admin-grant-only role, a role marked administrative and a role the catalog does not know are dropped, whatever the source answers', async () => {
       await testEnv.createUser({ name: 'Answered much', email: 'answered-much@test.local' });
-      registerSource(['admin', 'reports', 'data-access', 'never-declared']);
+      registerSource(['admin', 'reports', 'data-access', 'roles-desk', 'never-declared']);
 
       const user = await builtFor('answered-much@test.local');
 
