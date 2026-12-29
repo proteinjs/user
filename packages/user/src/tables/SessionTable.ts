@@ -41,4 +41,6 @@ export class SessionTable extends Table<Session> {
     expires: new DateColumn('expires'),
     userEmail: new StringColumn('user_email'),
   });
+  // A session is looked up by its session id at every request, so the lookup reads one row.
+  indexes: Table<Session>['indexes'] = [{ columns: ['sessionId'], name: 'session_session_id_idx' }];
 }
