@@ -1,0 +1,41 @@
+{
+  "branch": "feat/the-one-page-its-polish-and-the-same-answer-over-main-1228",
+  "packages": ["server", "ui", "user"],
+  "suites": [
+    "packages/server/test/DbSessionStore.integration.test.ts",
+    "packages/server/test/DevLogin.test.ts",
+    "packages/server/test/DevLoginBootstrapAdmin.test.ts",
+    "packages/server/test/DevLoginBootstrapRoles.test.ts",
+    "packages/server/test/DevLoginStaleCookieFirstHit.test.ts",
+    "packages/server/test/EmailVerification.test.ts",
+    "packages/server/test/LoginThrottle.integration.test.ts",
+    "packages/server/test/NoAddressesInLogs.integration.test.ts",
+    "packages/server/test/PasswordMigration.integration.test.ts",
+    "packages/server/test/Signup.test.ts",
+    "packages/server/test/SignupGuardSeam.test.ts",
+    "packages/server/test/SignupInvite.test.ts",
+    "packages/server/test/SignupRace.integration.test.ts",
+    "packages/server/test/SignupResendInvite.integration.test.ts",
+    "packages/server/test/SignupRoute.test.ts",
+    "packages/server/test/UserAccountAdmin.integration.test.ts",
+    "packages/ui/test/authApi.test.ts",
+    "packages/ui/test/authFormsReadTheirFields.test.tsx",
+    "packages/ui/test/authPages.test.tsx",
+    "packages/ui/test/authRedirectReplacesTheAuthPage.test.tsx",
+    "packages/ui/test/forgotPasswordAnswer.test.tsx",
+    "packages/ui/test/loginHonoursReturnTo.test.tsx",
+    "packages/ui/test/loginMessageSeat.test.tsx",
+    "packages/ui/test/passwordResetAutofill.test.tsx",
+    "packages/ui/test/signupAutofill.test.tsx"
+  ],
+  "removes": [],
+  "section": {
+    "heading": "## Sign-in — log in or create an account on one page",
+    "text": "- **One page to log in or sign up.** The log-in page asks for your email first, then offers Log in and Create account on one step, its sign-in buttons share one calm look, and Create account always answers with Confirm your email.",
+    "smoke": [
+      "- NOT RUN: Signed out, open Log in, type an email and press Continue: Password, Log in and Create account stand on one step.",
+      "- NOT RUN: Press Create account with a new password: Confirm your email names the address the link went to."
+    ]
+  },
+  "notes": "ONE BRANCH FOR THE LOG-IN PAGE'S WORK, cut at main 6acfb5a6 and carrying, by a pick of each commit in order, ten earlier branches whose manifests this one consumes: feat/log-in-rows-above-the-fields-passkey-first, feat/log-in-second-round-email-first-rows-and-top, fix/log-in-second-round-a-rows-words-break-where-they-must, fix/log-in-button-marks-left-of-their-words-in-the-middle, feat/log-in-or-sign-up-one-page-two-buttons, feat/log-in-page-buttons-one-family-polish, feat/create-account-one-answer-same-answer, feat/create-account-one-answer-same-answer-b-cases, feat/create-account-one-answer-same-answer-b and feat/create-account-one-answer-same-answer-c. UI: the log-in page asks for the email first and then the password, with Log in and Create account on that step where sign-up is open; the separate sign-up page opens only from an invite's link; the outlined sign-in buttons share one hairline and one spacing, each mark beside its words. SERVER: a sign-up answers with the address the confirmation mail goes to wherever email confirmation is asked, whatever the address, sends the mail after the answer, and hashes the typed password once on every path. USER: the routes name the sign-up answer's shape. No package file and no lock changes. Each picked commit's message holds its own detail. Suites: the walker's list at this tip."
+}
