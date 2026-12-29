@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [1.28.3](https://github.com/proteinjs/user/compare/@proteinjs/user@1.28.2...@proteinjs/user@1.28.3) (2026-12-29)
+
+
+### Performance Improvements
+
+* **user:** the session table declares an index on the session id ([0b9ff09](https://github.com/proteinjs/user/commit/0b9ff09c8cbb68b5daf624e63a9ec45664620cdb))
+
+
+
+
+
 ## [1.28.2](https://github.com/proteinjs/user/compare/@proteinjs/user@1.28.1...@proteinjs/user@1.28.2) (2026-12-26)
 
 **Note:** Version bump only for package @proteinjs/user
