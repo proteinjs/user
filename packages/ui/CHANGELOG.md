@@ -3,6 +3,27 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.15.0](https://github.com/proteinjs/user/compare/@proteinjs/user-ui@1.14.3...@proteinjs/user-ui@1.15.0) (2026-12-29)
+
+
+### Bug Fixes
+
+* **ui:** a button's mark sits directly left of its words, and the two stand together in the middle of the button ([98c2ac8](https://github.com/proteinjs/user/commit/98c2ac81a55cfb3a59ce6a109a628b228cf938e9))
+* **ui:** a marked button's words break where they do not fit, also under a theme that keeps a button's text on one line ([c8f087f](https://github.com/proteinjs/user/commit/c8f087ffa18f6a109a6e54e097743a24a079ec06))
+
+
+### Features
+
+* after Create account, the log-in page shows Confirm your email with the address the link went to ([cc2f97c](https://github.com/proteinjs/user/commit/cc2f97c39c7398e42893ac893390fbfe1fc2a173))
+* **ui:** the log-in page asks for the email first, with a step for one log-in, one rule for the rows and a mark at the top ([1730dea](https://github.com/proteinjs/user/commit/1730dead6a2cfd7e535c861cb8c782bf4e301eef))
+* **ui:** the log-in page logs a person in or makes an account, with two buttons on one step ([bdd82e2](https://github.com/proteinjs/user/commit/bdd82e22aaed0a4f1fa54397d21760c8550ed8ec))
+* **ui:** the log-in page's rows stand above its fields, the passkey's row first ([8ee5ec9](https://github.com/proteinjs/user/commit/8ee5ec90ff4196250e6a1b083c40ef92facbf69b))
+* **ui:** the ways to sign in read as one family: one light hairline, each mark beside its words, one step down the column ([1ad5aaf](https://github.com/proteinjs/user/commit/1ad5aaf3541da0973385b37f6dbe550edee70d8a))
+
+
+
+
+
 ## [1.14.3](https://github.com/proteinjs/user/compare/@proteinjs/user-ui@1.14.2...@proteinjs/user-ui@1.14.3) (2026-12-29)
 
 **Note:** Version bump only for package @proteinjs/user-ui

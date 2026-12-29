@@ -3,6 +3,17 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+# [1.29.0](https://github.com/proteinjs/user/compare/@proteinjs/user@1.28.3...@proteinjs/user@1.29.0) (2026-12-29)
+
+
+### Features
+
+* after Create account, the log-in page shows Confirm your email with the address the link went to ([cc2f97c](https://github.com/proteinjs/user/commit/cc2f97c39c7398e42893ac893390fbfe1fc2a173))
+
+
+
+
+
 ## [1.28.3](https://github.com/proteinjs/user/compare/@proteinjs/user@1.28.2...@proteinjs/user@1.28.3) (2026-12-29)
 
 
