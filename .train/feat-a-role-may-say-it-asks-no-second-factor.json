@@ -1,0 +1,43 @@
+{
+  "branch": "feat/a-role-may-say-it-asks-no-second-factor",
+  "packages": [
+    "server",
+    "user"
+  ],
+  "suites": [
+    "packages/server/test/AccountDeletion.integration.test.ts",
+    "packages/server/test/AvatarPhotoFidelity.test.ts",
+    "packages/server/test/DbSessionStore.integration.test.ts",
+    "packages/server/test/DevLogin.test.ts",
+    "packages/server/test/DevLoginBootstrapAdmin.test.ts",
+    "packages/server/test/DevLoginBootstrapRoles.test.ts",
+    "packages/server/test/DevLoginStaleCookieFirstHit.test.ts",
+    "packages/server/test/EmailVerification.test.ts",
+    "packages/server/test/EstablishSessionRuntimeContract.test.ts",
+    "packages/server/test/ExecutePasswordReset.test.ts",
+    "packages/server/test/InitiatePasswordReset.test.ts",
+    "packages/server/test/LoginThrottle.integration.test.ts",
+    "packages/server/test/NoAddressesInLogs.integration.test.ts",
+    "packages/server/test/PasswordMigration.integration.test.ts",
+    "packages/server/test/RolesCatalogSeam.test.ts",
+    "packages/server/test/SharedThrottleWindows.integration.test.ts",
+    "packages/server/test/Signup.test.ts",
+    "packages/server/test/SignupGuardSeam.test.ts",
+    "packages/server/test/SignupInvite.test.ts",
+    "packages/server/test/SignupRace.integration.test.ts",
+    "packages/server/test/SignupResendInvite.integration.test.ts",
+    "packages/server/test/SignupRoute.test.ts",
+    "packages/server/test/UpdateUserInfoAvatar.test.ts",
+    "packages/server/test/UpdateUserInfoClearAvatarByAdmin.test.ts",
+    "packages/server/test/UpdateUserInfoRefresh.test.ts",
+    "packages/server/test/UpdateUserInfoSessionRefresh.test.ts",
+    "packages/server/test/UserAccountAdmin.integration.test.ts",
+    "packages/server/test/UserCacheDoesNotStampPresence.integration.test.ts",
+    "packages/server/test/UserCacheMissingAccount.test.ts",
+    "packages/server/test/UserStatusGate.integration.test.ts",
+    "packages/server/test/avatarRoute.test.ts",
+    "packages/user/test/RolesCatalog.test.ts"
+  ],
+  "removes": [],
+  "notes": "A FACT A ROLE MAY STATE, AND A QUESTION THE CATALOG ANSWERS. A role catalog entry may state `secondFactorExempt`, and `RolesCatalog.needsSecondFactor(role)` answers what `RolesCatalog.isAdministrative(role)` answers, except for an admin-grant-only role that is neither break-glass nor marked administrative and whose entry states the fact: holding that role does not, by itself, ask an account for a second factor. The second-factor gate (`SecondFactorGate.mustUse`) asks the new question in place of `isAdministrative`, still over every role the account holds, so an account holding such a role beside a role that needs a second factor is asked as before. `isAdministrative` does not change, and every other reader of it answers as before. No role of this library states the fact, so nothing a person meets changes here: no section. CASES: two join the catalog suite (packages/user/test/RolesCatalog.test.ts); the gate case and the account guard case stand in one new suite that reads no rows (packages/server/test/RolesCatalogSeam.test.ts), since the suites that drive those two classes through their doors read rows. The other suites listed are the ones the walk reaches from the changed files."
+}
