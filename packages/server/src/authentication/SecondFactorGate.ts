@@ -29,8 +29,10 @@ export type SecondFactorRecord = { method: 'passkey' | 'dev'; passkeyId?: string
  *    so an exempt account holds exactly the roles its declaration names, and no person signs it
  *    in. The `machine` column is NOT read here: a row marked machine by hand is a person's
  *    account for this rule;
- * 3. it holds at least one administrative role (`RolesCatalog.isAdministrative`: break-glass,
- *    admin-grant-only, or marked administrative). A role the catalog does not know is not one.
+ * 3. it holds at least one role that needs a second factor (`RolesCatalog.needsSecondFactor`): an
+ *    administrative role (break-glass, admin-grant-only, or marked administrative), unless it is an
+ *    admin-grant-only role whose catalog entry says `secondFactorExempt`. A role the catalog does
+ *    not know is not one.
  * The built-in default admin (`DefaultAdminCredentials` — an identity with no account row) holds
  * `admin` and can hold no passkey: where a relying party is declared it must use one and never
  * can, so the sign-in door refuses it and a session of it opened earlier does not resolve.
@@ -50,7 +52,7 @@ export class SecondFactorGate {
   mustUse(user: Pick<User, 'roles' | 'isLoadedFromSource'>): boolean {
     return (
       user.isLoadedFromSource !== true &&
-      (user.roles ?? []).some((role) => RolesCatalog.isAdministrative(role)) &&
+      (user.roles ?? []).some((role) => RolesCatalog.needsSecondFactor(role)) &&
       getPasskeyRelyingParty() !== undefined
     );
   }

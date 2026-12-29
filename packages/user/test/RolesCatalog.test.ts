@@ -58,6 +58,48 @@ describe('RolesCatalog', () => {
     expect(RolesCatalog.isAdministrative('a-retired-role')).toBe(false);
   });
 
+  it('an admin-grant-only role that says it is exempt needs no second factor and stays administrative; every other role needs one exactly when it is administrative', () => {
+    registerEntries([
+      { role: 'pilot', description: 'Named by an admin', adminGrantOnly: true, secondFactorExempt: true },
+      { role: 'data-access', description: 'Read compliance data', adminGrantOnly: true },
+      { role: 'users', description: 'Manage people', administrative: true },
+      { role: 'dev', description: 'Use dev tools' },
+    ]);
+    expect(RolesCatalog.needsSecondFactor('pilot')).toBe(false);
+    expect(RolesCatalog.isAdministrative('pilot')).toBe(true);
+    expect(RolesCatalog.needsSecondFactor('admin')).toBe(true);
+    expect(RolesCatalog.needsSecondFactor('data-access')).toBe(true);
+    expect(RolesCatalog.needsSecondFactor('users')).toBe(true);
+    expect(RolesCatalog.needsSecondFactor('dev')).toBe(false);
+    expect(RolesCatalog.needsSecondFactor('a-retired-role')).toBe(false);
+  });
+
+  it('a role that says it is exempt still needs a second factor when it is break-glass, when it is not admin-grant-only, and when it is marked administrative', () => {
+    registerEntries([
+      {
+        role: 'break-glass-too',
+        description: 'A second break-glass role',
+        breakGlass: true,
+        adminGrantOnly: true,
+        secondFactorExempt: true,
+      },
+      { role: 'users', description: 'Manage people', administrative: true, secondFactorExempt: true },
+      {
+        role: 'data-access',
+        description: 'Read compliance data',
+        adminGrantOnly: true,
+        administrative: true,
+        secondFactorExempt: true,
+      },
+    ]);
+    const needs = (role: string) => [role, RolesCatalog.needsSecondFactor(role)];
+    expect([needs('break-glass-too'), needs('users'), needs('data-access')]).toEqual([
+      ['break-glass-too', true],
+      ['users', true],
+      ['data-access', true],
+    ]);
+  });
+
   it(`the reflection registration of the built-in AdminRole dedupes against the built-in`, () => {
     // In a real bundle the source graph registers AdminRole itself; the catalog must not list
     // admin twice.

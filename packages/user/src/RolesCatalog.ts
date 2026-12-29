@@ -30,6 +30,15 @@ export interface RoleCatalogEntry extends Loadable {
    * is ({@link RolesCatalog.isAdministrative}). Granting it stays the 'roles' grant's.
    */
   administrative?: boolean;
+  /**
+   * Holding this role does not, by itself, ask an account for a second factor. For a role that
+   * only an admin grants and that opens nothing. Honored only on an entry that is admin-grant-only,
+   * not break-glass and not marked `administrative`; on any other entry it changes nothing. The
+   * role stays administrative for every guard ({@link RolesCatalog.isAdministrative}): this fact
+   * is read by the second factor's owner alone (user-server `SecondFactorGate`), through
+   * {@link RolesCatalog.needsSecondFactor}.
+   */
+  secondFactorExempt?: boolean;
 }
 
 export const getRoleCatalogEntries = () =>
@@ -79,5 +88,22 @@ export class RolesCatalog {
   static isAdministrative(role: string): boolean {
     const entry = RolesCatalog.getEntry(role);
     return entry?.breakGlass === true || entry?.adminGrantOnly === true || entry?.administrative === true;
+  }
+
+  /**
+   * Whether holding `role` asks an account for a second factor. Every administrative role does
+   * ({@link RolesCatalog.isAdministrative}), except an admin-grant-only role that is neither
+   * break-glass nor marked `administrative` and whose entry says `secondFactorExempt`. Asked by
+   * the second factor's owner (user-server `SecondFactorGate`) and by nothing else: a guard asks
+   * `isAdministrative`.
+   */
+  static needsSecondFactor(role: string): boolean {
+    const entry = RolesCatalog.getEntry(role);
+    const exempt =
+      entry?.secondFactorExempt === true &&
+      entry.adminGrantOnly === true &&
+      entry.breakGlass !== true &&
+      entry.administrative !== true;
+    return !exempt && RolesCatalog.isAdministrative(role);
   }
 }
