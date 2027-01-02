@@ -26,7 +26,6 @@ module.exports = {
     '^@emotion/react$': '<rootDir>/node_modules/@emotion/react',
     '^react-router$': '<rootDir>/node_modules/react-router',
     '^react-router-dom$': '<rootDir>/node_modules/react-router-dom',
-    '^@remix-run/router$': '<rootDir>/node_modules/@remix-run/router',
     '^react-query$': '<rootDir>/node_modules/react-query',
   },
   testEnvironment: 'node',
