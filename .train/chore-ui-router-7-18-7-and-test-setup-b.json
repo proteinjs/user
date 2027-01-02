@@ -1,7 +1,0 @@
-{
-  "branch": "chore/ui-router-7-18-7-and-test-setup-b",
-  "packages": ["ui"],
-  "suites": ["packages/ui/test/"],
-  "removes": [],
-  "notes": "A change of the test set-up that nobody meets, so this manifest carries no section. react-router-dom 7.18.7, the lines on @proteinjs/ui and @proteinjs/db-ui, the jest map of @remix-run/router and the lock are written when those packages' next versions are published."
-}
