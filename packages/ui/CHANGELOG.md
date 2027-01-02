@@ -3,6 +3,14 @@
 All notable changes to this project will be documented in this file.
 See [Conventional Commits](https://conventionalcommits.org) for commit guidelines.
 
+## [1.15.1](https://github.com/proteinjs/user/compare/@proteinjs/user-ui@1.15.0...@proteinjs/user-ui@1.15.1) (2027-01-02)
+
+**Note:** Version bump only for package @proteinjs/user-ui
+
+
+
+
+
 # [1.15.0](https://github.com/proteinjs/user/compare/@proteinjs/user-ui@1.14.3...@proteinjs/user-ui@1.15.0) (2026-12-29)
 
 
